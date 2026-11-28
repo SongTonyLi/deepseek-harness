@@ -5,12 +5,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import { JobId, type JobOutcome } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { ToolCallId, type ContentBlock } from '@deepseek-ai/dsh-llm'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import ToolRuntime, { defineTool, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { movedJobId, movedResultText } from '../src/background.ts'
-import { KEY, bench, type Bench } from './bench.ts'
+import { KEY, bench, mountBenchTools, type Bench } from './bench.ts'
 
 function typeLine(terminal: { type(data: string): void }, text: string): void {
   for (const char of text) terminal.type(char)
@@ -19,8 +18,7 @@ function typeLine(terminal: { type(data: string): void }, text: string): void {
 
 /** Mount the tool runtime, the local job registry, and the model-facing job tools with their completion notices. */
 async function composeJobs(ctx: Context): Promise<void> {
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
+  await mountBenchTools(ctx)
   await ctx.plugin(LocalJobRegistry)
   await ctx.plugin(ToolJobs)
 }
@@ -320,8 +318,7 @@ describe('TuiApp Ctrl+B background handoff', () => {
       running: true,
       // No job tools: no controller serves the owner, so the registry refuses to start its jobs.
       before: async (ctx) => {
-        await ctx.plugin(SystemPrompt)
-        await ctx.plugin(ToolRuntime)
+        await mountBenchTools(ctx)
         await ctx.plugin(LocalJobRegistry)
       },
     })

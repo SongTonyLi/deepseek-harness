@@ -1,10 +1,8 @@
 /** Streamed assistant text fading in, reasoning floating out, and tool cards flowing out of the background. */
 
 import { describe, expect, it } from 'vitest'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { FADE_STEPS, FADE_TICK_MS, buildFadeRamp } from '../src/fade.ts'
-import { KEY, bench, type Bench } from './bench.ts'
+import { KEY, bench, mountBenchTools, type Bench } from './bench.ts'
 
 /** A terminal that reports a black background and encodes 24-bit color. */
 const TRUECOLOR = {
@@ -659,8 +657,7 @@ describe('syntax colour', () => {
       reducedMotion: true,
       toolPreviewLines: 8,
       before: async (ctx) => {
-        await ctx.plugin(SystemPrompt)
-        await ctx.plugin(ToolRuntime)
+        await mountBenchTools(ctx)
         const output = { schema: { type: 'string' as const }, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: String(value) }] }
         ctx.tools.register({
           name: 'read', description: 'read', parameters: { type: 'object', properties: {} }, output,
@@ -722,15 +719,14 @@ describe('syntax colour', () => {
             }),
           }),
         } as never)
-        await ctx.plugin(SystemPrompt)
-        await ctx.plugin(ToolRuntime)
+        await mountBenchTools(ctx)
         ctx.tools.register({
           name: 'bash',
           description: 'run',
           parameters: { type: 'object', properties: {} },
           output: { schema: { type: 'string' as const }, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: String(value) }] },
           execute: () => Promise.resolve('unused'),
-          presentCall: () => ({ card: 'terminal' as const, title: 'echo hi', cwd: '/w' }),
+          presentCall: () => ({ card: 'terminal' as const, title: 'printf ok', cwd: '/w' }),
         })
       },
     })
@@ -761,10 +757,10 @@ describe('syntax colour', () => {
     for (let pass = 0; pass < 200 && card === undefined; pass += 1) {
       await new Promise(resolve => setTimeout(resolve, 20))
       await test.settle()
-      card = since().split('\n').findLast(row => row.includes('$') && row.includes('echo') && hasSyntaxColor(row))
+      card = since().split('\n').findLast(row => row.includes('$') && row.includes('printf') && hasSyntaxColor(row))
     }
     expect(card, 'the terminal card command was never painted').toBeDefined()
-    expect(card).toMatch(/\$ \u001b\[/u)
+    expect(card).toMatch(/\$ \u001b\[38;2;\d+;\d+;\d+mprintf/u)
   }, 20_000)
 
   it('repaints every line of a multi-line terminal command once the shell grammar has landed', async () => {
@@ -772,8 +768,7 @@ describe('syntax colour', () => {
       ...TRUECOLOR,
       reducedMotion: true,
       before: async (ctx) => {
-        await ctx.plugin(SystemPrompt)
-        await ctx.plugin(ToolRuntime)
+        await mountBenchTools(ctx)
         ctx.tools.register({
           name: 'bash',
           description: 'run',

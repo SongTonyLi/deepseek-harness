@@ -261,7 +261,7 @@ TUI 在 `subagent` 与 `subagent_fork` 上均公开可选的 `provider`、`model
 
 ### 配置
 
-TUI 从 `dsh-base` 继承原生工具执行，并忽略 `DSH_TOOLS_MODE`。通过显式执行器 patch 选择 PTC；参见 [TUI 执行器迁移](../../../docs/upgrade-guide/v0.2.2-rc.1/tui-tool-executor-selection/guide.zh.md)。
+TUI 从 `dsh-base` 继承原生工具执行，并忽略 `DSH_TOOLS_MODE`。要选择 PTC，请应用 [PTC overlay](../../../apps/cli/config/examples/ptc.yml)。使用 PTC 根注册表时，`/team-tools` 会指向程序工具 schema，而不会将绑定列为直接工具。
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|

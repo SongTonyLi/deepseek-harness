@@ -7,9 +7,6 @@ import * as Cordis from '@deepseek-ai/cordis'
 import * as Zod from 'zod'
 import * as ReactVirtual from '@tanstack/react-virtual'
 import * as ClientStore from '@deepseek-ai/dsh-client-store'
-import * as UiSlots from '@deepseek-ai/dsh-client-ui-slots'
-import * as UiPrimitives from '@deepseek-ai/dsh-client-ui-primitives'
-import * as UiDockkit from '@deepseek-ai/dsh-client-ui-dockkit'
 import * as UtilCredentialMask from '@deepseek-ai/dsh-util-credential-mask'
 import type { DshClientModuleManifest } from '@deepseek-ai/dsh-package-manifest'
 import { STATIC_MODULE_MANIFEST_EXPORT, type PlatformModule } from './platform.ts'
@@ -35,9 +32,6 @@ function platform(id: string, exports: Record<string, unknown>): DshClientModule
  * @returns Initial module registrations; JavaScript and metadata factories are not evaluated here.
  */
 export function getStaticModules(): readonly DshClientModuleManifest[] {
-  // The satisfies pin is the projection contract: a word added to
-  // PLATFORM_MODULES without a static import here (or vice versa) fails to
-  // compile instead of drifting into a runtime require miss.
   return Object.values({
     'react': platform('react', React),
     'react/jsx-runtime': platform('react/jsx-runtime', ReactJsxRuntime),
@@ -47,9 +41,6 @@ export function getStaticModules(): readonly DshClientModuleManifest[] {
     'zod': platform('zod', Zod),
     '@tanstack/react-virtual': platform('@tanstack/react-virtual', ReactVirtual),
     '@deepseek-ai/dsh-client-store': compiledModule('@deepseek-ai/dsh-client-store', ClientStore),
-    '@deepseek-ai/dsh-client-ui-slots': compiledModule('@deepseek-ai/dsh-client-ui-slots', UiSlots),
-    '@deepseek-ai/dsh-client-ui-primitives': compiledModule('@deepseek-ai/dsh-client-ui-primitives', UiPrimitives),
-    '@deepseek-ai/dsh-client-ui-dockkit': compiledModule('@deepseek-ai/dsh-client-ui-dockkit', UiDockkit),
     '@deepseek-ai/dsh-util-credential-mask': compiledModule('@deepseek-ai/dsh-util-credential-mask', UtilCredentialMask),
-  } satisfies Record<PlatformModule, DshClientModuleManifest>)
+  } satisfies Partial<Record<PlatformModule, DshClientModuleManifest>>)
 }

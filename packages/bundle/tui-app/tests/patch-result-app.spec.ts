@@ -1,13 +1,10 @@
 /** Patch result summaries and applied diffs in live and replayed terminal cards. */
 import { describe, expect, it } from 'vitest'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { presentPatchCall, presentPatchResult } from '../../../fs/tool-fs/src/apply-patch-presentation.ts'
-import { bench } from './bench.ts'
+import { bench, mountBenchTools } from './bench.ts'
 
 const before: NonNullable<Parameters<typeof bench>[0]>['before'] = async (ctx) => {
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
+  await mountBenchTools(ctx)
   ctx.tools.register({
     name: 'apply_patch', description: 'patch',
     parameters: { type: 'object', properties: { input: { type: 'string' } }, required: ['input'] },

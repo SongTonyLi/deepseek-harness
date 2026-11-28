@@ -261,7 +261,7 @@ The exit code is 130 when `Ctrl+C` ended the wait, 129 when the terminal closed,
 
 ### Configuration
 
-The TUI inherits native tool execution from `dsh-base` and ignores `DSH_TOOLS_MODE`. Select PTC through an explicit executor patch; see the [TUI executor migration](../../../docs/upgrade-guide/v0.2.2-rc.1/tui-tool-executor-selection/guide.md).
+The TUI inherits native tool execution from `dsh-base` and ignores `DSH_TOOLS_MODE`. To select PTC, apply the [PTC overlay](../../../apps/cli/config/examples/ptc.yml). With a PTC root, `/team-tools` points to the program tool schema rather than listing bindings as direct tools.
 
 | Field | Default | Meaning |
 |---|---|---|

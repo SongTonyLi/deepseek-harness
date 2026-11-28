@@ -22,8 +22,8 @@ function executorRows(app: typeof BASE_BACKED_APPS[number], ptc = false) {
   ])
   return {
     tools: entries.find(entry => entry.id === 'tools'),
-    native: entries.find(entry => entry.id === 'tool-executor-native'),
-    ptc: entries.find(entry => entry.id === 'tool-executor-ptc'),
+    native: entries.find(entry => entry.id === 'tool-registry-native'),
+    ptc: entries.find(entry => entry.id === 'tool-registry-ptc'),
     runtime: entries.find(entry => entry.id === 'ptc-runtime'),
   }
 }
@@ -34,15 +34,15 @@ describe('shipped profile tool executor selection', () => {
     expect(rows.tools).toMatchObject({ name: '@deepseek-ai/dsh-tools' })
     expect(rows.tools?.config ?? {}).not.toHaveProperty('mode')
     expect(rows.tools?.config ?? {}).not.toHaveProperty('maxParallelSubCalls')
-    expect(rows.native).toMatchObject({ name: '@deepseek-ai/dsh-tool-executor-native' })
+    expect(rows.native).toMatchObject({ name: '@deepseek-ai/dsh-tool-registry-native' })
     expect(rows.native?.disabled).not.toBe(true)
-    expect(rows.ptc).toMatchObject({ name: '@deepseek-ai/dsh-tool-executor-ptc', disabled: true })
+    expect(rows.ptc).toMatchObject({ name: '@deepseek-ai/dsh-tool-registry-ptc', disabled: true })
   })
 
   it.each(BASE_BACKED_APPS)('%s selects PTC through the existing executor overlay', (app) => {
     const rows = executorRows(app, true)
     expect(rows.native).toMatchObject({ disabled: true })
-    expect(rows.ptc).toMatchObject({ name: '@deepseek-ai/dsh-tool-executor-ptc', disabled: false })
+    expect(rows.ptc).toMatchObject({ name: '@deepseek-ai/dsh-tool-registry-ptc', disabled: false })
     expect(rows.runtime).toMatchObject({ name: '@deepseek-ai/dsh-ptc-runtime-node' })
     expect(rows.runtime?.disabled).not.toBe(true)
   })
