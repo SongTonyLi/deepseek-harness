@@ -9,7 +9,7 @@ import { SignInCard, type SignInCardProps } from '../src/client/SignInCard.tsx'
 import { SignInDialog, type SignInDialogProps } from '../src/client/SignInDialog.tsx'
 import { SignInFooter, type SignInFooterProps } from '../src/client/SignInFooter.tsx'
 import type { SignInAttempt, SignInState } from '../src/client/store.ts'
-import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -50,6 +50,11 @@ const frameworkSeats = {
   useContextMenu: unusedSeat,
   useWorkspaces: unusedSeat,
   useWorkspaceAccess: unusedSeat,
+  useDocumentPortal: unusedSeat,
+  useDocumentViewport: unusedSeat,
+  useTheme: unusedSeat,
+  useMediaQuery: unusedSeat,
+  useMobile: unusedSeat,
 }
 
 function cardProps(state: Partial<SignInState>, overrides: Partial<SignInCardProps> = {}): SignInCardProps {

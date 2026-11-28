@@ -12,10 +12,9 @@ import { createAssistantMessage, createSystemMessage, createToolResultMessage, c
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import type { AskUserQuestionAnswer } from '@deepseek-ai/dsh-user-questions'
@@ -33,7 +32,7 @@ import { TODO_GLYPH } from '../src/todos.ts'
 import { NO_WORK } from '../src/quit.ts'
 import { NOTHING_TO_READ_TOAST, QUIT_TOAST } from '../src/toast.ts'
 import { foldMarker } from '../src/transcript.ts'
-import { BENCH_NOW, BENCH_SPINNER_MS, KEY, bench, spinning, type Bench, type BenchChild } from './bench.ts'
+import { BENCH_NOW, BENCH_SPINNER_MS, KEY, bench, mountBenchTools, spinning, type Bench, type BenchChild } from './bench.ts'
 import { testContextSource } from './message-sources.ts'
 
 function typeLine(terminal: { type(data: string): void }, text: string): void {
@@ -449,8 +448,7 @@ describe('TuiApp', () => {
   it('draws a tool card as soon as the model names the call, then replaces the loading row with the result', async () => {
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(SystemPrompt)
-        await ctx.plugin(ToolRuntime)
+        await mountBenchTools(ctx)
         ctx.tools.register({
           name: 'read',
           description: 'read a file',
@@ -616,8 +614,7 @@ describe('TuiApp', () => {
     const test = await bench({
       toolPreviewLines: 2,
       before: async (ctx) => {
-        await ctx.plugin(SystemPrompt)
-        await ctx.plugin(ToolRuntime)
+        await mountBenchTools(ctx)
         ctx.tools.register({
           name: 'bash',
           description: 'run',
@@ -2434,8 +2431,7 @@ function unending(): JobHooks {
  * @param ctx - the bench context.
  */
 async function composeShellCalls(ctx: Context): Promise<void> {
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
+  await mountBenchTools(ctx)
   await ctx.plugin(LocalJobRegistry)
   await ctx.plugin(ToolJobs)
   ctx.tools.register(defineTool({

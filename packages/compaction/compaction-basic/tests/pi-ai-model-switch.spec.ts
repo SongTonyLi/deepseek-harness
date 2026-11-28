@@ -16,15 +16,15 @@ afterEach(() => { vi.unstubAllEnvs() })
 const CHECKPOINT = 'Goal KEEP_GOAL. Decision KEEP_DECISION. Tool completed KEEP_TOOL. Next KEEP_NEXT.'
 
 async function destinationServer(failSummary: boolean) {
-  const requests: Record<string, unknown>[] = []
+  const requests: { kind: 'summary' | 'conversation'; body: Record<string, unknown> }[] = []
   let rejectSummary = failSummary
   const server = createServer((request, response) => {
     const chunks: Buffer[] = []
     request.on('data', (chunk: Buffer) => { chunks.push(chunk) })
     request.on('end', () => {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
-      requests.push(body)
       const summary = JSON.stringify(body).includes('You are now acting as a compaction engine')
+      requests.push({ kind: summary ? 'summary' : 'conversation', body })
       if (summary && rejectSummary) {
         rejectSummary = false
         response.writeHead(429, { 'content-type': 'application/json' })
@@ -87,8 +87,10 @@ describe('pi-ai to pi-ai recovery after a failed turn', () => {
       const loop = await mountAgentLoopTestHarness(ctx)
       const agent = await loop.create(SessionId(`pi-switch-${mode}`), { provider: 'anthropic', model: 'claude-sonnet-4-5' })
       const send = async (text: string) => {
-        agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+        const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+        agent.followup(message)
         await agent.whenIdle()
+        return message
       }
       await send(`Goal KEEP_GOAL. ${'older task detail '.repeat(500)}`)
       await send('KEEP_FAILED_INPUT: continue the current task.')
@@ -101,39 +103,55 @@ describe('pi-ai to pi-ai recovery after a failed turn', () => {
       expect(sourceRequests).toBe(3)
       agent.model.select({ provider: 'openai', model: 'gpt-4.1' })
 
+      const retryInput = 'Retry KEEP_NEXT.'
+      const continueInput = 'Continue KEEP_NEXT without repeating completed work.'
       if (mode === 'manual summary') {
         expect(await compact.compactNow(agent, new AbortController().signal)).not.toBeNull()
       }
       if (mode === 'failed summary then retry') {
-        await send('Retry KEEP_NEXT.')
-        expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')).toMatchObject({
+        const retry = await send(retryInput)
+        const failedEvents = agent.session.snapshotEvents().slice(original.length)
+        expect(failedEvents.findLast(event => event.type === 'turn/end')).toMatchObject({
           data: { reason: { kind: 'error', error: { code: 'MODEL_SWITCH_COMPACTION_FAILED' } } },
         })
         expect(agent.session.requestHeader()).toEqual(previous)
-        expect(agent.session.snapshotEvents().some(event => event.type === 'compaction/summary')).toBe(false)
+        expect(failedEvents.some(event => event.type === 'step/start' || event.type === 'compaction/summary')).toBe(false)
+        expect(agent.inbox.nextTurn).toEqual([retry])
+        expect(destination.requests.map(request => request.kind)).toEqual(['summary'])
       }
-      await send('Continue KEEP_NEXT without repeating completed work.')
+      await send(continueInput)
       const finalReason = agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason
       expect(finalReason, JSON.stringify(finalReason)).toMatchObject({ kind: 'completed' })
       expect(agent.session.requestHeader()?.config).toMatchObject({ provider: 'openai', model: 'gpt-4.1' })
       expect(source.requests).toHaveLength(sourceRequests)
       expect(agent.session.snapshotEvents().slice(0, original.length)).toEqual(original)
-      const firstInput = JSON.stringify(destination.requests[0])
+      const firstInput = JSON.stringify(destination.requests[0]?.body)
       for (const marker of ['KEEP_SYSTEM', 'KEEP_GOAL', 'KEEP_DECISION', 'KEEP_TOOL']) expect(firstInput).toContain(marker)
       if (mode === 'history') {
-        const messages = destination.requests[0]?.messages as Record<string, unknown>[]
+        const messages = destination.requests[0]?.body.messages as Record<string, unknown>[]
         expect(messages.find(message => message.role === 'tool')?.content).toContain('KEEP_TOOL')
         const toolCalls = messages.find(message => message.tool_calls !== undefined)?.tool_calls
         expect(toolCalls).toEqual([{ id: expect.any(String) as string, type: 'function', function: { name: 'remember', arguments: '{}' } }])
       }
-      const finalInput = JSON.stringify(destination.requests.at(-1))
-      for (const marker of ['KEEP_SYSTEM', 'KEEP_GOAL', 'KEEP_DECISION', 'KEEP_TOOL', 'KEEP_NEXT', 'KEEP_FAILED_INPUT']) {
-        expect(finalInput).toContain(marker)
+      const requestKinds = destination.requests.map(request => request.kind)
+      const conversationInputs = destination.requests.flatMap(({ kind, body }) => kind === 'conversation' ? [JSON.stringify(body)] : [])
+      if (mode === 'failed summary then retry') {
+        expect(requestKinds).toEqual(['summary', 'summary', 'conversation', 'conversation'])
+        expect(conversationInputs[0]).toContain(retryInput)
+        expect(conversationInputs[0]).not.toContain(continueInput)
+        expect(agent.inbox.nextTurn).toEqual([])
+      } else {
+        expect(requestKinds).toEqual(mode === 'history' ? ['conversation'] : ['summary', 'conversation'])
+      }
+      expect(conversationInputs.at(-1)).toContain(continueInput)
+      for (const input of conversationInputs) {
+        for (const marker of ['KEEP_SYSTEM', 'KEEP_GOAL', 'KEEP_DECISION', 'KEEP_TOOL', 'KEEP_NEXT', 'KEEP_FAILED_INPUT']) {
+          expect(input).toContain(marker)
+        }
       }
       const summaries = agent.session.snapshotEvents().filter(event => event.type === 'compaction/summary')
       expect(summaries).toHaveLength(mode === 'history' ? 0 : 1)
       if (summaries.length > 0) expect(summaries[0]?.data).toMatchObject({ provider: 'openai', model: 'gpt-4.1' })
-      expect(destination.requests).toHaveLength(mode === 'history' ? 1 : mode === 'failed summary then retry' ? 3 : 2)
       expect(agent.session.snapshotEvents().findLast(event => event.type === 'assistant/message')?.data.message.content)
         .toContainEqual({ type: 'text', text: 'CONTINUED KEEP_NEXT' })
     },

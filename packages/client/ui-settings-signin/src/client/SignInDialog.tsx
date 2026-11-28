@@ -6,7 +6,7 @@
 
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { Button, Modal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SignInAttempt } from './store.ts'
 import type { en } from './locales.ts'
 import styles from './SignInCard.module.css'

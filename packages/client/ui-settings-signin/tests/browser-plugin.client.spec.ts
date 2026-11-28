@@ -10,7 +10,7 @@ import { SignInCard } from '../src/client/SignInCard.tsx'
 import { SignInFooter } from '../src/client/SignInFooter.tsx'
 import type { SignInCardFace } from '../src/client/SignInCard.tsx'
 import type { SignInFooterFace } from '../src/client/SignInFooter.tsx'
-import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { apply as hostApply } from '../src/index.ts'
 
 usePinnedBrowserLanguages('zh-CN')

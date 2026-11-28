@@ -1,6 +1,7 @@
 /** Terminal Team commands use shared task boards and ordinary subagent identities. */
-import { describe, expect, it } from 'vitest'
-import { KEY, bench, type Bench } from './bench.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { KEY, bench, mountBenchTools, type Bench } from './bench.ts'
 import { listed, provideTeam } from './team-bench.ts'
 
 function typeLine(test: Bench, text: string): void {
@@ -16,6 +17,22 @@ describe('team commands', () => {
       await test.settle()
     }
     expect((await test.screen()).match(/Agent Teams are not enabled in this composition/gu)).toHaveLength(3)
+  })
+
+  it('points to program bindings when the selected root only exposes run_code', async () => {
+    const program = defineTool({
+      name: 'run_code', description: 'Run a program.', parameters: {},
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: async () => '',
+    })
+    const test = await bench({ async before(ctx) {
+      provideTeam(ctx)
+      await mountBenchTools(ctx)
+      vi.spyOn(ctx.tools, 'getAll').mockReturnValue([program])
+    } })
+    typeLine(test, '/team-tools')
+    await test.settle()
+    expect(await test.screen()).toContain('Team bindings, when enabled, are listed in the run_code program schema.')
   })
 
   it('browses continuable child labels and opens their existing sessions', async () => {

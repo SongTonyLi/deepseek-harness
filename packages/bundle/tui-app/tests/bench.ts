@@ -14,6 +14,9 @@ import type { Session, SessionEvent, SessionEventMap, SessionEventType, SessionI
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { Terminal } from '@earendil-works/pi-tui'
 import { TuiApp, type BoundSession, type SessionHost } from '../src/app.ts'
 import { CONTEXT_PREVIEW_LINES } from '../src/blocks.ts'
@@ -63,6 +66,16 @@ export function exportStubs(ctx: Context, id: SessionId, missing = false): void 
     traceSession: () => Promise.resolve({ target: { header: { id } }, ancestors: [], descendants: [] }),
   } as never)
   ctx.provide('attachments', {} as never)
+}
+
+/**
+ * Mount the tool runtime with a native root so bench tools can be looked up and run.
+ * @param ctx - the bench context that owns the tool composition.
+ */
+export async function mountBenchTools(ctx: Context): Promise<void> {
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  ctx.tools.setRoot(new NativeToolRegistry())
 }
 
 /** The OSC 11 background-color query pi-tui writes, `ESC ] 11 ; ? BEL`. */

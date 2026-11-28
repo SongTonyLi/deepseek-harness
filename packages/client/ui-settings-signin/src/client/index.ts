@@ -32,7 +32,7 @@ export type {
 } from './store.ts'
 export type { SignInKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Models-page sign-in copy. */
     'settings.signin': SignInKey

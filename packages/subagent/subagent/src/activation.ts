@@ -1,13 +1,13 @@
-/** Execution-period records, capacity slots, child serialization, and local output capture.
+/** Execution-period records, capacity slots, child serialization, and local result capture.
  * @module @deepseek-ai/dsh-subagent/activation
  */
 
-import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
-import { foldConsumedWork } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, ConsumedWorkFoldState } from '@deepseek-ai/dsh-agent'
+import { foldConsumedWorkForEvent } from '@deepseek-ai/dsh-agent'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import { finalAssistantOutput } from './assistant-output.ts'
+import type { AssistantOutputFold } from './assistant-output.ts'
 import { epochStopReason } from './lifecycle.ts'
 import { childFailureDiagnostic, type ChildFailureRoute } from './local-failure.ts'
 import { SubagentError } from './error.ts'
@@ -71,6 +71,12 @@ interface ActivationBase {
    * settlement notice, even if this epoch's start event was already published.
    */
   accepted: boolean
+  /**
+   * Whether this local epoch was restored only to record durable child state.
+   * It holds no capacity slot, publishes no lifecycle events, admits no input,
+   * and closes before its child lock is released.
+   */
+  readonly maintenance: boolean
 }
 
 /** Resources retained only for the selected execution kind. */
@@ -78,7 +84,13 @@ export type ActivationResource =
   | {
     readonly kind: 'local'
     readonly handle: AgentHandle
-    readonly outputStart: SessionLogOffset
+    /** Fold of every child event committed since this epoch began. */
+    readonly output: AssistantOutputFold
+    /** {@link foldConsumedWorkForEvent} state over the same events; `undefined` before the first. */
+    work: ConsumedWorkFoldState | undefined
+    /** The first error each fold threw; {@link captureLocalResult} rethrows it. */
+    outputFailure: { error: unknown } | undefined
+    workFailure: { error: unknown } | undefined
     readonly structured: StructuredAttachment | undefined
     /** Latest live failure not superseded by a later committed turn ending. */
     failureAt: SessionLogOffset | undefined
@@ -87,6 +99,8 @@ export type ActivationResource =
      * a later committed turn ending supersedes the live failure.
      */
     failure: { readonly code: string; readonly message: string } | undefined
+    /** Last request route folded for this epoch; absent before the first header. */
+    route?: ChildFailureRoute
     /** Renewed when local settlement must recheck input. */
     poke: PromiseWithResolvers<void>
     /**
@@ -162,31 +176,55 @@ export function observeLocalFailure(activation: LocalActivation, wake: () => voi
   })
 }
 
-/** Last request route in the epoch, else the child's current selection. */
-function failureRoute(events: readonly SessionEvent[], agent: Agent): ChildFailureRoute | undefined {
-  let route: ChildFailureRoute | undefined
-  for (const event of events) {
-    if (event.type !== 'request/header') continue
-    const { provider, model } = event.data.header.config
-    route = { provider, model }
-  }
-  if (route !== undefined) return route
-  const current = agent.model.current()
+/** Last request route folded for this epoch, else the child's current selection. */
+function failureRoute(activation: LocalActivation): ChildFailureRoute | undefined {
+  if (activation.route !== undefined) return activation.route
+  const current = activation.handle.agent.model.current()
   return current === undefined ? undefined : { provider: current.provider, model: current.model }
 }
 
 /**
  * Failure facts of the accounting turn. An error epoch's turn carries an
- * `error` reason; an extension variant has only its kind.
+ * `error` reason; an extension variant has only its kind. Absent when the
+ * fold has no accounting turn.
  */
-function committedFailure(events: readonly SessionEvent[]): { code: string; message: string } {
-  const reason = foldConsumedWork(events).end?.data.reason
-  switch (reason?.kind) {
+function committedFailure(work: ConsumedWorkFoldState | undefined): { code: string; message: string } | undefined {
+  const reason = work?.end?.data.reason
+  if (reason === undefined) return undefined
+  switch (reason.kind) {
     case 'error':
       return { code: reason.error.code, message: reason.error.message }
-    /* v8 ignore next 3 -- error epochs reach this only for an extension variant or a missing accounting turn */
+    /* v8 ignore next 2 -- error epochs reach this only for an extension variant */
     default:
-      return { code: 'UNKNOWN', message: `the turn ended with reason "${reason?.kind ?? 'unrecorded'}"` }
+      return { code: 'UNKNOWN', message: `the turn ended with reason "${reason.kind}"` }
+  }
+}
+
+/**
+ * Fold one committed child event into the result its epoch settles with.
+ * `session/event` dispatch discards a listener exception, so each fold keeps
+ * its first one and stops; {@link captureLocalResult} rethrows it.
+ * @param activation - the resident local execution that owns the child.
+ * @param event - the child Session event just committed.
+ */
+export function foldLocalResult(activation: LocalActivation, event: SessionEvent): void {
+  if (event.type === 'request/header') {
+    const { provider, model } = event.data.header.config
+    activation.route = { provider, model }
+  }
+  if (activation.outputFailure === undefined) {
+    try {
+      activation.output.push(event)
+    } catch (error: unknown) {
+      activation.outputFailure = { error }
+    }
+  }
+  if (activation.workFailure === undefined) {
+    try {
+      activation.work = foldConsumedWorkForEvent(activation.work, event)
+    } catch (error: unknown) {
+      activation.workFailure = { error }
+    }
   }
 }
 
@@ -194,21 +232,23 @@ function committedFailure(events: readonly SessionEvent[]): { code: string; mess
  * Capture local output and retain failures without a later committed turn ending.
  * @param activation - the settled local execution and any structured result.
  * @returns final output, stop reason, and committed structured value.
+ * @throws the first error a fold of this epoch's events threw; the stop-reason
+ *   fold is not consulted after a retained live failure.
  */
 export function captureLocalResult(activation: LocalActivation): SubagentResult {
-  // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-  const events = activation.handle.agent.session.snapshotEvents(activation.outputStart)
-  const output = finalAssistantOutput(events) ?? []
-  const pending = activation.failureAt !== undefined
-  const stopReason = pending ? 'error' : epochStopReason(events)
+  if (activation.outputFailure !== undefined) throw activation.outputFailure.error
+  if (activation.failureAt === undefined && activation.workFailure !== undefined) throw activation.workFailure.error
+  const output = activation.output.collect() ?? []
+  const stopReason = activation.failureAt === undefined ? epochStopReason(activation.work ?? { droppedUnrun: false }) : 'error'
   const structured = activation.structured
   const withDiagnostic = (result: SubagentResult): SubagentResult => {
     if (result.stopReason !== 'error') return result
-    const facts = activation.failure ?? committedFailure(events)
+    const facts = activation.failure ?? committedFailure(activation.work)
+    if (facts === undefined) return result
     return {
       ...result,
       diagnostic: childFailureDiagnostic(
-        failureRoute(events, activation.handle.agent),
+        failureRoute(activation),
         facts.code,
         facts.message,
       ),
@@ -222,7 +262,7 @@ export function captureLocalResult(activation: LocalActivation): SubagentResult 
         output,
         stopReason: 'error',
         diagnostic: childFailureDiagnostic(
-          failureRoute(events, activation.handle.agent),
+          failureRoute(activation),
           'STRUCTURED_OUTPUT_MISSING',
           'the child finished without recording structured output.',
         ),

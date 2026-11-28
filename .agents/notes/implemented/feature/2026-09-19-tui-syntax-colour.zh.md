@@ -45,4 +45,4 @@ pi-tui 并不缺什么。它的 `Markdown` 主题带有 `highlightCode(code, lan
 
 ## Related decisions
 
-本记录所绘入的界面是[终端界面作为随附 `tui` profile](../architecture/2026-09-15-terminal-surface-tui-app.zh.md)，而它着色的那些块，正是[终端阅读器浮层、Esc 安全性与作为枢纽的编辑器](2026-09-18-tui-reader-overlay-and-esc-safety.zh.md)所折叠、[终端阅读器是两个面板](../simplification/2026-09-18-tui-reader-two-panels.zh.md)所整屏读出的那些。客户端自己的高亮器——本记录的语法集合与别名表正是沿用它的——位于 `packages/client/ui-primitives/src/markdown/highlight.ts`。
+本记录所绘入的界面是[终端界面作为随附 `tui` profile](../architecture/2026-09-15-terminal-surface-tui-app.zh.md)，而它着色的那些块，正是[终端阅读器浮层、Esc 安全性与作为枢纽的编辑器](2026-09-18-tui-reader-overlay-and-esc-safety.zh.md)所折叠、[终端阅读器是两个面板](../simplification/2026-09-18-tui-reader-two-panels.zh.md)所整屏读出的那些。客户端自己的高亮器——本记录的语法集合与别名表正是沿用它的——位于 `packages/client/ui-primitives/src/client/markdown/highlight.ts`。

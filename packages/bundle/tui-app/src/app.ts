@@ -2508,19 +2508,21 @@ export class TuiApp {
   private scopedTeamToolNames(): Set<string> {
     const tools = this.deps.ctx.get('tools')
     if (tools === undefined) return new Set()
-    const globalNames = new Set(tools.schemas().map(schema => schema.name))
-    return new Set(tools.schemas(this.agent).filter(schema => !globalNames.has(schema.name)).map(schema => schema.name))
+    const globalNames = new Set(tools.getAll().map(schema => schema.name))
+    return new Set(tools.getAll(this.agent).filter(schema => !globalNames.has(schema.name)).map(schema => schema.name))
   }
 
   /** Print the tools the Agent Teams plugin currently gives this agent. */
   private showTeamTools(): void {
     if (this.loadedTeam() === undefined) return
     const tools = this.deps.ctx.get('tools')
-    const globalNames = new Set(tools?.schemas().map(schema => schema.name).filter(name => !name.startsWith('team_task_')) ?? [])
-    this.showRows(
-      teamToolRows(tools?.schemas(this.agent), globalNames),
-      'no Agent Teams tools are visible to this agent',
-    )
+    const visible = tools?.getAll(this.agent)
+    if (visible?.length === 1 && visible[0]?.name === 'run_code') {
+      this.notice('Team bindings, when enabled, are listed in the run_code program schema.')
+      return
+    }
+    const globalNames = new Set(tools?.getAll().map(tool => tool.name).filter(name => !name.startsWith('team_task_')) ?? [])
+    this.showRows(teamToolRows(visible, globalNames), 'no Agent Teams tools are visible to this agent')
   }
 
   /**

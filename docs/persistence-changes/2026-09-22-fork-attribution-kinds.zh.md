@@ -9,7 +9,7 @@ kind: persistence-change
 
 ## 概述
 
-记录终端、续接、提醒与工作状态通知的归因类型，并与 retry 消息来源一同记录。本次转换以 sdk-user 消息来源记录为基础，该记录是两份记录都变更的每个根的前一版本。
+记录终端、续接、提醒与工作状态通知的归因类型，并与 retry 消息来源一同记录。本次转换对两份记录都变更的每个根跟随 `2026-11-24-todo-reminder-source`。
 
 ## 目录
 
@@ -27,20 +27,20 @@ id: 2026-09-22-fork-attribution-kinds
 baseline: false
 changes:
   - root: "event:agent/inbox/spliced"
-    previous: "2026-11-19-cua-input-notices"
-    after: "2ecd066011ceee26a6e3ea9834328615aac76689668fbbdbc7a44991c557c671"
+    previous: "2026-11-24-todo-reminder-source"
+    after: "0030623a192213525ae7f5d6c91f9dff5d609dc142523a653493fc9e57441a76"
     decision: same-version
   - root: "event:developer/message"
-    previous: "2026-11-19-cua-input-notices"
-    after: "c9310f6d8131040e838c44d889942f30bd119f653b815e3779f41a1b651f936e"
+    previous: "2026-11-24-todo-reminder-source"
+    after: "c8308b00645507224b25c870212ee55399abfbb7af3ac69e57eb43180b815b0a"
     decision: same-version
   - root: "event:session/title-llm-request"
-    previous: "2026-11-19-cua-input-notices"
-    after: "8b71dae5f77cf8f2b541ee92ebed2448aa180ad1178c7f12ef2060ea175fdbdd"
+    previous: "2026-11-24-todo-reminder-source"
+    after: "ff0d7a8fea85f26beb1a268936f06d96b856857b84a49488ffb354d68a2e509f"
     decision: same-version
   - root: "event:user/message"
-    previous: "2026-11-19-cua-input-notices"
-    after: "1c6578c0e2377ed3b717310f7d8a50f722da22145ed022813bc29386c7deab60"
+    previous: "2026-11-24-todo-reminder-source"
+    after: "3d122b6cb7308c647c51adb132758251fe781ee5a0a3f42e32b89cddf6da3cbe"
     decision: same-version
 ```
 
