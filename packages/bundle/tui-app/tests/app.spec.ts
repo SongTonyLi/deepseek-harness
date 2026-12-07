@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type { JobHooks, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { createAssistantMessage, createSystemMessage, createToolResultMessage, createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -760,7 +761,7 @@ describe('TuiApp', () => {
     expect(screen).toContain('turn stopped')
     expect(screen).not.toContain('tool text')
     // Events of another session are ignored.
-    const other = test.ctx.sessions.create('session-other' as Agent['id'])
+    const other = await createLiveSession(test.ctx, { id: 'session-other' as Agent['id'] })
     other.append('turn/start', { turn: 1 })
     other.append('turn/end', { turn: 1, reason: { kind: 'blocked' } })
     await test.settle()

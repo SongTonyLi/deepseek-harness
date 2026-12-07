@@ -54,6 +54,7 @@
       - option "qwen-token-plan"
       - option "qwen-token-plan-cn"
       - option "qwen-token-plan-individual"
+      - option "qwen-token-plan-individual-cn"
       - option "radius"
       - option "together"
       - option "vercel-ai-gateway"
@@ -64,6 +65,8 @@
       - option "xiaomi-token-plan-sgp"
       - option "zai"
       - option "zai-coding-cn"
+    - button "登录"
+    - paragraph: 该提供方使用订阅登录，而不是 API 密钥。
     - region "模型":
       - button "模型" [expanded]
       - button "获取可用模型"
@@ -73,5 +76,3 @@
       - button "高级设置"
     - button "取消"
     - button "保存"
-    - button "登录"
-    - paragraph: 该提供方使用订阅登录，而不是 API 密钥。

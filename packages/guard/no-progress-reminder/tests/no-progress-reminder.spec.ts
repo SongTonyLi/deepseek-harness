@@ -6,7 +6,7 @@ import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-t
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import GoalService from '@deepseek-ai/dsh-goal'
 import * as NoProgressReminder from '../src/index.ts'
 import type { Config } from '../src/index.ts'
@@ -434,7 +434,7 @@ describe('turn counting and injection cadence', () => {
 
   it('ignores turn/end on a session with no live agent', async () => {
     const ctx = await harness({ idleTurns: 1, requireGoal: false })
-    const orphan = ctx.sessions.create(SessionId('orphan'))
+    const orphan = await createLiveSession(ctx, { id: SessionId('orphan') })
     orphan.append('turn/start', { turn: 1 })
     orphan.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     ctx.llm.registerAdapter(['mock'], new MockAdapter([

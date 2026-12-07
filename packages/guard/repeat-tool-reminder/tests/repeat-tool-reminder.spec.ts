@@ -161,7 +161,7 @@ describe('chain semantics', () => {
               name: nestedName,
               arguments: {},
               ...exec.agent === undefined ? {} : { agent: exec.agent },
-              parent: exec.token,
+              parent: { token: exec.token, environment: exec.environment },
               signal: exec.signal,
             })
             nestedResults.push(result)
@@ -517,7 +517,7 @@ describe('blockThreshold', () => {
           name: 'loop',
           arguments: { q: 1 },
           ...exec.agent === undefined ? {} : { agent: exec.agent },
-          parent: exec.token,
+          parent: { token: exec.token, environment: undefined },
           signal: exec.signal,
         }))
         return [{ type: 'text', text: 'ok' }]

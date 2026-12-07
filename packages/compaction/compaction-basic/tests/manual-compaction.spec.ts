@@ -1,8 +1,8 @@
 import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createUnpublishedSession, MemorySessionDataService, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
@@ -22,7 +22,10 @@ import type {
   StreamChunk,
   TokenUsage,
 } from '@deepseek-ai/dsh-llm'
-import SessionStore, { buildForkSeed, Session, type SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { buildForkSeed, type SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session as SessionInterface } from '@deepseek-ai/dsh-session'
+import SessionStore, { type Session } from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -138,7 +141,7 @@ async function seedHistory(harness: LoopHarness): Promise<void> {
 }
 
 /** Text of every derived model-visible message, in request order. */
-function derivedText(session: Session): string[] {
+function derivedText(session: SessionInterface): string[] {
   return session.deriveMessages().map((message: Message) => message.content
     .map(block => block.type === 'text' ? block.text : '')
     .join(''))
@@ -172,8 +175,8 @@ function deferred(): { promise: Promise<undefined>; resolve: () => void } {
 }
 
 /** A closed-tail session with compactable exchanges and no live agent. */
-function closedConversation(turns = 2, lastTurnNumber = turns): Session {
-  const session = Session.create(brandString<SessionId>(`closed-${turns}-${lastTurnNumber}`))
+async function closedConversation(ctx: Context, turns = 2, lastTurnNumber = turns): Promise<Session> {
+  const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>(`closed-${turns}-${lastTurnNumber}`) })
   for (let index = 1; index <= turns; index += 1) {
     const turn = index === turns ? lastTurnNumber : index
     session.append('turn/start', { turn })
@@ -237,6 +240,7 @@ function detachedService(): { ctx: Context; compact: GatedCompactionEngine; flus
   const ctx = new Context()
   void new LlmRuntime(ctx)
   void new SessionStore(ctx)
+  new PersistedSessionDataService(ctx)
   new SessionProjectionRegistry(ctx)
   void new TokenMeter(ctx)
   ctx.llm.registerAdapter([MODEL], new TextAdapter())
@@ -248,7 +252,7 @@ function detachedService(): { ctx: Context; compact: GatedCompactionEngine; flus
   return { ctx, compact: new GatedCompactionEngine(ctx, { auto: false }), flushes: () => flushes }
 }
 
-function compactEvents(session: Session): SessionEvent[] {
+function compactEvents(session: SessionInterface): SessionEvent[] {
   return session.snapshotEvents().filter(event => event.type.startsWith('compaction/'))
 }
 
@@ -437,9 +441,18 @@ describe('compactNow through the real loop', () => {
 })
 
 describe('compactNow transaction and failure classification', () => {
+  let fixtureCtx!: Context
+  beforeEach(async () => {
+    fixtureCtx = new Context()
+    await fixtureCtx.plugin(MemorySessionDataService)
+  })
+  afterEach(async () => {
+    await fixtureCtx.fiber.dispose()
+  })
+
   it('returns null without writing a bracket for history that cannot be compacted', async () => {
     const { compact } = detachedService()
-    const session = Session.create(brandString<SessionId>('empty'))
+    const session = await createUnpublishedSession(fixtureCtx, { id: brandString<SessionId>('empty') })
     let released = 0
     const agent = fakeAgent(session, () => () => { released += 1 })
 
@@ -451,7 +464,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('commits a standalone bracket without consuming a turn number and checkpoints durability', async () => {
     const { compact, flushes } = detachedService()
-    const session = closedConversation(2, 7)
+    const session = await closedConversation(fixtureCtx, 2, 7)
     const agent = fakeAgent(session, () => () => undefined)
     const commandId = brandString<CommandId>('manual-compact-command')
 
@@ -477,7 +490,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('reports a live unmatched bracket as busy without summarizing', async () => {
     const { compact } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     session.append('compaction/start', {
       compactionId: brandString<CompactionId>('live-manual-compaction'),
       turn: null,
@@ -492,12 +505,12 @@ describe('compactNow transaction and failure classification', () => {
 
   it('ignores an unmatched bracket inherited before a later end-seed marker', async () => {
     const { compact } = detachedService()
-    const original = closedConversation(2)
+    const original = await closedConversation(fixtureCtx, 2)
     original.append('compaction/start', {
       compactionId: brandString<CompactionId>('stale-manual-compaction'),
       turn: null,
     })
-    const reloaded = Session.create(brandString<SessionId>('stale-orphan'), original.snapshotEvents())
+    const reloaded = await createUnpublishedSession(fixtureCtx, { id: brandString<SessionId>('stale-orphan'), seed: original.snapshotEvents() })
     const boundary = reloaded.snapshotEvents().findLast(event => event.type === 'session/end-seed')
     const orphan = reloaded.snapshotEvents().find(event => event.type === 'compaction/start')
     const agent = fakeAgent(reloaded, () => () => undefined)
@@ -513,7 +526,7 @@ describe('compactNow transaction and failure classification', () => {
     // forked closers — never a synthetic compaction/end. The child's end-seed
     // marker proves the inherited lock stale, so compaction is not blocked.
     const { compact } = detachedService()
-    const original = closedConversation(2)
+    const original = await closedConversation(fixtureCtx, 2)
     original.append('turn/start', { turn: 3 })
     original.append('compaction/start', {
       compactionId: brandString<CompactionId>('forked-manual-compaction'),
@@ -522,7 +535,7 @@ describe('compactNow transaction and failure classification', () => {
     const seed = buildForkSeed(original.snapshotEvents(), original.snapshotEvents().at(-1)!.seq)
     expect(seed.filter(event => event.type === 'compaction/end')).toEqual([])
     expect(seed.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'forked' } } })
-    const child = Session.create(brandString<SessionId>('forked-orphan'), seed)
+    const child = await createUnpublishedSession(fixtureCtx, { id: brandString<SessionId>('forked-orphan'), seed })
     const agent = fakeAgent(child, () => () => undefined)
 
     await expect(compact.compactNow(agent, SIGNAL)).resolves.not.toBeNull()
@@ -531,14 +544,14 @@ describe('compactNow transaction and failure classification', () => {
 
   it('scans a stale orphan independently of later repaired turn state', async () => {
     const { compact } = detachedService()
-    const original = closedConversation(2)
+    const original = await closedConversation(fixtureCtx, 2)
     original.append('compaction/start', {
       compactionId: brandString<CompactionId>('reloaded-manual-compaction'),
       turn: null,
     })
     original.append('turn/start', { turn: 3 })
     original.append('turn/end', { turn: 3, reason: { kind: 'interrupted' } })
-    const reloaded = Session.create(brandString<SessionId>('reloaded-orphan'), original.snapshotEvents())
+    const reloaded = await createUnpublishedSession(fixtureCtx, { id: brandString<SessionId>('reloaded-orphan'), seed: original.snapshotEvents() })
     const agent = fakeAgent(reloaded, () => () => undefined)
 
     await expect(compact.compactNow(agent, SIGNAL)).resolves.not.toBeNull()
@@ -547,7 +560,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('refuses an open turn in the log', async () => {
     const { compact } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     session.append('turn/start', { turn: 3 })
     const agent = fakeAgent(session, () => () => undefined)
 
@@ -558,7 +571,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('reports busy and skips summarization when admission is unavailable', async () => {
     const { compact } = detachedService()
-    const agent = fakeAgent(closedConversation(2), () => undefined)
+    const agent = fakeAgent(await closedConversation(fixtureCtx, 2), () => undefined)
 
     expect((await rejection(() => compact.compactNow(agent, SIGNAL))).code).toBe('busy')
     expect(compact.calls).toHaveLength(0)
@@ -566,7 +579,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('rejects a selected span replaced during summarization and records an error close', async () => {
     const { compact, flushes } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     let released = 0
     const agent = fakeAgent(session, () => () => { released += 1 })
     compact.duringSummary = () => {
@@ -588,7 +601,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('rejects a selected span whose middle node was replaced during summarization', async () => {
     const { compact } = detachedService()
-    const session = closedConversation(3)
+    const session = await closedConversation(fixtureCtx, 3)
     const agent = fakeAgent(session, () => () => undefined)
     compact.duringSummary = () => {
       const middle = session.surface.nodes[1]
@@ -608,7 +621,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('revalidates the selected span after the summarizer continuation settles', async () => {
     const { compact, flushes } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     const gate = deferred()
     const entered = deferred()
     compact.duringSummary = entered.resolve
@@ -649,7 +662,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('classifies a failing compaction/end as commit failure and leaves one orphan', async () => {
     const { compact, flushes } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     const agent = fakeAgent(session, () => () => undefined)
     const append = session.append.bind(session)
     vi.spyOn(session, 'append').mockImplementation(((type: string, ...rest: never[]) => {
@@ -673,7 +686,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('keeps a failed error-close as the commit failure and does not flush', async () => {
     const { compact, flushes } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     let released = 0
     const agent = fakeAgent(session, () => () => { released += 1 })
     compact.error = new Error('summary rejected')
@@ -694,7 +707,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('rejects a selected span whose pricing changed during summarization', async () => {
     const { ctx, compact } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     const agent = fakeAgent(session, () => () => undefined)
     const meter = ctx.tokenMeter
     const original = meter.measure.bind(meter)
@@ -715,7 +728,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('classifies a commit-body failure and still releases admission', async () => {
     const { compact } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     let released = 0
     const agent = fakeAgent(session, () => () => { released += 1 })
     const append = session.append.bind(session)
@@ -735,7 +748,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('keeps a commit failure when the durability checkpoint also fails', async () => {
     const { ctx, compact } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     const agent = fakeAgent(session, () => () => undefined)
     const append = session.append.bind(session)
     vi.spyOn(session, 'append').mockImplementation(((type: string, ...rest: never[]) => {
@@ -752,7 +765,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('compacts a session with no durable turn boundary without creating one', async () => {
     const { compact } = detachedService()
-    const session = Session.create(brandString<SessionId>('turnless'))
+    const session = await createUnpublishedSession(fixtureCtx, { id: brandString<SessionId>('turnless') })
     for (const text of [PROMPT, 'recent tail']) {
       session.append('user/message', createUserMessage({
         content: [{ type: 'text', text }],
@@ -772,7 +785,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('classifies a durability failure after the standalone bracket committed', async () => {
     const { ctx, compact } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     const agent = fakeAgent(session, () => () => undefined)
     vi.spyOn(ctx.sessions, 'flush').mockRejectedValueOnce(new Error('disk full'))
 
@@ -786,9 +799,9 @@ describe('compactNow transaction and failure classification', () => {
 
   it('lets a pre-aborted signal win before reservation, measurement, or summarization', async () => {
     const cases = [
-      { name: 'busy', session: closedConversation(2), release: undefined },
-      { name: 'empty', session: Session.create(brandString<SessionId>('pre-aborted-empty')), release: () => undefined },
-      { name: 'compactable', session: closedConversation(2, 9), release: () => undefined },
+      { name: 'busy', session: await closedConversation(fixtureCtx, 2), release: undefined },
+      { name: 'empty', session: await createUnpublishedSession(fixtureCtx, { id: brandString<SessionId>('pre-aborted-empty') }), release: () => undefined },
+      { name: 'compactable', session: await closedConversation(fixtureCtx, 2, 9), release: () => undefined },
     ] as const
 
     for (const testCase of cases) {
@@ -821,7 +834,7 @@ describe('compactNow transaction and failure classification', () => {
     const controller = new AbortController()
     const reason = new Error('cancelled by the caller')
     let released = 0
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     const agent = fakeAgent(session, () => () => { released += 1 })
     compact.duringSummary = () => { controller.abort(reason) }
     compact.error = new Error('summarizer aborted')
@@ -839,7 +852,7 @@ describe('compactNow transaction and failure classification', () => {
     const { compact } = detachedService()
     const controller = new AbortController()
     const reason = new Error('agent cancelled maintenance')
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     const agent = fakeAgent(session, () => () => undefined, controller.signal)
     compact.duringSummary = () => { controller.abort(reason) }
     compact.error = new Error('summarizer observed cancellation')
@@ -854,7 +867,7 @@ describe('compactNow transaction and failure classification', () => {
     const { compact } = detachedService()
     const controller = new AbortController()
     const reason = new Error('cancelled by the caller')
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     const agent = fakeAgent(session, () => () => undefined)
     compact.duringSummary = () => { controller.abort(reason) }
 
@@ -869,7 +882,7 @@ describe('compactNow transaction and failure classification', () => {
     const reason = new Error('cancelled during flush')
     const flushGate = Promise.withResolvers<boolean>()
     const flush = vi.spyOn(ctx.sessions, 'flush').mockReturnValueOnce(flushGate.promise)
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     let released = 0
     const agent = fakeAgent(session, () => () => { released += 1 })
 
@@ -894,7 +907,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('preserves raw output and usage in the manual summary event', async () => {
     const { compact } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     const agent = fakeAgent(session, () => () => undefined)
     compact.rawOutput = [
       { type: 'text', text: 'checkpoint' },
@@ -911,7 +924,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('makes duration derivable from the opening and closing marker times', async () => {
     const { compact } = detachedService()
-    const session = closedConversation(2)
+    const session = await closedConversation(fixtureCtx, 2)
     const agent = fakeAgent(session, () => () => undefined)
     const openedAt = Date.now()
     const originalNow = Date.now
@@ -934,7 +947,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('excludes concurrent automatic and manual compaction of one session', async () => {
     const { compact } = detachedService()
-    const session = closedConversation(3)
+    const session = await closedConversation(fixtureCtx, 3)
     const agent = fakeAgent(session, () => () => undefined)
     const gate = deferred()
     compact.gate = gate.promise
@@ -956,7 +969,7 @@ describe('compactNow transaction and failure classification', () => {
 
   it('excludes a manual request while an explicit region compaction runs', async () => {
     const { compact } = detachedService()
-    const session = closedConversation(3)
+    const session = await closedConversation(fixtureCtx, 3)
     session.append('turn/start', { turn: 4 })
     const agent = fakeAgent(session, () => () => undefined)
     const gate = deferred()

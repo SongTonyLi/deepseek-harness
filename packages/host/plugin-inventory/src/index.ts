@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-app-boot'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 // Typert-generated ./typert and ./remote artifacts import Zod at runtime.
 import type {} from 'zod'
+import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import type {
   AgentPresetPluginGroup,
   PluginEntryId,
@@ -49,7 +50,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
    */
   @Remote('list')
   async list(): Promise<PluginInventorySnapshot> {
-    return readPluginInventory(this.ctx)
+    return readPluginInventory(this.ctx, (specifier, parentURL) => this.ctx.get('pluginPackages')?.metaOf(specifier, parentURL))
   }
 }
 
@@ -57,15 +58,18 @@ export default PluginInventoryGateway
 
 /** Read current Loader entries and optional preset compositions.
  * @param ctx Context with the Loader service.
- * @returns Current inventory with optional display metadata and no separate runtime cache.
+ * @param metaOf Display metadata for a module specifier and resolution base, or undefined when there is none.
+ * @returns Current entry states, read from the Loader on every call, with the display metadata `metaOf` supplies.
  */
-export async function readPluginInventory(ctx: Context): Promise<PluginInventorySnapshot> {
+export async function readPluginInventory(
+  ctx: Context,
+  metaOf: (specifier: string, parentURL: string) => PluginLocalizedMeta | undefined,
+): Promise<PluginInventorySnapshot> {
   const entries: PluginInventoryEntry[] = []
-  const packages = ctx.get('pluginPackages')
   for (const entry of ctx.loader.entries()) {
     if (entry.options.group) continue
     const base = entry.parent.tree.ctx.baseUrl
-    const meta = base === undefined ? undefined : packages?.metaOf(entry.options.name, base)
+    const meta = base === undefined ? undefined : metaOf(entry.options.name, base)
     const fiber = entry.fiber
     const fiberPhase = pluginFiberPhase(fiber?.state)
     let diagnostic: string | undefined
@@ -88,7 +92,7 @@ export async function readPluginInventory(ctx: Context): Promise<PluginInventory
     composition => ({
       ...composition,
       rows: composition.rows.map(({ fiberState, ...row }) => {
-        const meta = ctx.baseUrl === undefined ? undefined : packages?.metaOf(row.moduleName, ctx.baseUrl)
+        const meta = ctx.baseUrl === undefined ? undefined : metaOf(row.moduleName, ctx.baseUrl)
         return {
           ...row,
           fiberPhase: pluginFiberPhase(fiberState),

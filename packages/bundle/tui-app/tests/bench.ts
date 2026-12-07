@@ -7,12 +7,12 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentHandle, AgentOptions, AssistantStreamFrame, CreateAgentOptions, Model, ModelSelection } from '@deepseek-ai/dsh-agent'
 import AgentDefaultModelConfig from '@deepseek-ai/dsh-agent-default-model'
-import { createInboxStub } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createInboxStub, createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { LlmAttemptId, createAssistantMessage, createToolResultMessage, createUserMessage, type StreamChunk, type ContentBlock, type ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionEventMap, SessionEventType, SessionId, SurfaceEventType } from '@deepseek-ai/dsh-session'
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -496,6 +496,7 @@ export async function bench(options: {
   before?(ctx: Context): Promise<void> | void
 } = {}): Promise<Bench> {
   const ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionStore)
   // The Agent registry reads a Session projection during activation. Mount it in
   // a scope whose `sessionProjections` resolves to a real registry, so a spec can
@@ -531,7 +532,8 @@ export async function bench(options: {
   const childStatuses = new Map<SessionId, 'idle' | 'running'>()
   ctx.agents.setFactory({
     async createAgent(ownerCtx: Context, createOptions: CreateAgentOptions): Promise<AgentHandle> {
-      const session = ctx.sessions.create(createOptions.sessionId, {
+      const session = await createLiveSession(ctx, {
+        id: createOptions.sessionId,
         ...createOptions.meta === undefined ? {} : { meta: createOptions.meta },
       })
       const agent: Agent = {
@@ -559,6 +561,7 @@ export async function bench(options: {
       return { agent, dispose: () => Promise.resolve() }
     },
     resume: () => Promise.reject(new Error('not used')),
+    createFromData: () => Promise.reject(new Error('not used')),
   })
   const { agent } = await ctx.agents.create({
     sessionId: 'session-tui-test' as Agent['id'],

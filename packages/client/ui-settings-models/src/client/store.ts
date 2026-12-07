@@ -67,11 +67,19 @@ export interface ProviderDirectoryEntry {
   readonly error?: string
 }
 
+/** Visual row rank in the provider list: built-in adapters first, then directory order. */
+function providerOrderRank(provider: string): number {
+  if (provider === 'deepseek-account') return 0
+  if (provider === 'deepseek-official') return 1
+  if (provider === 'cursor') return 2
+  return 3
+}
+
 /**
  * Join declared configurable providers with the currently registered routes.
  * @param registered - live provider routes in registration order.
  * @param directory - declared configurable providers in declaration order.
- * @returns account and official routes first, then other routes in their original order.
+ * @returns account, official, and Cursor routes first, then other routes in their original order.
  */
 export function joinProviderDirectory(
   registered: readonly LlmProviderInfo[],
@@ -102,8 +110,7 @@ export function joinProviderDirectory(
     })
   }
   return rows.toSorted((left, right) =>
-    (left.provider === 'deepseek-account' ? 0 : left.provider === 'deepseek-official' ? 1 : 2)
-      - (right.provider === 'deepseek-account' ? 0 : right.provider === 'deepseek-official' ? 1 : 2))
+    providerOrderRank(left.provider) - providerOrderRank(right.provider))
 }
 
 /** One provider row the page renders. */
@@ -302,7 +309,7 @@ export class ModelsSettingsStore {
       }
     })
     if (rows.some(row => row.entry.provider === 'deepseek-account')) {
-      const catalog = await this.ctx.remote.session.modelCatalog()
+      const catalog = await this.ctx.remote.models.catalog()
       for (const row of rows) {
         if (row.entry.provider === 'deepseek-account') row.accountAvailable = catalog.ok
           && catalog.value.groups.some(group => group.id === 'deepseek-account' && group.models.length > 0)

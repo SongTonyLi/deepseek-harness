@@ -354,9 +354,6 @@ describe('in-process structured output', () => {
     const result = await run.result
     expect(result.stopReason).toBe('error')
     expect(result.structured).toBeUndefined()
-    expect(result.diagnostic).toBe(
-      'Child route mock/mock failed (STRUCTURED_OUTPUT_MISSING): the child finished without recording structured output.',
-    )
     // Exactly one model request and one caller-supplied user message: no nudge turn exists.
     expect(adapter.requests.length).toBe(1)
     const child = run.localAgent
@@ -809,7 +806,7 @@ describe('in-process structured output', () => {
       // from under the live child: the registration rides the CHILD's fiber.
       disposeProvider()
       const child = run.localAgent
-      expect(ctx.tools.get(STRUCTURED_OUTPUT_TOOL, child)).toBeDefined()
+      expect(ctx.tools.get(STRUCTURED_OUTPUT_TOOL, child)?.environment).toBe('independent')
       const result = await run.result
       expect(result.structured).toEqual({ answer: 4 })
       expect(ctx.agents.get(run.id)).toBeUndefined()

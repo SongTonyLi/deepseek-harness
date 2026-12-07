@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { GoalId } from '@deepseek-ai/dsh-goal/types'
 import GoalService from '@deepseek-ai/dsh-goal'
@@ -1346,7 +1346,7 @@ describe('same-session goal driving', () => {
 
   it('ignores session events without an exact owning agent and retires disposed agent state', async () => {
     const test = await harness([])
-    const orphan = test.ctx.sessions.create(brandString<SessionId>('goal-session-orphan'))
+    const orphan = await createLiveSession(test.ctx, { id: brandString<SessionId>('goal-session-orphan') })
     orphan.append('turn/start', {
       turn: 1,
     })
@@ -1781,7 +1781,7 @@ describe('last closed turn workspace mutation', () => {
 describe('workspace mutation projection', () => {
   it('counts a result only when its call was recorded in the same turn', async () => {
     const test = await harness([])
-    const session = test.ctx.sessions.create(brandString<SessionId>('goal-workspace-cross-turn'))
+    const session = await createLiveSession(test.ctx, { id: brandString<SessionId>('goal-workspace-cross-turn') })
     session.append('turn/start', { turn: 1 })
     session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('edit-earlier'), name: 'edit', arguments: '{}' })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -1804,7 +1804,7 @@ describe('workspace mutation projection', () => {
 
   it('matches a reused callId to its latest call in the turn', async () => {
     const test = await harness([])
-    const session = test.ctx.sessions.create(brandString<SessionId>('goal-workspace-reused-call'))
+    const session = await createLiveSession(test.ctx, { id: brandString<SessionId>('goal-workspace-reused-call') })
     session.append('turn/start', { turn: 1 })
     session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('reused'), name: 'edit', arguments: '{}' })
     session.append('tool/call', { turn: 1, step: 2, callId: ToolCallId('reused'), name: 'todo', arguments: '{}' })
@@ -1821,7 +1821,7 @@ describe('workspace mutation projection', () => {
 
   it('keeps a successful mutation when a later call reuses its callId after the result', async () => {
     const test = await harness([])
-    const session = test.ctx.sessions.create(brandString<SessionId>('goal-workspace-reused-after-result'))
+    const session = await createLiveSession(test.ctx, { id: brandString<SessionId>('goal-workspace-reused-after-result') })
     session.append('turn/start', { turn: 1 })
     session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('reused-late'), name: 'edit', arguments: '{}' })
     session.append('tool/result', {

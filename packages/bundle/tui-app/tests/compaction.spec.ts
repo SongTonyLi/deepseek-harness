@@ -1,10 +1,12 @@
 /** The compaction ledger over real session appends, and the account it formats. */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { CompactionId, compactCheckpointSource } from '@deepseek-ai/dsh-compaction'
 import { ToolCallId, createAssistantMessage, createToolResultMessage, createUserMessage, type ContentBlock, type MessageSource } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionSeq, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import {
   COMPACTION_ACCOUNT_PARTS,
   CompactionLedger,
@@ -24,8 +26,10 @@ async function logged(estimate: (tokens: number) => number | undefined = () => 4
   outcomes: CompactionOutcome[]
 }> {
   const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionStore)
-  const session = ctx.sessions.create('session-compaction' as SessionId)
+  const session = await createLiveSession(ctx, { id: 'session-compaction' as SessionId })
   const ledger = new CompactionLedger(message => estimate(message.content.length))
   const outcomes: CompactionOutcome[] = []
   let turn = 0

@@ -12,13 +12,13 @@ import AgentRegistry, {
   type ResumeAgentOptions,
 } from '@deepseek-ai/dsh-agent'
 import AgentDefaultModelConfig from '@deepseek-ai/dsh-agent-default-model'
-import { createInboxStub } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createInboxStub, createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ToolWorkflowRunStartData } from '@deepseek-ai/dsh-tool-workflow/types'
-import SessionStore from '@deepseek-ai/dsh-session'
 import { SessionLogOffset, type EpochHeader, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { BTW_SANDBOXED_TOOLS, BTW_TOOLS } from '../src/btw.ts'
 import { Config, apply } from '../src/index.ts'
@@ -68,6 +68,7 @@ async function bench(
   } = {},
 ): Promise<{ ctx: Context; observed: Observed }> {
   const ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   // The AgentLoop registers this projection in production; the scripted factory
@@ -91,7 +92,8 @@ async function bench(
     agentOptions?: CreateAgentOptions['agentOptions'],
     inheritedEventCount?: SessionLogOffset,
   ): Promise<AgentHandle> => {
-    const session = ctx.sessions.create(id, {
+    const session = await createLiveSession(ctx, {
+      id,
       ...meta === undefined ? {} : { meta },
       ...seed === undefined ? {} : { seed, inheritedEventCount: inheritedEventCount ?? SessionLogOffset(seed.length) },
     })
@@ -157,6 +159,7 @@ async function bench(
         resumeOptions.agentOptions,
       )
     },
+    createFromData: () => Promise.reject(new Error('not used')),
   })
   if (options.noPersistence !== true) {
     const history = options.history ?? []

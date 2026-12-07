@@ -1,12 +1,25 @@
 /** Backend previews follow focus without changing the session choice. */
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { visibleWidth } from '@earendil-works/pi-tui'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import { SandboxPrompt } from '../src/sandbox.ts'
 import { createPalette } from '../src/style.ts'
 
 const palette = createPalette(false)
-const session = Session.create(SessionId('sandbox-picker'))
+let ctx: Context
+let session: Session
+
+beforeAll(async () => {
+  ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
+  session = await createUnpublishedSession(ctx, { id: SessionId('sandbox-picker') })
+})
+
+afterAll(async () => {
+  await ctx.fiber.dispose()
+})
 const provider = { containerSupported: true, backendFor: () => 'container' as const }
 const policy = { mode: 'workspace-write' as const, workspaceRoot: '/work/project' }
 const text = (prompt: SandboxPrompt): string => prompt.render(100).join('\n')
