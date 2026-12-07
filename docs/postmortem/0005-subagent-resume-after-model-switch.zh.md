@@ -2,7 +2,7 @@
 
 [English](0005-subagent-resume-after-model-switch.md) | 中文
 
-Status: resolved. 冷恢复仍保留记录的路由。本地错误通知现在写明该路由和脱敏后的原因。
+Status: resolved. 冷恢复仍保留记录的路由。本地错误通知现在输出 `Subagent failure (code: <code>[; HTTP status: <status>])`，不含原始错误消息或路由；用户请求的停止输出 `The user stopped this subagent.`。
 
 ## 执行摘要
 
@@ -24,11 +24,11 @@ Status: resolved. 冷恢复仍保留记录的路由。本地错误通知现在�
 
 ## 机制与证据限制
 
-本检出目录的[子智能体描述符](../../packages/subagent/subagent/src/descriptor.ts)保存 `agentProvider`、`agentModel` 和 `agentReasoningEffort`。[冷恢复](../../packages/subagent/subagent/src/manager.ts)将这些记录字段传给子智能体实例化，而不是用父智能体的当前选择替换它们。[继续执行测试](../../packages/subagent/subagent/tests/continuation.spec.ts)“reapplies the descriptor model route and reasoning effort on cold resume”在定向运行中通过。这验证了仓库中的机制，不能补足运行会话中失败工作智能体未提供的异常。
+当前子智能体在 `model/selection` 事件中记录路由，而历史[子智能体描述符](../../packages/subagent/subagent/src/descriptor.ts)保存 `agentProvider`、`agentModel` 和 `agentReasoningEffort`。[冷恢复](../../packages/subagent/subagent/src/manager.ts)将该记录选择传给子智能体实例化，而不是用父智能体的当前选择替换它。[继续执行测试](../../packages/subagent/subagent/tests/continuation.spec.ts)“reapplies the recorded model route and reasoning effort on cold resume”在定向运行中通过。这验证了仓库中的机制，不能补足运行会话中失败工作智能体未提供的异常。
 
 [模型发现](../../packages/subagent/tool-subagent/src/list-models.ts)按照 Session 获授权的路由筛选提供方。没有记录模型选择策略时，它将发现范围限制在父智能体的当前路由。[显式子模型选择](../../packages/subagent/tool-subagent/src/model-selection.ts)另行执行授权检查。因此，父智能体切换模型，并不意味着所有旧子路由仍可选择，也不意味着已有子智能体已切换模型。
 
-反复发送消息本身不会替换记录的路由。但是，单凭发现结果中的拒绝，不能证明已有子智能体唤醒时到底是哪项检查或提供方请求失败。本次事故缺少失败轮次的结构化错误、嵌套原因，以及运行时路由解析跟踪。它不能证明凭据撤销、令牌耗尽、推理强度不兼容，也不能证明每次模型切换都会失败。冷恢复仍保留记录的路由，不会自动改用父智能体后来的路由。本地结果以错误结束时，父级通知现在包含该路由和脱敏后的原因。
+反复发送消息本身不会替换记录的路由。但是，单凭发现结果中的拒绝，不能证明已有子智能体唤醒时到底是哪项检查或提供方请求失败。本次事故缺少失败轮次的结构化错误、嵌套原因，以及运行时路由解析跟踪。它不能证明凭据撤销、令牌耗尽、推理强度不兼容，也不能证明每次模型切换都会失败。冷恢复仍保留记录的路由，不会自动改用父智能体后来的路由。结算轮次以错误结束的本地结果现在在 activation 结果和父级通知上提供 `Subagent failure (code: <code>[; HTTP status: <status>])`，不含原始错误消息或子级路由，取代已退役的 `local-failure.ts` `Child route ...` 通知。
 
 ## 为什么调查重复了工作
 
@@ -42,11 +42,11 @@ Status: resolved. 冷恢复仍保留记录的路由。本地错误通知现在�
 4. 负责人变化时，显式重新分配共享任务。任务就绪不会启动空闲智能体；应向新负责人发送任务说明。
 5. 如需保留原子智能体的身份和历史，先保留它们，并获取错误及路由可用性的证据，再选择运行时修复方案。新建替代者不等于迁移旧子智能体。
 
-路由检查和替换步骤仍是操作建议。父级通知中的路由和原因现在属于本地结算结果。
+路由检查和替换步骤仍是操作建议。本地结算现在只报告错误码和可选 HTTP 状态，不泄露原始错误文本。
 
 ## 防护
 
-- 本地结果以 `error` 结束时，activation 结果和父级通知包含 `Child route <provider>/<model> failed (<code>): <message>`。没有路由时，句子是 `Child turn failed (<code>): <message>`。
-- `<message>` 是已提交轮次失败的自身文本；若 `turn/end` 未能提交，则是实时错误的自身消息。Bearer 令牌、`sk-` 密钥，以及 `api_key`、`access_token` 或 `secret` 赋值会变成 `[redacted]`。请求 id 和 cause 链不进入通知。文本限制为 4096 个 UTF-8 字节。
-- 冷恢复仍使用子智能体记录的路由。一项测试让父智能体在新路由上完成一轮，同时旧提供方继续服务旧子智能体，新建子智能体则使用父级路由。同一切换在该提供方注销后，通知写明 `NO_ADAPTER` 和记录的路由。
-- 这些用例在 [`continuation.spec.ts`](../../packages/subagent/subagent/tests/continuation.spec.ts)。脱敏和字节限制在 [`local-failure.spec.ts`](../../packages/subagent/subagent/tests/local-failure.spec.ts)。一条本地失败的父级记录在 [`subagent-local-failure-notice`](../../snapshots/session/subagent-local-failure-notice/snapshot.yml)。
+- 结算轮次以 `error` 结束的本地执行在 activation 结果和父级通知上包含 `Subagent failure (code: <code>)` 或 `Subagent failure (code: <code>; HTTP status: <status>)`，省略可能包含原始响应体的原始错误消息以及子级路由。
+- 结算轮次因用户请求以 `aborted` 结束的本地执行包含 `The user stopped this subagent.`，取代已退役的 fork 本地 `local-failure.ts` `Child route ...` 通知。
+- 冷恢复仍使用子智能体记录的路由，而不是回退到父智能体后来的路由。
+- 冷恢复路由用例在 [`continuation.spec.ts`](../../packages/subagent/subagent/tests/continuation.spec.ts)；本地结束诊断用例在 [`local-result.spec.ts`](../../packages/subagent/subagent/tests/local-result.spec.ts) 与 `continuation.spec.ts`；一条本地模型失败的父级记录在 [`subagent-model-failure`](../../snapshots/session/subagent-model-failure/snapshot.yml)。

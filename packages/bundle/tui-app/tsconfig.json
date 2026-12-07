@@ -45,6 +45,12 @@
       "path": "../../core/session"
     },
     {
+      "path": "../../core/session-data"
+    },
+    {
+      "path": "../../core/session-store"
+    },
+    {
       "path": "../../core/tools"
     },
     {
@@ -97,6 +103,9 @@
     },
     {
       "path": "../../session/session-continuation"
+    },
+    {
+      "path": "../../session/session-data-persisted"
     },
     {
       "path": "../../session/session-persistence"

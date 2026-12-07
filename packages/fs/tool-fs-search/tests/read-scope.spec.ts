@@ -7,12 +7,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as ToolFsSearch from '@deepseek-ai/dsh-tool-fs-search'
 import { buildGrepCommand } from '@deepseek-ai/dsh-tool-fs-search'
@@ -36,9 +39,9 @@ function call(name: string, args: Record<string, unknown>, agent?: Agent) {
 }
 
 /** An agent whose session workspace is `cwd`; the search tools read only its session. */
-function agentIn(cwd: string): Agent {
-  const id = SessionId(`search-scope-${++calls}`)
-  const session = Session.create(id, undefined, { version: SESSION_FORMAT_VERSION, id, createdAt: 0, isSeeded: false, cwd })
+async function agentIn(cwd: string): Promise<Agent> {
+  const id = brandString<SessionId>(`search-scope-${++calls}`)
+  const session = await createUnpublishedSession(ctx, { id, meta: { cwd } })
   return { session } as Partial<Agent> as Agent
 }
 
@@ -56,8 +59,10 @@ beforeEach(async () => {
   current = ws
   ctx = new Context()
   ctx.provide('workingDirectory', { get: () => current, ensure: () => Promise.resolve(current) })
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: ws })
@@ -95,14 +100,14 @@ describe('search read fence', () => {
 
   it('scopes a pathless search to the calling session workspace', async () => {
     await ctx.plugin(WorkspaceReadSandbox)
-    expect(text(await call('grep', { pattern: 'needle' }, agentIn(ws)))).toContain('a.txt')
+    expect(text(await call('grep', { pattern: 'needle' }, await agentIn(ws)))).toContain('a.txt')
     const agentless = await call('grep', { pattern: 'needle' })
     expect(text(agentless)).toContain('grep cannot search ".": the sandbox hides this path from this session')
   })
 
   it('fences the directory the search runs in, not the workspace the session started in', async () => {
     await ctx.plugin(WorkspaceReadSandbox)
-    const agent = agentIn(ws)
+    const agent = await agentIn(ws)
     await mkdir(join(ws, 'sub'))
     await writeFile(join(ws, 'sub', 'b.txt'), 'needle in the subdirectory\n')
     await writeFile(join(ws, 'sub', '.env'), 'needle=sk-test\n')

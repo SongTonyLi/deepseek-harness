@@ -1,4 +1,7 @@
+/* oxlint-disable typescript/no-unsafe-assignment -- Vitest asymmetric matchers are typed as any. */
+
 import { listChildren } from '../src/list-children.ts'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,7 +22,7 @@ import * as SubagentFork from '@deepseek-ai/dsh-subagent-fork-in-process'
 import * as SubagentControl from '@deepseek-ai/dsh-tool-subagent-control'
 import type { ContentBlock, GenerateOptions, MessageId, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { type ProviderRequestId, type ToolCallId, createAssistantMessage, createUserMessage, LlmAdapter, LlmError, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { type ProviderRequestId, type ToolCallId, createAssistantMessage, createUserMessage, LlmAdapter, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -272,6 +275,7 @@ describe('continuable activation capacity', () => {
     const ctx = new Context()
     try {
       await mountWorkingDirectoryFixture(ctx)
+      await ctx.plugin(PersistedSessionDataService)
       if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
       await expect(ctx.plugin(SubagentRuntime, { maxActiveSubagents })).rejects.toThrow()
     } finally {
@@ -283,6 +287,7 @@ describe('continuable activation capacity', () => {
     const ctx = new Context()
     try {
       await mountWorkingDirectoryFixture(ctx)
+      await ctx.plugin(PersistedSessionDataService)
       if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
       const live = await liveConfig(ctx, SubagentRuntime, { maxDepth: 4 })
       subagentConfigs.set(ctx, live)
@@ -778,7 +783,9 @@ describe('SubagentRuntime.startActivation', () => {
     }, { global: true })
 
     await expect(ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' }))
-      .rejects.toThrow(/start publication failed/)
+      .rejects.toThrow(expect.objectContaining({
+        errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('start publication failed') })]),
+      }))
 
     await vi.waitFor(() => {
       expect(ctx.agents.list().map(agent => agent.id)).toEqual([brandString<SessionId>('parent')])
@@ -3117,10 +3124,7 @@ describe('continuable review regressions', () => {
       let settled = false
       const result = started.result.then((value) => { settled = true; return value })
       await vi.waitFor(() => { expect(settled).toBe(true) })
-      await expect(result).resolves.toMatchObject({
-        stopReason: 'error',
-        diagnostic: `Child route mock/mock failed (UNKNOWN): first ${failedEvent} unavailable`,
-      })
+      await expect(result).resolves.toMatchObject({ stopReason: 'error' })
       expect(ends).toHaveLength(1)
       expect(ends[0]!.stopReason).toBe('error')
       expect(adapter.requests).toHaveLength(failedEvent === 'turn/start' ? 0 : 1)
@@ -4124,6 +4128,25 @@ describe('continuable settlement delivery', () => {
     )
   })
 
+  it('tells the parent which failure ended the child turn', async () => {
+    const rateLimited: StreamChunk[] = [{
+      type: 'finish',
+      reason: { kind: 'error', failure: { message: 'raw provider body', code: 'RATE_LIMIT', status: 429 } },
+    }]
+    const { ctx, parent } = await setup([rateLimited, textResponse('parent ack')])
+    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
+    await waitNoActivation(ctx, started.childId)
+
+    await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
+    await expect(started.result).resolves.toEqual({
+      output: [], stopReason: 'error', diagnostic: 'Subagent failure (code: RATE_LIMIT; HTTP status: 429)',
+    })
+    expect(settlementNotices(parent)[0]!.text).toBe(
+      `Background subagent ${started.name} failed before it finished.\nIt left no closing message.\n`
+      + 'Subagent failure (code: RATE_LIMIT; HTTP status: 429)',
+    )
+  })
+
   it('tells the parent a policy-rejected delivery was declined, not finished', async () => {
     const { ctx, parent } = await setup([textResponse('parent ack')])
     // A pre-step rejection on the child — a UserPromptSubmit deny, a policy
@@ -4175,7 +4198,7 @@ describe('continuable settlement delivery', () => {
     expect(hasUserText(child.events, 'second task')).toBe(false)
     expect(settlementNotices(parent)[0]!.text).toBe(
       `Background subagent ${started.name} failed before it finished.\nIts closing message:\nthe answer\n`
-      + 'Child route mock/mock failed (UNKNOWN): ENOSPC: no space left on device',
+      + 'Subagent failure (code: UNKNOWN)',
     )
   })
 
@@ -4237,6 +4260,27 @@ describe('continuable settlement delivery', () => {
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     expect(settlementNotices(parent)[0]!.text).toBe(
       `Background subagent ${started.name} was stopped before it finished.\nIt left no closing message.`,
+    )
+  })
+
+  it('tells the parent that the user stopped the child', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('working'), gate: release.promise },
+      { chunks: textResponse('parent ack') },
+    ])
+    const { ctx, parent } = await setupWith(adapter)
+    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+
+    ctx.subagents.interrupt(started.childId, { kind: 'user' })
+    release.resolve(undefined)
+    await waitNoActivation(ctx, started.childId)
+
+    await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
+    expect(settlementNotices(parent)[0]!.text).toBe(
+      `Background subagent ${started.name} was stopped before it finished.\nIt left no closing message.\n`
+      + 'The user stopped this subagent.',
     )
   })
 
@@ -5013,9 +5057,7 @@ describe('continuable errors', () => {
     await parent.whenIdle()
 
     const failure = settlementNotices(parent).find(notice => notice.stopReason === 'error')
-    expect(failure?.text).toContain(
-      'Child route retained/retained-model failed (NO_ADAPTER): no adapter registered for provider "retained"',
-    )
+    expect(failure?.text).toContain('Subagent failure (code: NO_ADAPTER)')
     const fresh = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'caller' })
     await waitNoActivation(ctx, fresh.childId)
     expect(current.requests.some(request =>
@@ -5023,14 +5065,14 @@ describe('continuable errors', () => {
     )).toBe(true)
   })
 
-  it('reports the child route and redacts credential-like failure text', async () => {
+  it('omits credential-like failure text while still reporting the error code', async () => {
     const { ctx, parent } = await setup([[
       {
         type: 'finish',
         reason: {
           kind: 'error',
           failure: {
-            message: 'provider rejected the key Bearer secret-token sk-testsecretvalue api_key=supersecret access_token: tok secret=hideme but not a secret word',
+            message: 'provider rejected the key Bearer secret-token sk-testsecretvalue api_key=supersecret access_token: tok secret=hideme',
             code: 'AUTH',
             requestId: brandString<ProviderRequestId>('req-should-not-leak'),
           },
@@ -5041,40 +5083,13 @@ describe('continuable errors', () => {
     await waitNoActivation(ctx, started.childId)
     await vi.waitFor(() => { expect(settlementNotices(parent)).toHaveLength(1) })
     const text = settlementNotices(parent)[0]!.text
-    expect(text).toContain(
-      'Child route mock/mock failed (AUTH): provider rejected the key [redacted] [redacted] [redacted] [redacted] [redacted] but not a secret word',
-    )
+    expect(text).toContain('Subagent failure (code: AUTH)')
     expect(text).not.toContain('secret-token')
     expect(text).not.toContain('sk-testsecretvalue')
     expect(text).not.toContain('supersecret')
+    expect(text).not.toContain('hideme')
     expect(text).not.toContain('req-should-not-leak')
     expect(text).toContain('It left no closing message.')
-  })
-
-  it.each([
-    ['a HarnessError', (): unknown => new LlmError('adapter missing', 'NO_ADAPTER'), 'Child route mock/mock failed (NO_ADAPTER): adapter missing'],
-    ['a non-Error', (): unknown => 'plain failure', 'Child route mock/mock failed (UNKNOWN): unknown failure'],
-  ])('reports %s when turn startup fails before the ending is committed', async (_label, thrown, diagnostic) => {
-    const { ctx, parent } = await setup([textResponse('unused')])
-    ctx.on('subagent/start', ({ id }) => {
-      const child = ctx.agents.get(id)!
-      const append = child.session.append.bind(child.session)
-      const spy = vi.spyOn(child.session, 'append')
-      spy.mockImplementation(((type: string, ...rest: never[]) => {
-        if (type === 'turn/start') {
-          spy.mockRestore()
-          throw thrown()
-        }
-        return (append as (...args: never[]) => unknown)(type as never, ...rest)
-      }) as never)
-    })
-    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'caller' })
-    try {
-      await expect(started.result).resolves.toMatchObject({ stopReason: 'error', diagnostic })
-    } finally {
-      await started.dispose()
-      await ctx.fiber.dispose()
-    }
   })
 
   it('unloading the manager drains its live activations', async () => {

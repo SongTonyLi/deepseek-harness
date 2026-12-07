@@ -9,7 +9,7 @@ kind: persistence-change
 
 ## 概述
 
-记录终端、续接、提醒与工作状态通知的归因类型，并与 retry 消息来源一同记录。本次转换对两份记录都变更的每个根跟随 `2026-11-24-todo-reminder-source`。
+记录终端、续接、提醒与工作状态通知的归因类型，并与 retry 消息来源一同记录。本次转换对两份记录都变更的每个根跟随 `2026-11-24-session-auto-resume-source`。
 
 ## 目录
 
@@ -27,20 +27,20 @@ id: 2026-09-22-fork-attribution-kinds
 baseline: false
 changes:
   - root: "event:agent/inbox/spliced"
-    previous: "2026-11-24-todo-reminder-source"
-    after: "0030623a192213525ae7f5d6c91f9dff5d609dc142523a653493fc9e57441a76"
+    previous: "2026-11-24-session-auto-resume-source"
+    after: "e531e29518a919b614e6deb9fd153bd7a00b7eac3b85cc1d6cc467ac8b143e40"
     decision: same-version
   - root: "event:developer/message"
-    previous: "2026-11-24-todo-reminder-source"
-    after: "c8308b00645507224b25c870212ee55399abfbb7af3ac69e57eb43180b815b0a"
+    previous: "2026-11-24-session-auto-resume-source"
+    after: "a964ac6ff138ed74e21c5ac1aa56aaf63cf0e1f4c4b041b908bdace8c8ded59d"
     decision: same-version
   - root: "event:session/title-llm-request"
-    previous: "2026-11-24-todo-reminder-source"
-    after: "ff0d7a8fea85f26beb1a268936f06d96b856857b84a49488ffb354d68a2e509f"
+    previous: "2026-11-24-session-auto-resume-source"
+    after: "06197768ce7236d7936e176f0260efff840ef769fc4ed50525fb47b476ce9cde"
     decision: same-version
   - root: "event:user/message"
-    previous: "2026-11-24-todo-reminder-source"
-    after: "3d122b6cb7308c647c51adb132758251fe781ee5a0a3f42e32b89cddf6da3cbe"
+    previous: "2026-11-24-session-auto-resume-source"
+    after: "64041d883a44963f5403c3dd4785aa33fe1cf4eef9146f391995ef77266ab073"
     decision: same-version
 ```
 

@@ -1,7 +1,9 @@
 /** Status facts read from the projection snapshot and their footer, report, and notice text. */
 
-import { describe, expect, it } from 'vitest'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionKeySelection, ProjectionSnapshot, SessionProjectionViewValues } from '@deepseek-ai/dsh-session-projection'
 import type { GoalId, GoalProjection } from '@deepseek-ai/dsh-goal/types'
 import type { LlmRetryEventData, RetryId } from '@deepseek-ai/dsh-llm-retry/types'
@@ -21,7 +23,18 @@ import {
 } from '../src/status.ts'
 
 // The status readers pass the Session to the snapshot, and this registry ignores it.
-const session = Session.create(SessionId('status-session'))
+let ctx: Context
+let session: Session
+
+beforeAll(async () => {
+  ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
+  session = await createUnpublishedSession(ctx, { id: SessionId('status-session') })
+})
+
+afterAll(async () => {
+  await ctx.fiber.dispose()
+})
 
 /** A registry whose one snapshot serves exactly `values`, recording the keys it was asked for. */
 function registryOf(values: Partial<SessionProjectionViewValues>): StatusProjections & { keys: ProjectionKeySelection | undefined } {

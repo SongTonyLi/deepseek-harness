@@ -2,7 +2,7 @@
 
 English | [中文](0005-subagent-resume-after-model-switch.zh.md)
 
-Status: resolved. Cold resume still keeps the recorded route. A local error notice now names that route and a redacted cause.
+Status: resolved. Cold resume still keeps the recorded route. A local error notice now surfaces `Subagent failure (code: <code>[; HTTP status: <status>])` without raw error messages or the route, and a user stop surfaces `The user stopped this subagent.`
 
 ## Executive summary
 
@@ -24,11 +24,11 @@ The discovery denial concerns authorization, not proof of missing credentials or
 
 ## Mechanism and evidence limits
 
-The checkout's [subagent descriptor](../../packages/subagent/subagent/src/descriptor.ts) stores `agentProvider`, `agentModel`, and `agentReasoningEffort`. [Cold restoration](../../packages/subagent/subagent/src/manager.ts) supplies those recorded fields to child materialization rather than replacing them with the parent's current selection. The [continuation test](../../packages/subagent/subagent/tests/continuation.spec.ts), “reapplies the descriptor model route and reasoning effort on cold resume”, passes in a focused run. This verifies the repository mechanism, not the unavailable exception from the running session's failed workers.
+Current children record their route in `model/selection` events, while historical [subagent descriptors](../../packages/subagent/subagent/src/descriptor.ts) store `agentProvider`, `agentModel`, and `agentReasoningEffort`. [Cold restoration](../../packages/subagent/subagent/src/manager.ts) supplies that recorded choice to child materialization rather than replacing it with the parent's current selection. The [continuation test](../../packages/subagent/subagent/tests/continuation.spec.ts), “reapplies the recorded model route and reasoning effort on cold resume”, passes in a focused run. This verifies the repository mechanism, not the unavailable exception from the running session's failed workers.
 
 [Model discovery](../../packages/subagent/tool-subagent/src/list-models.ts) filters providers through the Session's authorized routes. Without a recorded model-selection policy, it restricts discovery to the current parent route. [Explicit child selection](../../packages/subagent/tool-subagent/src/model-selection.ts) performs a separate authorization check. A parent model switch therefore does not imply that every old child route remains selectable or that an existing child has changed models.
 
-Repeatedly sending another message does not itself replace a recorded route. However, a discovery denial alone does not demonstrate which check or provider request failed during an existing child's wake-up. This incident lacks the failed turns' structured error, nested cause, and runtime route-resolution trace. It does not establish credential revocation, token exhaustion, incompatible reasoning effort, or a failure of every model switch. Cold resume still keeps the recorded route. There is no automatic fallback onto the parent's later route. A local epoch that ends as an error now puts that route and a redacted cause on the parent notice.
+Repeatedly sending another message does not itself replace a recorded route. However, a discovery denial alone does not demonstrate which check or provider request failed during an existing child's wake-up. This incident lacks the failed turns' structured error, nested cause, and runtime route-resolution trace. It does not establish credential revocation, token exhaustion, incompatible reasoning effort, or a failure of every model switch. Cold resume still keeps the recorded route. There is no automatic fallback onto the parent's later route. A local epoch whose accounting turn ends as an error now puts `Subagent failure (code: <code>[; HTTP status: <status>])` on the activation result and parent notice without raw error messages or the child route, rather than the retired `local-failure.ts` `Child route ...` notice.
 
 ## Why the investigation repeated work
 
@@ -42,11 +42,11 @@ The orchestrator reused old agents before refreshing model discovery after the s
 4. Reassign the shared task explicitly when its owner changes. Task readiness does not start an idle agent; send the new owner its assignment.
 5. If the original child's identity and history must be retained, preserve them and obtain its error and route-availability evidence before choosing a runtime repair. Creating a replacement is not migration of the old child.
 
-The route check and replacement steps remain operational. The parent notice's route and cause are now part of local settlement.
+The route check and replacement steps remain operational. Local settlement now reports the error code and optional HTTP status without leaking raw error text.
 
 ## Guardrails
 
-- A local epoch that ends as `error` includes `Child route <provider>/<model> failed (<code>): <message>` on the activation result and the parent notice. With no route, the sentence is `Child turn failed (<code>): <message>`.
-- `<message>` is the committed turn failure's own text, or the live error's own message when `turn/end` was not committed. Bearer tokens, `sk-` keys, and `api_key`, `access_token`, or `secret` assignments become `[redacted]`. Request ids and cause chains are omitted. The text is limited to 4096 UTF-8 bytes.
-- Cold resume still uses the child's recorded route. One test completes a parent turn on a new route while the old provider still serves the old child, and a new child uses the parent's route. The same switch after that provider is unregistered names `NO_ADAPTER` and the recorded route.
-- The cases live in [`continuation.spec.ts`](../../packages/subagent/subagent/tests/continuation.spec.ts). Redaction and the byte limit live in [`local-failure.spec.ts`](../../packages/subagent/subagent/tests/local-failure.spec.ts). The parent transcript for one local failure is [`subagent-local-failure-notice`](../../snapshots/session/subagent-local-failure-notice/snapshot.yml).
+- A local epoch whose accounting turn ends as `error` includes `Subagent failure (code: <code>)` or `Subagent failure (code: <code>; HTTP status: <status>)` on the activation result and the parent notice, omitting raw error messages (which may carry raw response bodies) and the child route.
+- A local epoch whose accounting turn ends as `aborted` by user request includes `The user stopped this subagent.`, replacing the retired fork-local `local-failure.ts` `Child route ...` notice.
+- Cold resume still uses the child's recorded route rather than falling back onto the parent's later route.
+- The cold-resume route case lives in [`continuation.spec.ts`](../../packages/subagent/subagent/tests/continuation.spec.ts); local ending diagnostics live in [`local-result.spec.ts`](../../packages/subagent/subagent/tests/local-result.spec.ts) and `continuation.spec.ts`; and the parent transcript for one local model failure is [`subagent-model-failure`](../../snapshots/session/subagent-model-failure/snapshot.yml).

@@ -49,7 +49,6 @@ import type { StructuredAttachment } from './structured.ts'
 import type { SubagentDelivery } from './control-types.ts'
 import { ActivationPool, ChildLock, activationAgent, captureLocalResult, foldLocalResult, observeLocalFailure, requireLocalActivation } from './activation.ts'
 import { AssistantOutputFold } from './assistant-output.ts'
-import { childFailureDiagnostic } from './local-failure.ts'
 import type { Activation, ActivationResource, LocalActivation } from './activation.ts'
 
 /** Inputs shared by model steering and human prompt delivery. */
@@ -1073,7 +1072,6 @@ export class SubagentManager {
         workFailure: undefined,
         structured,
         failureAt: undefined,
-        failure: undefined,
         poke: Promise.withResolvers<void>(),
         omitClosingText: false,
       }
@@ -1302,11 +1300,7 @@ export class SubagentManager {
     }
     if (failure !== undefined && result.stopReason === 'completed' && child !== undefined
       && (child.inbox.nextStep.length > 0 || child.inbox.nextTurn.length > 0)) {
-      result = {
-        ...result,
-        stopReason: 'error',
-        diagnostic: childFailureDiagnostic(child.model.current(), failure.code, failure.message),
-      }
+      result = { ...result, stopReason: 'error' }
     }
     this.resident.delete(childId)
     activation.releaseSlot()

@@ -16,8 +16,7 @@
 import { visibleWidth } from '@earendil-works/pi-tui'
 import { isCompactCheckpointSource } from '@deepseek-ai/dsh-compaction/checkpoint'
 import type { ToolCallId, UserMessage } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent, SessionSeq, SurfaceEvent } from '@deepseek-ai/dsh-session'
-import { isSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
+import { isSurfaceEvent, type SessionEvent, type SessionSeq, type SurfaceEvent } from '@deepseek-ai/dsh-session'
 // Also merges the `compaction/*` events into `SessionEventMap` and the
 // checkpoint into `MessageSourceMap`.
 import type { CompactionId } from '@deepseek-ai/dsh-compaction'

@@ -4,12 +4,10 @@
 
 import type { Agent, AgentHandle, ConsumedWorkFoldState } from '@deepseek-ai/dsh-agent'
 import { foldConsumedWorkForEvent } from '@deepseek-ai/dsh-agent'
-import { HarnessError } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId, SessionLogOffset, TurnEndReason } from '@deepseek-ai/dsh-session'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { AssistantOutputFold } from './assistant-output.ts'
 import { epochStopReason } from './lifecycle.ts'
-import { childFailureDiagnostic, type ChildFailureRoute } from './local-failure.ts'
 import { SubagentError } from './error.ts'
 import type { StructuredAttachment } from './structured.ts'
 import type { SubagentResult, SubagentRun, SubagentRunId } from './types.ts'
@@ -94,13 +92,6 @@ export type ActivationResource =
     readonly structured: StructuredAttachment | undefined
     /** Latest live failure not superseded by a later committed turn ending. */
     failureAt: SessionLogOffset | undefined
-    /**
-     * Own message and code of {@link failureAt}. Cleared with that offset when
-     * a later committed turn ending supersedes the live failure.
-     */
-    failure: { readonly code: string; readonly message: string } | undefined
-    /** Last request route folded for this epoch; absent before the first header. */
-    route?: ChildFailureRoute
     /** Renewed when local settlement must recheck input. */
     poke: PromiseWithResolvers<void>
     /**
@@ -147,13 +138,6 @@ export function requireLocalActivation(activation: Activation): LocalActivation 
   }
 }
 
-/** Own message and code of one live error, without its cause chain. */
-function failureFacts(error: unknown): { code: string; message: string } {
-  if (error instanceof HarnessError) return { code: error.code, message: error.message }
-  if (error instanceof Error) return { code: 'UNKNOWN', message: error.message }
-  return { code: 'UNKNOWN', message: 'unknown failure' }
-}
-
 /**
  * Retain local failures whose turn ending could not be committed.
  * @param activation - exact local Agent and epoch receiving the scoped observers.
@@ -161,43 +145,17 @@ function failureFacts(error: unknown): { code: string; message: string } {
  */
 export function observeLocalFailure(activation: LocalActivation, wake: () => void): void {
   const child = activation.handle.agent
-  child.ctx.on('agent/error', ({ agent, error }) => {
+  child.ctx.on('agent/error', ({ agent }) => {
     if (agent !== child) return
     activation.failureAt = child.session.seq
-    activation.failure = failureFacts(error)
     wake()
   })
   child.ctx.on('session/event', (session, event) => {
     if (session === child.session && event.type === 'turn/end'
       && activation.failureAt !== undefined && event.seq >= activation.failureAt) {
       activation.failureAt = undefined
-      activation.failure = undefined
     }
   })
-}
-
-/** Last request route folded for this epoch, else the child's current selection. */
-function failureRoute(activation: LocalActivation): ChildFailureRoute | undefined {
-  if (activation.route !== undefined) return activation.route
-  const current = activation.handle.agent.model.current()
-  return current === undefined ? undefined : { provider: current.provider, model: current.model }
-}
-
-/**
- * Failure facts of the accounting turn. An error epoch's turn carries an
- * `error` reason; an extension variant has only its kind. Absent when the
- * fold has no accounting turn.
- */
-function committedFailure(work: ConsumedWorkFoldState | undefined): { code: string; message: string } | undefined {
-  const reason = work?.end?.data.reason
-  if (reason === undefined) return undefined
-  switch (reason.kind) {
-    case 'error':
-      return { code: reason.error.code, message: reason.error.message }
-    /* v8 ignore next 2 -- error epochs reach this only for an extension variant */
-    default:
-      return { code: 'UNKNOWN', message: `the turn ended with reason "${reason.kind}"` }
-  }
 }
 
 /**
@@ -208,10 +166,6 @@ function committedFailure(work: ConsumedWorkFoldState | undefined): { code: stri
  * @param event - the child Session event just committed.
  */
 export function foldLocalResult(activation: LocalActivation, event: SessionEvent): void {
-  if (event.type === 'request/header') {
-    const { provider, model } = event.data.header.config
-    activation.route = { provider, model }
-  }
   if (activation.outputFailure === undefined) {
     try {
       activation.output.push(event)
@@ -229,9 +183,26 @@ export function foldLocalResult(activation: LocalActivation, event: SessionEvent
 }
 
 /**
+ * Say why the accounting turn ended when the stop reason alone hides it: an
+ * error by its code and any HTTP status, omitting its message, which may carry
+ * a raw response body, and a stop the user requested.
+ * @param ending - the accounting turn's recorded ending, if any.
+ * @returns the diagnostic text, or `undefined` for every other ending.
+ */
+function endingDiagnostic(ending: TurnEndReason | undefined): string | undefined {
+  if (ending?.kind === 'error') {
+    const { code, status } = ending.error
+    return `Subagent failure (code: ${code}${status === undefined ? '' : `; HTTP status: ${status}`})`
+  }
+  if (ending?.kind === 'aborted' && ending.reason.kind === 'user') return 'The user stopped this subagent.'
+  return undefined
+}
+
+/**
  * Capture local output and retain failures without a later committed turn ending.
  * @param activation - the settled local execution and any structured result.
- * @returns final output, stop reason, and committed structured value.
+ * @returns final output, stop reason, committed structured value, and, when the
+ *   accounting turn failed or the user stopped it, a diagnostic saying so.
  * @throws the first error a fold of this epoch's events threw; the stop-reason
  *   fold is not consulted after a retained live failure.
  */
@@ -240,36 +211,15 @@ export function captureLocalResult(activation: LocalActivation): SubagentResult 
   if (activation.failureAt === undefined && activation.workFailure !== undefined) throw activation.workFailure.error
   const output = activation.output.collect() ?? []
   const stopReason = activation.failureAt === undefined ? epochStopReason(activation.work ?? { droppedUnrun: false }) : 'error'
+  const diagnostic = activation.failureAt === undefined ? endingDiagnostic(activation.work?.end?.data.reason) : undefined
+  const result: SubagentResult = diagnostic === undefined ? { output, stopReason } : { output, stopReason, diagnostic }
   const structured = activation.structured
-  const withDiagnostic = (result: SubagentResult): SubagentResult => {
-    if (result.stopReason !== 'error') return result
-    const facts = activation.failure ?? committedFailure(activation.work)
-    if (facts === undefined) return result
-    return {
-      ...result,
-      diagnostic: childFailureDiagnostic(
-        failureRoute(activation),
-        facts.code,
-        facts.message,
-      ),
-    }
-  }
   if (structured !== undefined) {
     const captured = structured.captured()
-    if (captured !== undefined) return withDiagnostic({ output, stopReason, structured: captured.value })
-    if (stopReason === 'completed') {
-      return {
-        output,
-        stopReason: 'error',
-        diagnostic: childFailureDiagnostic(
-          failureRoute(activation),
-          'STRUCTURED_OUTPUT_MISSING',
-          'the child finished without recording structured output.',
-        ),
-      }
-    }
+    if (captured !== undefined) return { ...result, structured: captured.value }
+    if (stopReason === 'completed') return { output, stopReason: 'error' }
   }
-  return withDiagnostic({ output, stopReason })
+  return result
 }
 
 /** Serialize each durable child's delivery, release, and disposal. */

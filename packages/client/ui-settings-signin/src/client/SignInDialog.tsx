@@ -4,8 +4,8 @@
  * the controller folded; it never talks to the Host itself.
  */
 
-import { useState } from 'react'
-import type { ReactNode } from 'react'
+import { useCallback, useState } from 'react'
+import type { ChangeEvent, KeyboardEvent, ReactNode } from 'react'
 import { Button, Modal, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SignInAttempt } from './store.ts'
 import type { en } from './locales.ts'
@@ -31,38 +31,95 @@ export interface SignInDialogProps {
  * @returns the modal, or null when no attempt is open.
  */
 export function SignInDialog(props: SignInDialogProps): ReactNode {
-  const { attempt, t } = props
+  const { attempt, onAnswer, onDecline, onClose, t } = props
   const [draft, setDraft] = useState('')
-  if (attempt === undefined) return null
-  const question = attempt.question
   // No guard on whether a question is waiting: the controller owns that rule,
   // and a second copy here could only disagree with it.
-  const submit = (): void => {
-    props.onAnswer(draft)
+  const submit = useCallback((): void => {
+    onAnswer(draft)
     setDraft('')
+  }, [draft, onAnswer])
+  const handleDraftChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    setDraft(event.target.value)
+  }, [])
+  const handleInputKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    submit()
+  }, [submit])
+  if (attempt === undefined) return null
+  const question = attempt.question
+  let footer: ReactNode
+  if (question !== undefined && question.kind !== 'select') {
+    footer = (
+      <>
+        <Button variant="outline" disabled={attempt.answering} onClick={onDecline}>
+          {t('decline')}
+        </Button>
+        <Button variant="primary" disabled={attempt.answering} onClick={submit}>
+          {attempt.answering ? t('submitting') : t('submit')}
+        </Button>
+      </>
+    )
+  } else {
+    footer = (
+      <Button variant="outline" onClick={onClose}>
+        {attempt.running ? t('cancel') : t('close')}
+      </Button>
+    )
+  }
+  let questionContent: ReactNode = null
+  if (question !== undefined) {
+    let answerControl: ReactNode
+    if (question.kind === 'select') {
+      answerControl = (
+        <div className={styles['options']} role="group" aria-label={t('chooseMethod')}>
+          {(question.options ?? []).map(option => (
+            <button
+              key={option.id}
+              type="button"
+              className={styles['option']}
+              disabled={attempt.answering}
+              onClick={() => { onAnswer(option.id) }}
+            >
+              <span>{option.label}</span>
+              {option.description === undefined
+                ? null
+                : <span className={styles['optionDescription']}>{option.description}</span>}
+            </button>
+          ))}
+        </div>
+      )
+    } else {
+      answerControl = (
+        <input
+          className={styles['input']}
+          type={question.kind === 'secret' ? 'password' : 'text'}
+          autoComplete="off"
+          autoFocus
+          value={draft}
+          placeholder={question.placeholder}
+          aria-label={question.kind === 'secret' ? t('secretInput') : t('textInput')}
+          disabled={attempt.answering}
+          onChange={handleDraftChange}
+          onKeyDown={handleInputKeyDown}
+        />
+      )
+    }
+    questionContent = (
+      <div className={styles['question']}>
+        <span className={styles['label']}>{question.message}</span>
+        {answerControl}
+      </div>
+    )
   }
   return (
     <Modal
       open
-      onClose={props.onClose}
+      onClose={onClose}
       title={t('dialogTitle', { provider: attempt.provider })}
       closeLabel={t('close')}
-      footer={question !== undefined && question.kind !== 'select'
-        ? (
-          <>
-            <Button variant="outline" disabled={attempt.answering} onClick={props.onDecline}>
-              {t('decline')}
-            </Button>
-            <Button variant="primary" disabled={attempt.answering} onClick={submit}>
-              {attempt.answering ? t('submitting') : t('submit')}
-            </Button>
-          </>
-        )
-        : (
-          <Button variant="outline" onClick={props.onClose}>
-            {attempt.running ? t('cancel') : t('close')}
-          </Button>
-        )}
+      footer={footer}
     >
       <div className={styles['dialogBody']}>
         <div className={styles['directions']}>
@@ -87,50 +144,7 @@ export function SignInDialog(props: SignInDialogProps): ReactNode {
             </div>
           ))}
         </div>
-        {question === undefined
-          ? null
-          : (
-            <div className={styles['question']}>
-              <span className={styles['label']}>{question.message}</span>
-              {question.kind === 'select'
-                ? (
-                  <div className={styles['options']} role="group" aria-label={t('chooseMethod')}>
-                    {(question.options ?? []).map(option => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        className={styles['option']}
-                        disabled={attempt.answering}
-                        onClick={() => { props.onAnswer(option.id) }}
-                      >
-                        <span>{option.label}</span>
-                        {option.description === undefined
-                          ? null
-                          : <span className={styles['optionDescription']}>{option.description}</span>}
-                      </button>
-                    ))}
-                  </div>
-                )
-                : (
-                  <input
-                    className={styles['input']}
-                    type={question.kind === 'secret' ? 'password' : 'text'}
-                    autoComplete="off"
-                    autoFocus
-                    value={draft}
-                    placeholder={question.placeholder}
-                    aria-label={question.kind === 'secret' ? t('secretInput') : t('textInput')}
-                    disabled={attempt.answering}
-                    onChange={(event) => { setDraft(event.target.value) }}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Enter') return
-                      event.preventDefault()
-                      submit()
-                    }}
-                  />
-                )}
-            </div>
-          )}
+        {questionContent}
         {attempt.running && question === undefined
           ? <p className={styles['waiting']}>{t('waiting')}</p>
           : null}
@@ -147,13 +161,16 @@ export function SignInDialog(props: SignInDialogProps): ReactNode {
  */
 function VerificationCode({ code, t }: { code: string; t: SignInDialogProps['t'] }): ReactNode {
   const [copied, setCopied] = useState(false)
+  const handleCopy = useCallback((): void => {
+    void writeClipboard(code).then((written) => { setCopied(written) })
+  }, [code])
   return (
     <span className={styles['code']}>
       <span className={styles['codeValue']}>{code}</span>
       <Button
         variant="outline"
         size="sm"
-        onClick={() => { void writeClipboard(code).then((written) => { setCopied(written) }) }}
+        onClick={handleCopy}
       >
         {copied ? t('copiedCode') : t('copyCode')}
       </Button>

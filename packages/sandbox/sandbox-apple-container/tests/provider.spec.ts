@@ -15,8 +15,10 @@ import CommandRuntime from '@deepseek-ai/dsh-commands'
 import { SANDBOX_UNAVAILABLE } from '@deepseek-ai/dsh-sandbox'
 import SandboxPolicyService, { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import AppleContainerSandboxProvider from '../src/index.ts'
@@ -56,7 +58,7 @@ interface Harness {
   fake: FakeContainer
   sandbox: AppleContainerSandboxProvider
   root: string
-  session(id: string): Session
+  session(id: string): Promise<Session>
 }
 
 async function mounted(options: { config?: Config; policy?: 'read-only' | 'workspace-write' | 'danger-full-access'; prompt?: boolean } = {}): Promise<Harness> {
@@ -67,6 +69,7 @@ async function mounted(options: { config?: Config; policy?: 'read-only' | 'works
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(CommandRuntime)
   if (options.prompt === true) await ctx.plugin(SystemPrompt, {})
@@ -77,7 +80,7 @@ async function mounted(options: { config?: Config; policy?: 'read-only' | 'works
     fake,
     root,
     sandbox: ctx.sandbox as AppleContainerSandboxProvider,
-    session: id => ctx.sessions.create(SessionId(id), { meta: { cwd: root } }),
+    session: id => createLiveSession(ctx, { id: SessionId(id), meta: { cwd: root } }),
   }
 }
 
@@ -105,7 +108,7 @@ async function called(fake: FakeContainer, predicate: (call: string[]) => boolea
 describe('AppleContainerSandboxProvider', () => {
   it('routes the container backend through the exec shim', async () => {
     const h = await mounted()
-    const session = h.session('s-container')
+    const session = await h.session('s-container')
     const confined = await h.sandbox.confine(['bash', '-c', 'true'], { mode: 'workspace-write', workspaceRoot: h.root, sessionId: session.id })
     const run = h.fake.calls().find(call => call[0] === 'run')
     const name = run?.[run.indexOf('--name') + 1]
@@ -125,7 +128,7 @@ describe('AppleContainerSandboxProvider', () => {
     const h = await mounted({ config: { backend: 'local', runnerCommand: ['runner'], runnerFailureSignatures: ['runner: '] } })
     const local = await h.sandbox.confine(['true'], { mode: 'read-only', workspaceRoot: h.root })
     expect(local.argv[0]).toBe('runner')
-    const session = h.session('s-switch')
+    const session = await h.session('s-switch')
     setSandboxBackend(session, 'container')
     const container = await h.sandbox.confine(['true'], { mode: 'read-only', workspaceRoot: h.root, sessionId: session.id })
     expect(container.argv).toContain(h.fake.executable)
@@ -157,7 +160,7 @@ describe('AppleContainerSandboxProvider', () => {
 
   it('reports and switches the backend through /sandbox', async () => {
     const h = await mounted()
-    const session = h.session('s-command')
+    const session = await h.session('s-command')
     const agent = await agentFor(h.ctx, session)
     expect(await command(h.ctx, agent, '/sandbox')).toEqual({
       kind: 'success',
@@ -186,7 +189,7 @@ describe('AppleContainerSandboxProvider', () => {
 
   it('names an unreadable container state in the status line', async () => {
     const h = await mounted()
-    const session = h.session('s-state')
+    const session = await h.session('s-state')
     const agent = await agentFor(h.ctx, session)
     await h.sandbox.confine(['true'], { mode: 'workspace-write', workspaceRoot: h.root, sessionId: session.id })
     rmSync(h.fake.executable)
@@ -195,7 +198,7 @@ describe('AppleContainerSandboxProvider', () => {
 
   it('tells the model about the container only for confined container sessions', async () => {
     const h = await mounted({ policy: 'workspace-write', prompt: true })
-    const session = h.session('s-context')
+    const session = await h.session('s-context')
     const agent = await agentFor(h.ctx, session)
     expect(await backendContext(h.ctx, agent)).toBe(
       'Commands confined by the DSH file sandbox run inside a Linux container from image "node:22-bookworm". '
@@ -260,7 +263,7 @@ describe('AppleContainerSandboxProvider', () => {
   it('confines host reads of container sessions to the workspace and extra mounts', async () => {
     const skills = tempDir('dsh-provider-skills-')
     const h = await mounted({ policy: 'workspace-write', config: { readOnlyMounts: [skills], hiddenFiles: ['.env'] } })
-    const session = h.session('s-scope')
+    const session = await h.session('s-scope')
     const policy = { mode: 'workspace-write' as const, workspaceRoot: h.root, sessionId: session.id }
     expect(h.sandbox.readScope(policy)).toEqual({ roots: [h.root, skills], hiddenNames: ['.env'] })
     expect(h.ctx.sandboxPolicy.canRead(join(h.root, 'src', 'a.ts'), { session })).toBe(true)
@@ -279,7 +282,7 @@ describe('AppleContainerSandboxProvider', () => {
     const skills = tempDir('dsh-provider-bound-skills-')
     const runtimeDir = tempDir('dsh-provider-bound-runtime-')
     const h = await mounted({ config: { readOnlyMounts: [skills], hiddenFiles: ['.env'] } })
-    const session = h.session('s-bound')
+    const session = await h.session('s-bound')
     const policy = { mode: 'workspace-write' as const, workspaceRoot: h.root, sessionId: session.id }
     const confined = await h.sandbox.confineHostBound(['node', 'boot.js'], policy, { runtimePaths: ['/opt/node/bin/node', runtimeDir] })
     expect(confined.argv[0]).toBe('sandbox-exec')
@@ -296,7 +299,7 @@ describe('AppleContainerSandboxProvider', () => {
 
   it('wraps host-bound executions of local sessions like any other call', async () => {
     const h = await mounted()
-    const session = h.session('s-bound-local')
+    const session = await h.session('s-bound-local')
     setSandboxBackend(session, 'local')
     const policy = { mode: 'read-only' as const, workspaceRoot: h.root, sessionId: session.id }
     const bound = await h.sandbox.confineHostBound(['node'], policy, { runtimePaths: ['/opt/node/bin/node'] })
@@ -306,7 +309,7 @@ describe('AppleContainerSandboxProvider', () => {
 
   it('fails closed when the local chain cannot fence a container session\'s host-bound execution', async () => {
     const h = await mounted({ config: { runnerCommand: ['runner'], runnerFailureSignatures: ['runner: '] } })
-    const session = h.session('s-bound-runner')
+    const session = await h.session('s-bound-runner')
     await expect(h.sandbox.confineHostBound(['node'], { mode: 'read-only', workspaceRoot: h.root, sessionId: session.id }, { runtimePaths: [] }))
       .rejects.toMatchObject({ code: 'SANDBOX_UNSUPPORTED_POLICY' })
   })
@@ -327,7 +330,7 @@ describe('AppleContainerSandboxProvider', () => {
 
   it('tells the user that escalating to full access leaves the container', async () => {
     const h = await mounted({ policy: 'workspace-write' })
-    const session = h.session('s-note')
+    const session = await h.session('s-note')
     const policy = { mode: 'workspace-write' as const, workspaceRoot: h.root, sessionId: session.id }
     expect(h.sandbox.escalationNote(policy, 'danger-full-access')?.en).toBe('It will run directly on your Mac, outside the Linux container.')
     expect(h.sandbox.escalationNote(policy, 'workspace-write')).toBeUndefined()
@@ -338,7 +341,7 @@ describe('AppleContainerSandboxProvider', () => {
   it('protects configured directories and read-only mounts on the host for the selected session', async () => {
     const skills = tempDir('dsh-protected-skills-')
     const h = await mounted({ config: { protectedPaths: ['metadata'], readOnlyMounts: [skills] } })
-    const session = h.session('protected-host')
+    const session = await h.session('protected-host')
     const policy = { mode: 'workspace-write' as const, workspaceRoot: h.root, sessionId: session.id }
     const roots = [join(h.root, 'metadata'), skills]
     expect(h.sandbox.protectedWriteRoots(policy)).toEqual(roots)
@@ -365,7 +368,7 @@ describe('AppleContainerSandboxProvider', () => {
     expect(h.sandbox.defaultBackend).toBe('local')
     expect(h.sandbox.containerSupported).toBe(false)
     expect((await h.sandbox.confine(['true'], { mode: 'read-only', workspaceRoot: h.root })).argv[0]).toBe('runner')
-    const agent = await agentFor(h.ctx, h.session('s-linux'))
+    const agent = await agentFor(h.ctx, await h.session('s-linux'))
     expect(await command(h.ctx, agent, '/sandbox container')).toEqual({
       kind: 'error',
       text: `Apple container is unavailable on this host: it needs macOS on Apple silicon with ${JSON.stringify(h.fake.executable)} installed`,

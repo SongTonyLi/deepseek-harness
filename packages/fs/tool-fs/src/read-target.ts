@@ -13,7 +13,7 @@ import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
-import { sessionResolveOptions } from './session-cwd.ts'
+import type { CallFiles } from './environment.ts'
 
 /**
  * Refuse a target the calling session's sandbox hides from reads: a path
@@ -21,13 +21,15 @@ import { sessionResolveOptions } from './session-cwd.ts'
  * and `write`, which present existing content, call it after resolution and
  * before any stat, so a refusal reveals nothing about the file; reaching
  * outside the workspace there takes a `danger-full-access` escalation.
+ * Non-local calls (`exec.environment !== undefined`) skip this local host check.
  * @param ctx - the plugin context; reads are unconfined without `ctx.sandboxPolicy`.
- * @param exec - the current tool execution, supplying the session.
+ * @param exec - the current tool execution, supplying the session and environment target.
  * @param target - the resolved target.
  * @param mode - the call's approved escalation mode, when one applies.
  * @throws {FsError} `FS_SANDBOX_DENIED` when the target is outside the read scope.
  */
 export function assertSandboxReadable(ctx: Context, exec: ToolExecution, target: FsTarget, mode?: SandboxMode): void {
+  if (exec.environment !== undefined) return
   const policy = ctx.get('sandboxPolicy')
   const session = exec.agent?.session
   if (policy === undefined || policy.canRead(ctx.fs.processPath(target), {
@@ -96,21 +98,24 @@ async function approveOutsideRead(ctx: Context, exec: ToolExecution, path: strin
 
 /**
  * Resolve a model-supplied path and authorize one read of it under the
- * calling session's sandbox read scope. A path inside the scope reads without
+ * calling session's sandbox read scope. Non-local calls (`exec.environment !== undefined`)
+ * resolve through `files.fs` directly without local host read-scope checks or approvals.
+ * A local path inside the scope reads without
  * asking, and a hidden secret file is refused without asking. Any other path
  * asks the user through `ctx.approval`; only `allowed-once` lets this one call
  * read it, and the grant widens neither the session's read scope nor what
  * confined commands can see.
  *
  * A path whose spelling leaves the scope roots, or that contains a `..`
- * segment, is asked about before `ctx.fs.resolve` canonicalizes it, so the
+ * segment, is asked about before `files.fs.resolve` canonicalizes it, so the
  * Harness makes no filesystem call on an external path the user has not
  * approved. A path spelled inside the roots resolves first; when its
  * canonical identity leaves the scope (a symlink in the workspace), the ask
  * follows resolution. Either way the hidden-name check repeats on the
  * canonical path, and the ask precedes every stat and read.
  * @param ctx - the plugin context; reads are unconfined without `ctx.sandboxPolicy`.
- * @param exec - the current tool execution, supplying the session, agent, call id, and signal.
+ * @param files - the files of the call's environment.
+ * @param exec - the current tool execution, supplying the session, agent, call id, signal, and environment target.
  * @param requestedPath - the raw path supplied to the tool.
  * @param toolName - the reading tool's name, recorded on the approval request.
  * @returns the resolved target, authorized for this call.
@@ -119,18 +124,19 @@ async function approveOutsideRead(ctx: Context, exec: ToolExecution, path: strin
  */
 export async function resolveAuthorizedReadTarget(
   ctx: Context,
+  files: CallFiles,
   exec: ToolExecution,
   requestedPath: string,
   toolName: string,
 ): Promise<FsTarget> {
-  const options = await sessionResolveOptions(ctx, exec)
+  if (exec.environment !== undefined) return files.fs.resolve(requestedPath, files.resolveOptions)
   const policy = ctx.get('sandboxPolicy')
   const session = exec.agent?.session
   const request = session === undefined ? {} : { session }
   const scope = policy?.readScope(request)
-  if (policy === undefined || scope === undefined) return ctx.fs.resolve(requestedPath, options)
+  if (policy === undefined || scope === undefined) return files.fs.resolve(requestedPath, files.resolveOptions)
 
-  const spelled = resolve(options.cwd ?? policy.resolve(request).workspaceRoot, requestedPath)
+  const spelled = resolve(files.resolveOptions.cwd ?? policy.resolve(request).workspaceRoot, requestedPath)
   const spelledInside = !requestedPath.split(/[\\/]/u).includes('..')
     && scope.roots.some(root => isLexicallyUnder(spelled, root))
   let approved = false
@@ -142,8 +148,8 @@ export async function resolveAuthorizedReadTarget(
     approved = true
   }
 
-  const target = await ctx.fs.resolve(requestedPath, options)
-  const path = ctx.fs.processPath(target)
+  const target = await files.fs.resolve(requestedPath, files.resolveOptions)
+  const path = files.fs.processPath(target)
   if (isReadableIn(path, scope)) return target
   if (isHiddenIn(path, scope)) throw new FsError(hiddenMessage(target.displayPath), 'FS_SANDBOX_DENIED')
   if (!approved) await approveOutsideRead(ctx, exec, path, target.displayPath, toolName)
@@ -154,7 +160,8 @@ export async function resolveAuthorizedReadTarget(
  * Resolve and authorize a model-supplied path (see
  * {@link resolveAuthorizedReadTarget}), observe absence, and require a
  * regular file.
- * @param ctx - the plugin context providing filesystem resolution and observation events.
+ * @param ctx - the plugin context that emits observation events.
+ * @param files - the files of the call's environment.
  * @param exec - the current tool execution, including the owning Agent and cancellation.
  * @param requestedPath - the raw path supplied to the tool.
  * @param toolName - the reading tool's name, recorded on an approval request.
@@ -162,12 +169,13 @@ export async function resolveAuthorizedReadTarget(
  */
 export async function resolveRegularReadTarget(
   ctx: Context,
+  files: CallFiles,
   exec: ToolExecution,
   requestedPath: string,
   toolName: string,
 ): Promise<{ target: FsTarget; info: FsInfo }> {
-  const target = await resolveAuthorizedReadTarget(ctx, exec, requestedPath, toolName)
-  const info = await ctx.fs.stat(target, exec.signal)
+  const target = await resolveAuthorizedReadTarget(ctx, files, exec, requestedPath, toolName)
+  const info = await files.fs.stat(target, exec.signal)
   if (info === undefined) {
     ctx.emit('fs/observed', target, { kind: 'absent' }, exec)
     throw new FsError(`cannot read "${target.displayPath}": not found`, 'FS_NOT_FOUND')

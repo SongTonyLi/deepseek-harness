@@ -4,13 +4,15 @@
  * command's own result, and the same account drawn from a replayed log.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import CommandRuntime, { type CommandInvocation } from '@deepseek-ai/dsh-commands'
 import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 import { CompactionId, compactCheckpointSource } from '@deepseek-ai/dsh-compaction'
 import { createAssistantMessage, createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionSeq, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import { KEY, bench, spinning } from './bench.ts'
 
 function typeLine(terminal: { type(data: string): void }, text: string): void {
@@ -256,8 +258,10 @@ describe('/compact', () => {
 describe('compaction from the log', () => {
   it('replays a manual and an automatic compaction as blocks, a failed /compact as a notice, and no failed automatic attempt', async () => {
     const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(MemorySessionDataService)
     await ctx.plugin(SessionStore)
-    const session = ctx.sessions.create('session-replayed' as SessionId)
+    const session = await createLiveSession(ctx, { id: 'session-replayed' as SessionId })
     const history: SessionEvent[] = []
     ctx.on('session/event', (_session: Session, event: SessionEvent) => { history.push(event) })
     turn(session, 1, 'First ask', 'First answer.')

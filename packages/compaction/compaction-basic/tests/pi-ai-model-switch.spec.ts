@@ -23,7 +23,7 @@ async function destinationServer(failSummary: boolean) {
     request.on('data', (chunk: Buffer) => { chunks.push(chunk) })
     request.on('end', () => {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
-      const summary = JSON.stringify(body).includes('You are now acting as a compaction engine')
+      const summary = JSON.stringify(body).includes('CONTEXT CHECKPOINT COMPACTION')
       requests.push({ kind: summary ? 'summary' : 'conversation', body })
       if (summary && rejectSummary) {
         rejectSummary = false

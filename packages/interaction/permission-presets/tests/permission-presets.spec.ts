@@ -1,10 +1,12 @@
-import { describe, expect, it, onTestFinished } from 'vitest'
-import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { createLiveSession, createUnpublishedSession, MemorySessionDataService, mountAgentLoopTestDependencies, mountAgentLoopTestHarness, replaySessionFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, {
-  Session,
+import {
   SessionId,
+  SessionLogOffset,
+  type Session,
 } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
@@ -16,6 +18,15 @@ import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
 import { WorkspaceReadSandbox } from '../../../sandbox/sandbox/tests/read-scope-sandbox.ts'
 
 const configurations = new WeakMap<Context, Awaited<ReturnType<typeof liveConfig>>>()
+
+let fixtureCtx: Context
+beforeEach(async () => {
+  fixtureCtx = new Context()
+  await fixtureCtx.plugin(MemorySessionDataService)
+})
+afterEach(async () => {
+  await fixtureCtx.fiber.dispose()
+})
 
 async function mounted(options: {
   config?: NonNullable<Parameters<typeof PermissionPresetService.Config>[0]>
@@ -50,8 +61,8 @@ async function mounted(options: {
   return ctx
 }
 
-function freshSession(id: string): Session {
-  return Session.create(brandString<SessionId>(id))
+async function freshSession(ctx: Context, id: string): Promise<Session> {
+  return createUnpublishedSession(ctx, { id: brandString<SessionId>(id) })
 }
 
 async function mountAuto(ctx: Context, admit: () => void = () => {}) {
@@ -81,7 +92,7 @@ async function mountedStore(options: { approvalDefault?: ApprovalPolicy | undefi
 describe('permission preset fold', () => {
   it('folds the latest preset selection and steps over unrelated events', async () => {
     const ctx = await mounted()
-    const session = freshSession('sess-fold')
+    const session = await freshSession(fixtureCtx, 'sess-fold')
     const presetOf = () => ctx.sessionProjections.checkpoint(session).permissions?.val
     expect(presetOf()).toMatchObject({ preset: null })
     session.append('permission/preset', { preset: 'danger-full-access' })
@@ -91,8 +102,11 @@ describe('permission preset fold', () => {
     session.append('sandbox/mode', { mode: 'read-only' })
     expect(presetOf()).toMatchObject({ preset: 'workspace-write' })
 
-    const seeded = Session.create(brandString<SessionId>('sess-fold-seeded'), [])
-    expect(ctx.sessionProjections.checkpoint(seeded).permissions?.val).toMatchObject({ seeded: true })
+    const stored = await freshSession(fixtureCtx, 'sess-fold-restored')
+    const restored = replaySessionFixture(fixtureCtx, {
+      id: stored.id, events: [], header: stored.header, inheritedEventCount: SessionLogOffset(0), eventState: 'detached',
+    })
+    expect(ctx.sessionProjections.checkpoint(restored).permissions?.val).toMatchObject({ seeded: true })
   })
 })
 
@@ -137,7 +151,7 @@ describe('PermissionPresetService', () => {
     const ctx = await mounted()
     let admissions = 0
     await mountAuto(ctx, () => { admissions += 1 })
-    const session = freshSession('sess-auto-admit')
+    const session = await freshSession(fixtureCtx, 'sess-auto-admit')
 
     ctx.permissionPresets.set(session, AUTO_PRESET)
     expect(admissions).toBe(1)
@@ -157,7 +171,7 @@ describe('PermissionPresetService', () => {
     await mountAuto(ctx, () => {
       throw new Error('auto review is closing')
     })
-    const session = freshSession('sess-auto-closed')
+    const session = await freshSession(fixtureCtx, 'sess-auto-closed')
     expect(() => {
       ctx.permissionPresets.set(session, AUTO_PRESET)
     }).toThrow(/closing/)
@@ -172,7 +186,7 @@ describe('PermissionPresetService', () => {
     } } satisfies NonNullable<Parameters<typeof PermissionPresetService.Config>[0]>
     const ctx = await mounted({ config })
     await mountAuto(ctx)
-    const session = freshSession('shared-bundle-switch')
+    const session = await freshSession(fixtureCtx, 'shared-bundle-switch')
     ctx.permissionPresets.set(session, AUTO_PRESET)
     const baselineLength = session.snapshotEvents().length
 
@@ -196,7 +210,7 @@ describe('PermissionPresetService', () => {
 
   it('current() derives from the effective knobs: composition defaults hit workspace-write, a switch hits its preset', async () => {
     const ctx = await mounted()
-    const session = freshSession('sess-current')
+    const session = await freshSession(fixtureCtx, 'sess-current')
     expect(ctx.permissionPresets.current(session)).toBe('workspace-write')
     ctx.permissionPresets.set(session, 'danger-full-access')
     expect(ctx.permissionPresets.current(session)).toBe('danger-full-access')
@@ -204,7 +218,7 @@ describe('PermissionPresetService', () => {
 
   it('a knob state matching no table entry derives custom — a state, not an error', async () => {
     const ctx = await mounted()
-    const session = freshSession('sess-custom')
+    const session = await freshSession(fixtureCtx, 'sess-custom')
     session.append('sandbox/mode', { mode: 'read-only' })
     expect(ctx.permissionPresets.current(session)).toBe(CUSTOM_PRESET)
     ctx.permissionPresets.set(session, 'danger-full-access')
@@ -217,7 +231,7 @@ describe('PermissionPresetService', () => {
       approvalDefault: 'never',
       config: { defaultPreset: 'workspace-write' },
     })
-    const session = freshSession('sess-defaults-custom')
+    const session = await freshSession(fixtureCtx, 'sess-defaults-custom')
     expect(ctx.permissionPresets.current(session)).toBe(CUSTOM_PRESET)
   })
 
@@ -227,7 +241,7 @@ describe('PermissionPresetService', () => {
       agentish: { sandbox: 'workspace-write', approval: 'ask' },
       'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
     } } })
-    const session = freshSession('sess-tie')
+    const session = await freshSession(fixtureCtx, 'sess-tie')
     ctx.permissionPresets.set(session, 'agentish')
     expect(ctx.permissionPresets.current(session)).toBe('agentish')
     session.append('approval/policy', { policy: 'never' })
@@ -237,7 +251,7 @@ describe('PermissionPresetService', () => {
 
   it('set() writes through: one preset event plus both knob events', async () => {
     const ctx = await mounted()
-    const session = freshSession('sess-set')
+    const session = await freshSession(fixtureCtx, 'sess-set')
     ctx.permissionPresets.set(session, 'danger-full-access')
     expect(session.snapshotEvents().map(e => [e.type, e.data])).toEqual([
       ['permission/preset', { preset: 'danger-full-access' }],
@@ -248,14 +262,14 @@ describe('PermissionPresetService', () => {
 
   it('set() to the current preset is a no-op when the knobs already match (clicks are not switches)', async () => {
     const ctx = await mounted()
-    const session = freshSession('sess-noop')
+    const session = await freshSession(fixtureCtx, 'sess-noop')
     ctx.permissionPresets.set(session, 'workspace-write')
     expect(session.snapshotEvents()).toHaveLength(0)
   })
 
   it('re-asserting a preset from a drifted (custom) state re-records the choice and repairs the knob', async () => {
     const ctx = await mounted()
-    const session = freshSession('sess-drift')
+    const session = await freshSession(fixtureCtx, 'sess-drift')
     ctx.permissionPresets.set(session, 'danger-full-access')
     // Re-selecting from a drifted state records the choice and repairs only
     // the changed knob.
@@ -299,7 +313,7 @@ describe('PermissionPresetService', () => {
 
   it('reads a schema-less approval stand-in as the ask default', async () => {
     const ctx = await mounted({ approvalDefault: undefined })
-    const session = freshSession('sess-standin')
+    const session = await freshSession(fixtureCtx, 'sess-standin')
     ctx.permissionPresets.set(session, 'workspace-write')
     expect(session.snapshotEvents()).toHaveLength(0)
     expect(ctx.permissionPresets.current(session)).toBe('workspace-write')
@@ -314,7 +328,7 @@ describe('Auto and the sandbox backend', () => {
   it('keeps the confined mode instead of switching to full access while the backend confines reads', async () => {
     const ctx = await mounted({ reads: true })
     await mountAuto(ctx)
-    const session = ctx.sessions.create(brandString<SessionId>('auto-confined'))
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('auto-confined') })
     ctx.permissionPresets.set(session, 'danger-full-access')
     const baseline = session.snapshotEvents().length
 
@@ -331,7 +345,7 @@ describe('Auto and the sandbox backend', () => {
   it('the set Remote writes workspace-write for Auto while the backend confines reads', async () => {
     const ctx = await mounted({ reads: true })
     await mountAuto(ctx)
-    const session = ctx.sessions.create(brandString<SessionId>('set-remote-auto-confined'))
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('set-remote-auto-confined') })
     // Start at full access: the shell default is already workspace-write, so Auto would otherwise log no sandbox/mode.
     ctx.permissionPresets.set(session, 'danger-full-access')
     const baseline = session.snapshotEvents().length
@@ -348,7 +362,7 @@ describe('Auto and the sandbox backend', () => {
   it('writes full access when the backend confines no reads', async () => {
     const ctx = await mounted({ reads: false })
     await mountAuto(ctx)
-    const session = ctx.sessions.create(brandString<SessionId>('auto-full'))
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('auto-full') })
     const baseline = session.snapshotEvents().length
 
     ctx.permissionPresets.set(session, AUTO_PRESET)
@@ -363,7 +377,7 @@ describe('Auto and the sandbox backend', () => {
     const ctx = await mounted({ reads: true })
     await mountAuto(ctx)
     const provider = ctx.sandbox as WorkspaceReadSandbox
-    const session = ctx.sessions.create(brandString<SessionId>('auto-switched'))
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('auto-switched') })
     ctx.permissionPresets.set(session, AUTO_PRESET)
     const baseline = session.snapshotEvents().length
 
@@ -379,8 +393,8 @@ describe('Auto and the sandbox backend', () => {
 
   describe('confineAuto', () => {
     /** An Auto session recorded at full access with `approval`, as an earlier build or a delegation left it. */
-    function fullAccessAuto(ctx: Context, id: string, approval: ApprovalPolicy): Session {
-      const session = ctx.sessions.create(brandString<SessionId>(id))
+    async function fullAccessAuto(ctx: Context, id: string, approval: ApprovalPolicy): Promise<Session> {
+      const session = await createLiveSession(ctx, { id: brandString<SessionId>(id) })
       session.append('permission/preset', { preset: AUTO_PRESET })
       session.append('sandbox/mode', { mode: 'danger-full-access' })
       session.append('approval/policy', { policy: approval })
@@ -391,7 +405,7 @@ describe('Auto and the sandbox backend', () => {
       const ctx = await mounted({ reads: true })
       await mountAuto(ctx)
       for (const approval of ['ask', 'never'] as const) {
-        const session = fullAccessAuto(ctx, `confine-${approval}`, approval)
+        const session = await fullAccessAuto(ctx, `confine-${approval}`, approval)
         const baseline = session.snapshotEvents().length
 
         expect(ctx.permissionPresets.confineAuto(session)).toBe(true)
@@ -405,7 +419,7 @@ describe('Auto and the sandbox backend', () => {
     it('does nothing for a session outside Auto', async () => {
       const ctx = await mounted({ reads: true })
       await mountAuto(ctx)
-      const session = ctx.sessions.create(brandString<SessionId>('confine-not-auto'))
+      const session = await createLiveSession(ctx, { id: brandString<SessionId>('confine-not-auto') })
       ctx.permissionPresets.set(session, 'danger-full-access')
       const baseline = session.snapshotEvents().length
 
@@ -417,7 +431,7 @@ describe('Auto and the sandbox backend', () => {
     it('appends nothing for a session that is already confined, however often the gate asks', async () => {
       const ctx = await mounted({ reads: true })
       await mountAuto(ctx)
-      const session = ctx.sessions.create(brandString<SessionId>('confine-idempotent'))
+      const session = await createLiveSession(ctx, { id: brandString<SessionId>('confine-idempotent') })
       ctx.permissionPresets.set(session, AUTO_PRESET)
       const baseline = session.snapshotEvents().length
 
@@ -429,7 +443,7 @@ describe('Auto and the sandbox backend', () => {
       const ctx = await mounted({ reads: true })
       await mountAuto(ctx)
       const provider = ctx.sandbox as WorkspaceReadSandbox
-      const session = ctx.sessions.create(brandString<SessionId>('confine-no-widen'))
+      const session = await createLiveSession(ctx, { id: brandString<SessionId>('confine-no-widen') })
       ctx.permissionPresets.set(session, AUTO_PRESET)
       provider.confinesReads = false
       const baseline = session.snapshotEvents().length
@@ -442,14 +456,14 @@ describe('Auto and the sandbox backend', () => {
     it('reads the deployment default for a session that logged no sandbox mode', async () => {
       const full = await mounted({ reads: true, bashDefault: 'danger-full-access', config: { defaultPreset: 'workspace-write' } })
       await mountAuto(full)
-      const session = freshSession('confine-default-full')
+      const session = await freshSession(fixtureCtx, 'confine-default-full')
       session.append('permission/preset', { preset: AUTO_PRESET })
       expect(full.permissionPresets.confineAuto(session)).toBe(true)
       expect(written(session, 1)).toEqual([['sandbox/mode', { mode: 'workspace-write' }]])
 
       const confined = await mounted({ reads: true })
       await mountAuto(confined)
-      const other = freshSession('confine-default-confined')
+      const other = await freshSession(fixtureCtx, 'confine-default-confined')
       other.append('permission/preset', { preset: AUTO_PRESET })
       expect(confined.permissionPresets.confineAuto(other)).toBe(false)
       expect(written(other, 1)).toEqual([])
@@ -458,7 +472,7 @@ describe('Auto and the sandbox backend', () => {
     it('leaves a full-access session alone while its backend confines no reads', async () => {
       const ctx = await mounted({ reads: false })
       await mountAuto(ctx)
-      const session = fullAccessAuto(ctx, 'confine-writes-only', 'ask')
+      const session = await fullAccessAuto(ctx, 'confine-writes-only', 'ask')
       const baseline = session.snapshotEvents().length
 
       expect(ctx.permissionPresets.confineAuto(session)).toBe(false)
@@ -470,7 +484,7 @@ describe('Auto and the sandbox backend', () => {
   it('tightens a session recorded with full access when Auto is selected again on a confining backend', async () => {
     const ctx = await mounted({ reads: true })
     await mountAuto(ctx)
-    const session = ctx.sessions.create(brandString<SessionId>('auto-legacy'))
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('auto-legacy') })
     session.append('permission/preset', { preset: AUTO_PRESET })
     session.append('sandbox/mode', { mode: 'danger-full-access' })
     const baseline = session.snapshotEvents().length
@@ -484,23 +498,23 @@ describe('Auto and the sandbox backend', () => {
   it('keeps a stored Auto selection under either sandbox mode it can write and either approval policy', async () => {
     const ctx = await mounted()
     await mountAuto(ctx)
-    const stored = (sandbox: SandboxMode, approval: ApprovalPolicy): string => {
-      const session = freshSession(`stored-${sandbox}-${approval}`)
+    const stored = async (sandbox: SandboxMode, approval: ApprovalPolicy): Promise<string> => {
+      const session = await freshSession(fixtureCtx, `stored-${sandbox}-${approval}`)
       session.append('permission/preset', { preset: AUTO_PRESET })
       session.append('sandbox/mode', { mode: sandbox })
       session.append('approval/policy', { policy: approval })
       return ctx.permissionPresets.current(session)
     }
-    expect(stored('danger-full-access', 'ask')).toBe(AUTO_PRESET)
-    expect(stored('danger-full-access', 'never')).toBe(AUTO_PRESET)
-    expect(stored('workspace-write', 'ask')).toBe(AUTO_PRESET)
-    expect(stored('workspace-write', 'never')).toBe(AUTO_PRESET)
-    expect(stored('read-only', 'ask')).toBe(CUSTOM_PRESET)
+    expect(await stored('danger-full-access', 'ask')).toBe(AUTO_PRESET)
+    expect(await stored('danger-full-access', 'never')).toBe(AUTO_PRESET)
+    expect(await stored('workspace-write', 'ask')).toBe(AUTO_PRESET)
+    expect(await stored('workspace-write', 'never')).toBe(AUTO_PRESET)
+    expect(await stored('read-only', 'ask')).toBe(CUSTOM_PRESET)
   })
 
   it('resolves a stored confined Auto selection from the table when its integration is absent', async () => {
     const ctx = await mounted()
-    const session = freshSession('stored-confined-auto-absent')
+    const session = await freshSession(fixtureCtx, 'stored-confined-auto-absent')
     session.append('permission/preset', { preset: AUTO_PRESET })
     session.append('sandbox/mode', { mode: 'workspace-write' })
     session.append('approval/policy', { policy: 'ask' })
@@ -511,7 +525,7 @@ describe('Auto and the sandbox backend', () => {
 describe('new-session default', () => {
   it('rejects persisted Auto before publication when its integration is absent', async () => {
     const ctx = await mounted()
-    const source = freshSession('auto-source')
+    const source = await freshSession(fixtureCtx, 'auto-source')
     source.append('permission/preset', { preset: AUTO_PRESET })
     source.append('sandbox/mode', { mode: 'danger-full-access' })
     source.append('approval/policy', { policy: 'never' })
@@ -526,7 +540,7 @@ describe('new-session default', () => {
     const ctx = await mounted()
     let admissions = 0
     await mountAuto(ctx, () => { admissions += 1 })
-    const source = freshSession('auto-source-present')
+    const source = await freshSession(fixtureCtx, 'auto-source-present')
     source.append('permission/preset', { preset: AUTO_PRESET })
     source.append('sandbox/mode', { mode: 'danger-full-access' })
     source.append('approval/policy', { policy: 'never' })
@@ -574,7 +588,7 @@ describe('new-session default', () => {
     await configurations.get(ctx)!.update({
       defaultPreset: 'danger-full-access',
     })
-    const legacy = freshSession('legacy-source')
+    const legacy = await freshSession(fixtureCtx, 'legacy-source')
     legacy.append('turn/start', { turn: 1 })
     legacy.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     const resumed = (await ctx.agents.create({ sessionId: brandString<SessionId>('legacy-resumed'), seed: legacy.snapshotEvents() })).agent.session
@@ -584,15 +598,15 @@ describe('new-session default', () => {
     ])
   })
 
-  it('preserves composition defaults when an empty stored session resumes', async () => {
+  it('treats an Agent created with an empty seed as a new session', async () => {
     const ctx = await mountedStore()
     await configurations.get(ctx)!.update({
       defaultPreset: 'danger-full-access',
     })
-    const resumed = (await ctx.agents.create({ sessionId: brandString<SessionId>('empty-resumed'), seed: [] })).agent.session
-    expect(ctx.permissionPresets.current(resumed)).toBe('workspace-write')
-    expect(resumed.snapshotEvents().map(event => event.type)).toEqual([
-      'session/end-seed', 'permission/preset', 'sandbox/mode', 'approval/policy',
+    const created = (await ctx.agents.create({ sessionId: brandString<SessionId>('empty-seed'), seed: [] })).agent.session
+    expect(ctx.permissionPresets.current(created)).toBe('danger-full-access')
+    expect(created.snapshotEvents().map(event => event.type)).toEqual([
+      'permission/preset', 'sandbox/mode', 'approval/policy',
     ])
   })
 
@@ -646,7 +660,7 @@ describe('new-session default', () => {
 
   it('fills only missing legacy facts and preserves an unmatched seeded combination', async () => {
     const ctx = await mountedStore()
-    const partial = freshSession('partial-source')
+    const partial = await freshSession(fixtureCtx, 'partial-source')
     partial.append('sandbox/mode', { mode: 'workspace-write' })
     partial.append('approval/policy', { policy: 'ask' })
     const resumed = (await ctx.agents.create({ sessionId: brandString<SessionId>('partial-resumed'), seed: partial.snapshotEvents() })).agent.session
@@ -655,7 +669,7 @@ describe('new-session default', () => {
       data: { preset: 'workspace-write' },
     })
 
-    const custom = freshSession('custom-source')
+    const custom = await freshSession(fixtureCtx, 'custom-source')
     custom.append('sandbox/mode', { mode: 'read-only' })
     custom.append('approval/policy', { policy: 'never' })
     const unmatched = (await ctx.agents.create({ sessionId: brandString<SessionId>('custom-resumed'), seed: custom.snapshotEvents() })).agent.session
@@ -665,7 +679,7 @@ describe('new-session default', () => {
 
   it('materializes ask when a legacy seed and approval stand-in omit the policy', async () => {
     const ctx = await mountedStore({ approvalDefault: undefined })
-    const partial = freshSession('approval-fallback-source')
+    const partial = await freshSession(fixtureCtx, 'approval-fallback-source')
     partial.append('sandbox/mode', { mode: 'workspace-write' })
     const resumed = (await ctx.agents.create({ sessionId: brandString<SessionId>('approval-fallback-resumed'), seed: partial.snapshotEvents() })).agent.session
     expect(resumed.snapshotEvents().at(-1)).toMatchObject({
@@ -720,6 +734,18 @@ describe('PermissionPresetService.setPreset', () => {
     const ctx = await mountedStore()
     expect(() => ctx.permissionPresets.setPreset({ sessionId: brandString<SessionId>('set-preset-absent'), preset: 'workspace-write' }))
       .toThrow(expect.objectContaining({ code: 'gateway/bad-request' }))
+  })
+
+  it('surfaces a listener veto during the switch with its own message', async () => {
+    const ctx = await mountedStore()
+    const session = (await ctx.agents.create({ sessionId: brandString<SessionId>('set-preset-veto') })).agent.session
+    ctx.on('internal/dispatch', (_mode, name, args) => {
+      if (name !== 'session/event') return
+      if ((args[1] as { type?: string }).type === 'sandbox/mode') throw new Error('close the terminal first')
+    })
+
+    expect(() => ctx.permissionPresets.setPreset({ sessionId: session.id, preset: 'danger-full-access' }))
+      .toThrow(expect.objectContaining({ code: 'gateway/bad-request', message: 'close the terminal first' }))
   })
 
   it('a wire call names only the Session, so no Agent notice is queued', async () => {
