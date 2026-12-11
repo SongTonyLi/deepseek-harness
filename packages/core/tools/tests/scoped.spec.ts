@@ -10,6 +10,7 @@ import type { Scope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { PreToolDecision, ToolCallParent, ToolDefinition, ToolExecution, ToolExecutionInput, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry as Registry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -126,6 +127,77 @@ describe('scoped tool registration', () => {
 })
 
 describe('restrict()', () => {
+  it('restricts own and inherited registrations when explicitly requested', async () => {
+    const ctx = await mount()
+    const parent = await mintAgentScope(ctx, 'strict-parent')
+    const other = await mintAgentScope(ctx, 'strict-other')
+    ctx.tools.register(tool('shared'))
+    ctx.tools.register(tool('blocked', 'global'))
+    parent.scope.ctx.tools.register(tool('local'))
+    parent.scope.ctx.tools.register(tool('blocked', 'shadow'))
+    parent.scope.ctx.tools.restrict({ allow: ['shared', 'local'] }, { includeOwn: true })
+    parent.scope.ctx.tools.register(tool('later'))
+
+    expect(ctx.tools.getAll(parent.key).map(t => t.name).sort()).toEqual(['local', 'shared'])
+    expect(await run(ctx, 'shared', parent.key)).toBe('ran:shared')
+    expect(await run(ctx, 'local', parent.key)).toBe('ran:local')
+    expect(await run(ctx, 'blocked', parent.key)).toBe('Error: unknown tool "blocked"')
+    expect(await run(ctx, 'later', parent.key)).toBe('Error: unknown tool "later"')
+    expect(await run(ctx, 'blocked', other.key)).toBe('global')
+    await parent.scope.dispose()
+    expect(await run(ctx, 'blocked', parent.key)).toBe('global')
+  })
+
+  it('accepts explicitly named future tools and admits them once a contribution offers them', async () => {
+    const ctx = await mount()
+    const { scope, key } = await mintAgentScope(ctx, 'future')
+    ctx.tools.register(tool('kept'))
+    scope.ctx.tools.register(tool('own'))
+    scope.ctx.tools.restrict({ allow: ['kept', 'own', 'web_search', 'web_fetch'] }, { includeOwn: true, allowFuture: true })
+
+    // The named tools are absent and unrelated tools stay hidden in the meantime.
+    expect(ctx.tools.getAll(key).map(t => t.name).sort()).toEqual(['kept', 'own'])
+    expect(await run(ctx, 'web_search', key)).toBe('Error: unknown tool "web_search"')
+    ctx.tools.register(tool('bash'))
+    scope.ctx.tools.register(tool('later-own'))
+    expect(await run(ctx, 'bash', key)).toBe('Error: unknown tool "bash"')
+    expect(await run(ctx, 'later-own', key)).toBe('Error: unknown tool "later-own"')
+
+    // Offering a named tool later admits exactly that tool.
+    scope.ctx.tools.register(tool('web_search'))
+    ctx.tools.register(tool('web_fetch'))
+    expect(ctx.tools.getAll(key).map(t => t.name).sort()).toEqual(['kept', 'own', 'web_fetch', 'web_search'])
+    expect(await run(ctx, 'web_search', key)).toBe('ran:web_search')
+    expect(await run(ctx, 'web_fetch', key)).toBe('ran:web_fetch')
+  })
+
+  it('applies strict ancestor restrictions to descendant registrations', async () => {
+    const ctx = await mount()
+    const parent = await mintAgentScope(ctx, 'strict-ancestor')
+    const child = await mintAgentScope(ctx, 'strict-child')
+    bindScopeParent(child.key, parent.key)
+    ctx.tools.register(tool('allowed'))
+    parent.scope.ctx.tools.restrict({ allow: ['allowed'] }, { includeOwn: true })
+    child.scope.ctx.tools.register(tool('child-only'))
+    expect(await run(ctx, 'allowed', child.key)).toBe('ran:allowed')
+    expect(await run(ctx, 'child-only', child.key)).toBe('Error: unknown tool "child-only"')
+  })
+
+  it('denies later own and included tools until the strict restriction is lifted', async () => {
+    const ctx = await mount()
+    const { scope, key } = await mintAgentScope(ctx, 'strict-deny')
+    const included = new Registry()
+    scope.ctx.tools.include(included)
+    const lift = scope.ctx.tools.restrict({ deny: ['local', 'included'] }, { includeOwn: true })
+    scope.ctx.tools.register(tool('local'))
+    included.register(tool('included'))
+    expect(await run(ctx, 'local', key)).toBe('Error: unknown tool "local"')
+    expect(await run(ctx, 'included', key)).toBe('Error: unknown tool "included"')
+    lift()
+    expect(await run(ctx, 'local', key)).toBe('ran:local')
+    expect(await run(ctx, 'included', key)).toBe('ran:included')
+  })
+
   it('masks global tools, merges scope-local tools afterward, and keeps assembly with execution', async () => {
     const ctx = await mount()
     const { scope, key } = await mintAgentScope(ctx, 'a')
@@ -202,6 +274,7 @@ describe('restrict()', () => {
     expect(() => scope.ctx.tools.restrict({ allow: ['reall'] })).toThrow(/unknown inherited tool "reall".*known inherited tools: real/s)
     expect(() => scope.ctx.tools.restrict({ allow: ['ghost', 'wraith'] })).toThrow(/unknown inherited tools "ghost", "wraith"/)
     expect(() => scope.ctx.tools.restrict({ deny: ['run_code'] })).toThrow(/reserved PTC program entry/)
+    expect(() => scope.ctx.tools.restrict({ allow: ['run_code'] }, { allowFuture: true })).toThrow(/reserved PTC program entry/)
 
     const emptyCtx = await mount()
     const { scope: emptyScope } = await mintAgentScope(emptyCtx, 'empty')
@@ -492,7 +565,7 @@ describe('scoped execution dispatch', () => {
     let parent!: ToolCallParent
     ctx.tools.register(tool('parent'))
     const stopCapture = ctx.on('tools/pre-execute', (exec, next) => {
-      if (exec.name === 'parent') parent = { token: exec.token, environment: undefined }
+      if (exec.name === 'parent') parent = { token: exec.token, host: undefined }
       return next()
     })
     await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('parent'), name: 'parent', arguments: {} })
@@ -584,7 +657,7 @@ describe('scoped execution dispatch', () => {
     ctx.tools.register(tool('t'))
     let parent!: ToolCallParent
     const stopCapture = ctx.on('tools/pre-execute', (exec, next) => {
-      if (exec.name === 'parent') parent = { token: exec.token, environment: undefined }
+      if (exec.name === 'parent') parent = { token: exec.token, host: undefined }
       return next()
     })
     await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('parent'), name: 'parent', arguments: {} })

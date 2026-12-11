@@ -5,7 +5,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import { AuthorizationDeclinedError, type AuthorizationNotice, type AuthorizationPrompt } from '@deepseek-ai/dsh-authorization'
@@ -19,6 +19,43 @@ function typeLine(terminal: { type(data: string): void }, text: string): void {
   for (const char of text) terminal.type(char)
   terminal.type(KEY.enter)
 }
+
+describe('/preset', () => {
+  it('opens the roster and selects a preset through the registry', async () => {
+    const selected: string[] = []
+    const test = await bench({
+      before: (ctx) => {
+        ctx.provide('agentPresets', {
+          list: () => Promise.resolve([{ id: 'standard', name: 'Standard' }, { id: 'chat', name: 'Chat' }]),
+          composedPreset: () => 'standard',
+          select: (_agent: unknown, id: string) => { selected.push(id); return Promise.resolve(id) },
+        } as never)
+      },
+    })
+    typeLine(test.terminal, '/preset')
+    await test.settle()
+    expect(test.terminal.text()).toContain('Agent preset')
+    expect(test.terminal.text()).toContain('Chat')
+    test.terminal.type(KEY.down)
+    test.terminal.type(KEY.enter)
+    await test.settle()
+    expect(selected).toEqual(['chat'])
+  })
+
+  it('reports a rejected selection', async () => {
+    const test = await bench({
+      before: (ctx) => {
+        ctx.provide('agentPresets', {
+          list: () => Promise.resolve([{ id: 'chat' }]),
+          select: () => Promise.reject(new Error('This session has already started')),
+        } as never)
+      },
+    })
+    typeLine(test.terminal, '/preset chat')
+    await test.settle()
+    expect(test.terminal.text()).toContain('This session has already started')
+  })
+})
 
 /** Pass stored parts through, dropping the upload length the prompt message does not carry. */
 function admitPromptContent(content: readonly Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
@@ -35,13 +72,10 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
 
 /** Cached titles the picker reads without loading session logs. */
 function sessionTitles(ctx: Context, titles: Record<string, string> = { 'session-older': 'Older chat' }): void {
-  ctx.provide('sessionProjectionCache', {
-    cachedSnapshot: (header: { id: string }) => {
-      const title = titles[header.id]
-      return title === undefined ? undefined : { values: { title } }
-    },
-    cachedPredecessorTitle: () => undefined,
-  } as never)
+  vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache').mockImplementation((header) => {
+    const title = titles[header.id]
+    return title === undefined ? undefined : { asOfSeq: -1, values: { title }, meta: {} }
+  })
 }
 
 /** Two persisted sessions, the current one and an older titled one. */

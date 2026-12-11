@@ -336,8 +336,8 @@ export function normalizeStdout(
  * Normalize a session JSONL log into a stable expected output: the header line's
  * volatile fields (`createdAt`, `id`, `cwd`) are zeroed/scrubbed; event,
  * historical packed-row, embedded Assistant-stream, goal lifecycle, and
- * catalog child-creation clocks are zeroed; and all volatile strings are
- * scrubbed. Projected inputs remain
+ * catalog child-creation clocks are zeroed; latest-reminder text is tokenized;
+ * and all volatile strings are scrubbed. Projected inputs remain
  * projected. Packed `data.dt` gaps are normalized even when the projected row
  * omits its `time0` anchor.
  * Output is JSONL in the same shape as the input — one compact record per
@@ -425,10 +425,15 @@ export function normalizeSessionLog(
       const data = record.data as Record<string, unknown>
       if ('createdAt' in data) data.createdAt = 0
       if ('updatedAt' in data) data.updatedAt = 0
+      if ('clearedAt' in data) data.clearedAt = 0
     }
-    if (record.type === 'subagent/catalog' && record.data !== null && typeof record.data === 'object') {
+    if ((record.type === 'subagent/catalog' || record.type === 'plugin:client-ui-sidechat/forked')
+      && record.data !== null && typeof record.data === 'object') {
       const data = record.data as Record<string, unknown>
       if ('childCreatedAt' in data) data.childCreatedAt = 0
+    }
+    if (record.type === 'user/message' && record.data !== null && typeof record.data === 'object') {
+      normalizeLatestReminder(record.data as Record<string, unknown>)
     }
     if (Object.hasOwn(record, 'sourceEventSeqs')) {
       record.sourceEventSeqs = decodeSeqRanges(record.sourceEventSeqs)
@@ -640,6 +645,47 @@ function normalizeTimelineClocks(record: Record<string, unknown>): void {
     const meta = data.meta as { timeline?: unknown } | undefined
     zero(meta?.timeline, ['at', 'previousAt'])
   }
+}
+
+/** The rendered latest-reminder line: date, weekday, empty location, platform, language. */
+const LATEST_REMINDER_LINE_RE = /\d{4}-\d{2}-\d{2},[^,\n]+,,Web,[^,\n]+/
+/** The tokens a rendered latest-reminder line is replaced with. */
+const LATEST_REMINDER_TOKENS = '{{reminderDate}},{{reminderWeekday}},,Web,{{reminderLanguage}}'
+
+/**
+ * Replace the run date, weekday, and Host language a rendered latest-reminder line
+ * carries. The empty location and literal platform stay, so already-tokenized text is
+ * returned unchanged.
+ * @param text - a message text or source-section text.
+ * @returns the text with its reminder line tokenized.
+ */
+function tokenizeLatestReminderText(text: string): string {
+  return text.replace(LATEST_REMINDER_LINE_RE, LATEST_REMINDER_TOKENS)
+}
+
+/**
+ * Tokenize the `text` of every block or section in one list, leaving members without
+ * string text alone.
+ * @param values - a record's `data.content` or `data.source.sections`.
+ */
+function tokenizeReminderTexts(values: readonly unknown[]): void {
+  for (const value of values) {
+    if (value === null || typeof value !== 'object') continue
+    const holder = value as Record<string, unknown>
+    if (typeof holder.text === 'string') holder.text = tokenizeLatestReminderText(holder.text)
+  }
+}
+
+/**
+ * Tokenize a latest-reminder user message's rendered text, whose date, weekday, and
+ * language vary by run date and Host locale.
+ * @param data - the record's `data` field.
+ */
+function normalizeLatestReminder(data: Record<string, unknown>): void {
+  const source = data.source as Record<string, unknown> | null | undefined
+  if (source === null || typeof source !== 'object' || source.kind !== 'latest-reminder') return
+  if (Array.isArray(data.content)) tokenizeReminderTexts(data.content)
+  if (Array.isArray(source.sections)) tokenizeReminderTexts(source.sections)
 }
 
 /** Which independent model-request payloads a scrubber replaces. */

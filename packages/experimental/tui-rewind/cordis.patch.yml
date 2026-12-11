@@ -1,0 +1,8 @@
+# Opt-in terminal rewind: Workspace archival, the existing Host service, and its shared human command.
+- insert:
+    - id: workspace
+      name: '@deepseek-ai/dsh-workspace'
+    - id: rewind
+      name: '@deepseek-ai/dsh-client-ui-rewind'
+    - id: tui-rewind
+      name: '@deepseek-ai/dsh-tui-rewind'

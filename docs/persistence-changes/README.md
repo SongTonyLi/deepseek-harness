@@ -75,7 +75,9 @@ When a reader rejects a JSON property by name, declare the property as optional 
 <a id="history-and-limitations"></a>
 ## History and limitations
 
-One baseline records the complete initial inventory. Later records use their predecessor's after schema as the before schema. The verifier rejects missing predecessors, cycles, duplicate successors for one root, digest mismatches, and current roots that disagree with their latest records. Independent roots can advance independently. Two changes to the same predecessor require a single ordered history after integration.
+One baseline records the complete initial inventory. Later version 1 records use their predecessor's after schema as the before schema. A version 2 reconciliation names at least two distinct predecessor records and a compatibility decision for each root and parent. Each parent transition is reviewed separately; an unchanged transition is allowed for a reconciliation. The verifier rejects missing same-root predecessors, cycles, duplicate root origins, unresolved forks, digest mismatches, and current roots that disagree with their unique latest records. Independent roots can advance independently.
+
+In a version 2 declaration, set `schemaVersion: 2` and `baseline: false`; each `changes` entry has `root`, `after`, and `parents`, where each parent has `previous` and `decision`. The after snapshot contains complete schemas for every remaining affected root. The regular authoring command does not create this declaration.
 
 Accepted records describe historical transitions; preserve their machine declarations and schema snapshots when adding a successor. An unaccepted terminal record can be refreshed explicitly; the command rejects baselines, records with dependants, and checkpoint-locked records before producing artifacts. Verification checks retained checkpoint hashes; it does not prove that the checkpoints and their authority record were never edited together. No Git ref, remote service, or released checkout supplies the baseline.
 

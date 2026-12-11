@@ -1,0 +1,8 @@
+# Standard keeps the terminal's existing process-wide tools and prompt rows.
+- insert:
+    - id: preset-standard
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: standard
+        order: 1
+        plugins: []

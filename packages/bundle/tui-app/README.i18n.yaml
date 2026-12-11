@@ -9,8 +9,8 @@
   en: 6a23ca8f9a47405e
   zh: b64330cf6abe3c84
 /deepseek-ai-dsh-tui-app/summary:
-  en: 03d924c8005c8e2f
-  zh: 5000399d77594673
+  en: b78a9b20934cb43a
+  zh: 63c5c4c370b0ef4e
 /deepseek-ai-dsh-tui-app/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -18,14 +18,14 @@
   en: 192bbbb187278f91
   zh: 1f7e5632c15bdcf7
 /deepseek-ai-dsh-tui-app/use-this-package/starting-and-resuming:
-  en: d0ede2f3fc62912b
-  zh: d177b8f16b58828f
+  en: 368016a18278a144
+  zh: 59799724d3afe5db
 /deepseek-ai-dsh-tui-app/use-this-package/the-screen:
   en: 53b26fb075a02a0a
   zh: ae9065c36ff4d118
 /deepseek-ai-dsh-tui-app/use-this-package/keys-and-commands:
-  en: d1f98b7fec98b2ed
-  zh: d8f8158e44c6f5e6
+  en: 003dd28f4571ccbc
+  zh: 8c078893aef03fa2
 /deepseek-ai-dsh-tui-app/use-this-package/background-tool-calls:
   en: 322ae3c6d76383ec
   zh: 8c38eee4b57ed8dd
@@ -54,11 +54,11 @@
   en: 8864104559552fe7
   zh: 46a90fe170732151
 /deepseek-ai-dsh-tui-app/understand-the-implementation/patch-surface-over-base:
-  en: 5fcf3240081b9540
-  zh: 6fafe10c4adf654f
+  en: c24eab2dd57c272e
+  zh: 57c9c5d89312d42e
 /deepseek-ai-dsh-tui-app/understand-the-implementation/source-map:
-  en: 48a60b222d75eeca
-  zh: e573c5462e315e51
+  en: a78019a08062d2e5
+  zh: 0103cc7513bd29f6
 /deepseek-ai-dsh-tui-app/understand-the-implementation/invariant-ownership:
   en: 0ddf6de8928026d5
   zh: 24feedcbb9e9d676
@@ -126,8 +126,8 @@
   en: 8823553309f5da70
   zh: a498204f604579e5
 /deepseek-ai-dsh-tui-app/known-limitations-and-deferred-work:
-  en: eabf1fbf3a91511d
-  zh: 3e9f5af15d0c5ec5
+  en: da3e3cb4cc51c702
+  zh: bc7d25db0ae4345e
 /deepseek-ai-dsh-tui-app/known-limitations-and-deferred-work/dev-note:
   en: 5629c6159cec997f
   zh: 17f2d7e1f96da7f1

@@ -72,7 +72,10 @@ export function restrictBtwAgent(agentCtx: Context, agent: Agent, policy: BtwToo
   if (tools === undefined) return
   const confined = agentCtx.get('shell')?.sandboxMode !== undefined
   const allowed = [...policy.btwTools, ...confined ? policy.btwSandboxedTools : []]
-  agentCtx.tools.restrict({ allow: allowed.filter(name => tools.get(name) !== undefined) })
+  // The registry read through `get` carries this context as its caller, so the
+  // restriction lands in the side agent's scope; the creation context declares
+  // no injection, so `agentCtx.tools` would throw.
+  tools.restrict({ allow: allowed.filter(name => tools.get(name) !== undefined) }, { includeOwn: true })
 }
 
 /** The seed of one side agent: the working session's whole log, with its open tail closed. */

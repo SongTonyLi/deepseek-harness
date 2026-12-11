@@ -53,9 +53,9 @@
 /deepseek-ai-dsh-subagent/understand-the-implementation/source-map:
   en: 17289276ca562fc5
   zh: 510ca9109ec8b95d
-/deepseek-ai-dsh-subagent/understand-the-implementation/provider-preparation-and-structured-output:
-  en: ffc03bbedcb8bcf5
-  zh: a8bc21108fe6b2b3
+/deepseek-ai-dsh-subagent/understand-the-implementation/provider-declarations-and-structured-output:
+  en: e988208e512e591a
+  zh: 5ad56a11c529bbde
 /deepseek-ai-dsh-subagent/understand-the-implementation/activation-settlement:
   en: b9c03a8d197c3da6
   zh: 0034dbe1c610fdf5
@@ -126,8 +126,8 @@
   en: 59e848fca82a46fb
   zh: fcd6a8a2bb58609f
 /deepseek-ai-dsh-subagent/known-limitations-and-deferred-work:
-  en: f529f4af8b7ecffd
-  zh: a92c6e7215280529
+  en: 1e416ddfe596be3e
+  zh: 70c25251ee61d392
 /deepseek-ai-dsh-subagent/known-limitations-and-deferred-work/dev-note:
   en: 25cc0909348666bb
   zh: 95517f12de100049

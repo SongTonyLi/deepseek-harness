@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { createLiveSession, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { checkpointRowsOf, createLiveSession, MemorySessionDataService, mountAgentLoopTestDependencies, restoreCheckpoint } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { GoalId } from '@deepseek-ai/dsh-goal/types'
 import GoalService from '@deepseek-ai/dsh-goal'
@@ -14,6 +14,7 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { applyContinueIntent, attachContinueNotice } from '../src/continue.ts'
 import type { SubagentRuntime } from '@deepseek-ai/dsh-subagent'
@@ -105,7 +106,7 @@ async function harness(script: ScriptEntry[]): Promise<Harness> {
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(GoalService)
   const driver = await ctx.plugin(goalSession)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const adapter = new ScriptedAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
   const agent = await ctx.agentLoop.create(brandString<SessionId>(`goal-session-${Math.random()}`), {
@@ -293,7 +294,7 @@ describe('same-session goal driving', () => {
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(GoalService)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     const adapter = new ScriptedAdapter([textResponse('after resume')])
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = await ctx.agentLoop.create(brandString<SessionId>('goal-session-hot-load'), { provider: 'mock', model: 'mock' })
@@ -1798,7 +1799,7 @@ describe('workspace mutation projection', () => {
     }, { surfaceOp: 'append' })
     session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
 
-    expect(test.ctx.sessionProjections.checkpoint(session)[goalRoundWorkspaceMutationDefinition.key]?.val)
+    expect(checkpointRowsOf(test.ctx, session)[goalRoundWorkspaceMutationDefinition.key]?.val)
       .toEqual({ lastClosedTurnMutated: false, openTurnMutated: false, pendingMutatingCallIds: [] })
   })
 
@@ -1815,7 +1816,7 @@ describe('workspace mutation projection', () => {
     }, { surfaceOp: 'append' })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
-    expect(test.ctx.sessionProjections.checkpoint(session)[goalRoundWorkspaceMutationDefinition.key]?.val)
+    expect(checkpointRowsOf(test.ctx, session)[goalRoundWorkspaceMutationDefinition.key]?.val)
       .toEqual({ lastClosedTurnMutated: false, openTurnMutated: false, pendingMutatingCallIds: [] })
   })
 
@@ -1838,7 +1839,7 @@ describe('workspace mutation projection', () => {
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
     // The first result answers the edit, so the turn mutated the workspace whatever the later call reused.
-    expect(test.ctx.sessionProjections.checkpoint(session)[goalRoundWorkspaceMutationDefinition.key]?.val)
+    expect(checkpointRowsOf(test.ctx, session)[goalRoundWorkspaceMutationDefinition.key]?.val)
       .toEqual({ lastClosedTurnMutated: true, openTurnMutated: false, pendingMutatingCallIds: [] })
   })
 
@@ -1852,16 +1853,21 @@ describe('workspace mutation projection', () => {
     // Cut between the mutating call and its result, so the checkpoint holds the pending call.
     const cut = SessionLogOffset(events.findIndex(event => event.type === 'tool/result'))
     const key = goalRoundWorkspaceMutationDefinition.key
-    const { sessionProjections } = test.ctx
+    const replayCtx = new Context()
+    contexts.push(replayCtx)
+    await replayCtx.plugin(MemorySessionDataService)
+    await replayCtx.plugin(SessionProjectionRegistry)
+    await replayCtx.sessionProjections.register(goalRoundWorkspaceMutationDefinition)
+    const log = { header, events, inheritedEventCount: SessionLogOffset(0), eventState: 'shared-frozen' as const }
 
-    const prefix = sessionProjections.restore({}, events.slice(0, cut), SessionLogOffset(0), header, SessionLogOffset(0))
+    const prefix = restoreCheckpoint(replayCtx, {}, { ...log, events: events.slice(0, cut) })
     expect(prefix.checkpoint[key]?.val).toEqual({
       lastClosedTurnMutated: false,
       openTurnMutated: false,
       pendingMutatingCallIds: ['edit-restore'],
     })
-    const suffix = sessionProjections.restore(prefix.checkpoint, events.slice(cut), cut, header, SessionLogOffset(0))
-    const full = sessionProjections.restore({}, events, SessionLogOffset(0), header, SessionLogOffset(0))
+    const suffix = restoreCheckpoint(replayCtx, prefix.checkpoint, log)
+    const full = restoreCheckpoint(replayCtx, {}, log)
 
     expect(suffix.checkpoint[key]).toEqual(full.checkpoint[key])
     expect(full.checkpoint[key]?.val).toEqual({

@@ -452,7 +452,7 @@ export async function bench(options: {
   /** Make releasing a session the host opened fail with this message; read at each release. */
   disposeFailure?: string
   /** Replace the real projection registry: `none` mounts nothing, an object is provided as the service. */
-  projections?: 'none' | { snapshot(session: Session, keys: readonly string[]): unknown; onChanged(listener: (session: Session) => void): () => void }
+  projections?: 'none' | { getProjections(session: Session, keys: readonly string[]): unknown; onChanged(listener: (session: Session) => void): () => void }
   /**
    * Provide a subagent runtime whose `listDescendants` this callback answers.
    * The app re-reads the listing on every reconcile, so a callback that

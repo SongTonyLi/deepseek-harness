@@ -140,7 +140,7 @@ describe('/context occupancy', () => {
   it('reads the occupancy and the tool definitions from the session projections', async () => {
     const test = await bench({
       projections: {
-        snapshot: () => ({
+        getProjections: () => ({
           asOfSeq: 1,
           values: {
             contextPressure: { projectedTokens: 54_000, pressureTokens: 50_000, contextWindow: 128_000 },

@@ -91,15 +91,19 @@ ctx.tools.register(defineTool({
 
 `ctx.tools.restrict(filter)` 对单个 agent 继承的工具应用允许或拒绝掩码，包括祖先作用域从其他注册表引入的工具；掩码取交集，该作用域自身的注册与引入保持可见，限制在 dispose（资源释放）时解除。`allow` 中的名称必须是继承的工具名，而 `deny` 可以接受尚无任何来源提供的名称。根注册表把该掩码应用到其条目与程序绑定上，而被限制工具的 `guidance` 对该 agent 停止渲染。需要匹配实际执行的定义的策略读取 `exec.definition`。`projectToolSchema()` 返回定义面向模型的 schema，不含其回调。
 
+将 `{ includeOwn: true }` 作为第二个参数传入，掩码也会应用于该作用域及其后代的注册和引入，包括之后新增的条目；此时 `allow` 名称也可以指当前作用域自身的条目。这只过滤通过 `ctx.tools` 提供的注册，不过滤直接注册到根中的条目或程序绑定，也不限制其他根自行提供的条目。根必须遵守提供给它的注册视图；此选项不能隔离不可信的根。
+
+传入 `{ allowFuture: true }` 可以接受目前没有任何来源提供的 `allow` 名称：当对应的提供方不可用时，该限制仍然只点名这些工具，其他工具一律保持拒绝；等某个来源提供该工具后，点名的工具即可使用。该选项并不是未列出工具的占位符：不传它时，尚未提供的 `allow` 名称仍会使调用失败。
+
 ### 对调用实施策略
 
 `ctx.tools.guard(guard)` 在可扩展的 `tools/pre-execute` waterfall（瀑布式事件）之后注册单调同步守卫：返回的理由会拒绝调用，后续监听器无法把该拒绝重新变为允许。流水线事件给插件更多控制——`tools/pre-execute` 决定允许／拒绝／询问，`tools/execute` 为超时或重试包装分发，`tools/post-execute` 检查或替换结果，`tools/result` 观测冻结的最终结果。
 
 工具的 `projectContent` 在执行后策略之前安装执行期间准备的图文内容。策略仍可替换或阻止这些内容；`finalizeContent` 保留为策略之后的最终内容处理。
 
-### 在执行环境中运行工具
+### 在执行主机上运行工具
 
-`ctx.tools.setEnvironments(registry)` 为发起调用的作用域及其下没有自己 env registry 的作用域选中一个 env registry。`ctx.tools` 把各查询作用域选中的根（每次查询时解析）include 给它，因此它始终位于作用域选中的任何根之上，包括之后加载或重新加载的根；查找、声明和调用都经过它；它不得读取 `ctx.tools`。它派生的条目在 `origin` 中指明来源，并带有 `resolveEnvironment(args, exec)`：准备阶段在参数快照之后、`tools/pre-execute` 之前调用它一次，选出一个 `ToolEnvironmentTarget`，即环境 `id` 和该环境中的工作目录 `cwd`；抛错则拒绝该调用。程序内的调用不绑定，而是继承以其 `parent` 令牌标识的调用的目标。`exec.environment` 把目标交给策略、审批、工具体和结果观察者。工具声明 `environment: 'bound'` 表示在选定的目标中运行，声明 `'explicit'` 表示它在自己的参数里接收环境，声明 `'independent'` 表示其调用不接收目标机器，因为调用效果不依赖任何机器，或者工具自行找到它读取的机器；`'explicit'` 和 `'independent'` 工具的调用从不指向任何环境。目标为某个环境的调用，除非其工具声明了 `'bound'`，都会在策略之前以 `ENVIRONMENT_UNSUPPORTED` 失败，不会回退到本地环境。[`@deepseek-ai/dsh-tool-environment`](../../experimental/tool-environment/README.zh.md) 为 `ctx.environments` 中的环境提供 env registry。
+`ctx.tools.setHosts(registry)` 为发起调用的作用域及其下没有自己 host registry 的作用域选中一个执行主机注册表。`ctx.tools` 把各查询作用域选中的根（每次查询时解析）include 给它，因此它始终位于作用域选中的任何根之上，包括之后加载或重新加载的根；查找、声明和调用都经过它；它不得读取 `ctx.tools`。它派生的条目在 `origin` 中指明来源，并带有 `resolveHost(args, exec)`：准备阶段在参数快照之后、`tools/pre-execute` 之前调用它一次，选出一个 `ToolHostTarget`，即主机 `id` 和该主机上的工作目录 `cwd`；抛错则拒绝该调用。程序内的调用不绑定，而是继承以其 `parent` 令牌标识的调用的目标。`exec.host` 把目标交给策略、审批、工具体和结果观察者。工具声明 `host: 'bound'` 表示在选定的目标上运行，声明 `'explicit'` 表示它在自己的参数里接收主机，声明 `'independent'` 表示其调用不接收目标机器，因为调用效果不依赖任何机器，或者工具自行找到它读取的机器；`'explicit'` 和 `'independent'` 工具的调用从不指向任何主机。目标为某个主机的调用，除非其工具声明了 `'bound'`，都会在策略之前以 `HOST_UNSUPPORTED` 失败，不会回退到本地主机。[`@deepseek-ai/dsh-tool-exec-host`](../../experimental/tool-exec-host/README.zh.md) 为 `ctx.execHosts` 中的主机提供 host registry。
 
 ### Host 展示描述
 
@@ -117,7 +121,7 @@ ctx.tools.register(defineTool({
 
 ### 设计理念
 
-注册表在作用域层中持有类型化 `ToolDefinition`，并在请求时把它们投影为面向模型的 `ToolSchema` 集合——`output`、`execute`、`finalizeContent`、`timeoutMs`、`environment` 与呈现回调绝不会泄漏到协议上。内置注册表复用共享流水线：`tools/pre-execute`（可扩展的允许／拒绝／询问）→ 已注册单调守卫 → `tools/execute`（环绕分发包装层）→ `tools/post-execute`（检查／替换、附加上下文）→ 由定义持有的 `finalizeContent` → 仅观测的 `tools/result` 事件。只有 `tools/execute` 视图可以替换必填信号，注册表会在调用主体前重新融合调用方信号。
+注册表在作用域层中持有类型化 `ToolDefinition`，并在请求时把它们投影为面向模型的 `ToolSchema` 集合——`output`、`execute`、`finalizeContent`、`timeoutMs`、`host` 与呈现回调绝不会泄漏到协议上。内置注册表复用共享流水线：`tools/pre-execute`（可扩展的允许／拒绝／询问）→ 已注册单调守卫 → `tools/execute`（环绕分发包装层）→ `tools/post-execute`（检查／替换、附加上下文）→ 由定义持有的 `finalizeContent` → 仅观测的 `tools/result` 事件。只有 `tools/execute` 视图可以替换必填信号，注册表会在调用主体前重新融合调用方信号。
 
 ### 源码地图
 

@@ -1,0 +1,13 @@
+version: 1
+scenario: import-chat
+profile: tui
+composition: tui-import-chat
+recording: authored
+header:
+  class: tui-import-chat
+  pin: true
+  # The standard preset's prompt and tool schemas are the shared TUI pins.
+  systemPromptSource: tui/attempt-replay
+  toolSchemasSource: tui/attempt-replay
+platform: posix
+permission: danger-full-access

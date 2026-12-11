@@ -12,20 +12,21 @@ import { FADE_TICK_MS } from '../src/fade.ts'
 import { ENTRY_HINTS, HINTS, widestHint } from '../src/keys.ts'
 import { LANDING_TICKS, SEGMENT_TICKS } from '../src/motion.ts'
 import { BENCH_SPINNER_MS, KEY, bench, spinning, type Bench } from './bench.ts'
+import { observedCut } from './observation-stub.ts'
 
 function typeLine(terminal: { type(data: string): void }, text: string): void {
   for (const char of text) terminal.type(char)
   terminal.type(KEY.enter)
 }
 
-/** A projection registry stub whose snapshot the test controls and whose listeners it can fire. */
+/** A projection registry stub whose projection read the test controls and whose listeners it can fire. */
 function projectionsStub(values: () => Record<string, unknown>): { stub: NonNullable<Exclude<Parameters<typeof bench>[0], undefined>['projections']>; fire(session: Session): void; disposed: number } {
   const listeners = new Set<(session: Session) => void>()
   const state = {
     disposed: 0,
     fire(session: Session) { for (const listener of listeners) listener(session) },
     stub: {
-      snapshot: () => ({ asOfSeq: 1, values: values() }),
+      getProjections: () => ({ asOfSeq: 1, values: values() }),
       onChanged(listener: (session: Session) => void) {
         listeners.add(listener)
         return () => { listeners.delete(listener); state.disposed += 1 }
@@ -87,11 +88,11 @@ describe('status', () => {
 describe('catalog commands', () => {
   it('prints the outline, deliverables, and plugins, or their empty states', async () => {
     const test = await bench({
-      projections: { snapshot: () => ({ asOfSeq: 1, values: { turnOutline: [{ turn: 1, seq: 0, prompt: 'Fix it', response: 'Fixed.' }] } }), onChanged: () => () => {} },
+      projections: { getProjections: () => ({ asOfSeq: 1, values: { turnOutline: [{ turn: 1, seq: 0, prompt: 'Fix it', response: 'Fixed.' }] } }), onChanged: () => () => {} },
       before: (ctx) => {
         ctx.provide('sessionQuery', {
           observeSession: () => Promise.resolve({
-            events: [{ type: 'deliverables/presented', seq: 1, time: 1, data: { turn: 1, callId: 'c', files: [{ path: 'report.md', description: 'Summary' }] } }],
+            ...observedCut([{ type: 'deliverables/presented', seq: 1, time: 1, data: { turn: 1, callId: 'c', files: [{ path: 'report.md', description: 'Summary' }] } }]),
             [Symbol.dispose]: () => {},
           }),
         } as never)
@@ -107,9 +108,9 @@ describe('catalog commands', () => {
     expect(screen).toContain('report.md  Summary')
     expect(screen).toContain('llm  @deepseek-ai/dsh-llm  enabled  active')
     const empty = await bench({
-      projections: { snapshot: () => ({ asOfSeq: 1, values: { turnOutline: [] } }), onChanged: () => () => {} },
+      projections: { getProjections: () => ({ asOfSeq: 1, values: { turnOutline: [] } }), onChanged: () => () => {} },
       before: (ctx) => {
-        ctx.provide('sessionQuery', { observeSession: () => Promise.resolve({ events: [], [Symbol.dispose]: () => {} }) } as never)
+        ctx.provide('sessionQuery', { observeSession: () => Promise.resolve({ ...observedCut([]), [Symbol.dispose]: () => {} }) } as never)
         ctx.provide('loader', { * entries() { /* nothing composed */ } } as never)
       },
     })
@@ -133,7 +134,7 @@ describe('catalog commands', () => {
       before: (ctx) => {
         ctx.provide('sessionQuery', {
           observeSession: () => Promise.resolve({
-            events: [{ type: 'workspace/changes', seq: 4, time: 1, data: { turn: 1 } }],
+            ...observedCut([{ type: 'workspace/changes', seq: 4, time: 1, data: { turn: 1 } }]),
             [Symbol.dispose]: () => {},
           }),
         } as never)
@@ -182,7 +183,7 @@ describe('catalog commands', () => {
   it('prints the empty states of /changes without the recorder or without announcements', async () => {
     const test = await bench({
       before: (ctx) => {
-        ctx.provide('sessionQuery', { observeSession: () => Promise.resolve({ events: [], [Symbol.dispose]: () => {} }) } as never)
+        ctx.provide('sessionQuery', { observeSession: () => Promise.resolve({ ...observedCut([]), [Symbol.dispose]: () => {} }) } as never)
         ctx.provide('workspaceChanges', { summary: () => undefined, diff: () => Promise.resolve(undefined) } as never)
       },
     })
@@ -195,7 +196,7 @@ describe('catalog commands', () => {
     const empty = await bench({
       before: (ctx) => {
         ctx.provide('sessionQuery', {
-          observeSession: () => Promise.resolve({ events: [{ type: 'workspace/changes', seq: 2, time: 1, data: { turn: 1 } }], [Symbol.dispose]: () => {} }),
+          observeSession: () => Promise.resolve({ ...observedCut([{ type: 'workspace/changes', seq: 2, time: 1, data: { turn: 1 } }]), [Symbol.dispose]: () => {} }),
         } as never)
         ctx.provide('workspaceChanges', { summary: () => ({ turn: 1, cwd: '/work', total: 0, added: 0, deleted: 0, files: [] }), diff: () => Promise.resolve(undefined) } as never)
       },
@@ -399,8 +400,8 @@ describe('subagent sessions', () => {
         ctx.provide('sessionQuery', {
           observeSession: (id: string) => Promise.resolve({
             header: { id, createdAt: Date.UTC(2026, 1, 3, 14, 25, 30), cwd: `/work/${id}` },
-            events: [],
             projections: { asOfSeq: 1, values: { title: `${id} title`, turnOutline: [] } },
+            ...observedCut([]),
             [Symbol.dispose]: () => {},
           }),
         } as never)

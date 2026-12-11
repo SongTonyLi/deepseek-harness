@@ -22,7 +22,7 @@ import {
   type StatusProjections,
 } from '../src/status.ts'
 
-// The status readers pass the Session to the snapshot, and this registry ignores it.
+// The status readers pass the Session to the projection read, and this registry ignores it.
 let ctx: Context
 let session: Session
 
@@ -36,16 +36,16 @@ afterAll(async () => {
   await ctx.fiber.dispose()
 })
 
-/** A registry whose one snapshot serves exactly `values`, recording the keys it was asked for. */
+/** A registry whose one projection read serves exactly `values`, recording the keys it was asked for. */
 function registryOf(values: Partial<SessionProjectionViewValues>): StatusProjections & { keys: ProjectionKeySelection | undefined } {
   const registry = {
     keys: undefined as ProjectionKeySelection | undefined,
-    snapshot(_session: Session, keys?: ProjectionKeySelection): ProjectionSnapshot {
+    getProjections(_session: Session, keys?: ProjectionKeySelection): ProjectionSnapshot {
       registry.keys = keys
       // A snapshot's value map keeps the type-only summary mark on entries
       // excluded from Session summaries; this fixture carries only the view
       // values the terminal reads, which is the same runtime value unmarked.
-      return { asOfSeq: -1, values: values as ProjectionSnapshot['values'] }
+      return { asOfSeq: -1, values: values as ProjectionSnapshot['values'], meta: {} }
     },
   }
   return registry

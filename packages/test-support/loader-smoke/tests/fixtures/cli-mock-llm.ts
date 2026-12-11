@@ -118,6 +118,8 @@ function firstToolCall(workflow: boolean, messages: readonly RequestMessage[]): 
  *   prompt carries {@link WORKFLOW_MARKER}; that child replies
  *   {@link WORKFLOW_CHILD_REPLY}, and the tool result then gets the ordinary
  *   round-trip reply.
+ * - `DSH_CLI_MOCK_TEXT_REPLY` is the text every non-replayed request replies
+ *   with, as one text block and a stop finish, instead of making a tool call.
  */
 class CliMockAdapter extends LlmAdapter {
   private readonly replay: ReplayEntry[] | undefined
@@ -186,6 +188,14 @@ class CliMockAdapter extends LlmAdapter {
       const resolved = resolveScriptedEntry(entry, options.messages)
       if (resolved.kind !== 'chunks') throw new Error('CLI mock requires recorded successful model chunks')
       yield* resolved.chunks
+      return
+    }
+    const textReply = process.env.DSH_CLI_MOCK_TEXT_REPLY
+    if (textReply !== undefined) {
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text: textReply }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: textReply } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
     const workflow = process.env.DSH_CLI_MOCK_WORKFLOW === '1' ? workflowRole(options.messages) : 'called'

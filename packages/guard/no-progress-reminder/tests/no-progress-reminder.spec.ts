@@ -34,7 +34,7 @@ async function harness(config: Config = {}, options: { goals?: boolean } = {}): 
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   if (options.goals === true) await ctx.plugin(GoalService)
   await ctx.plugin(NoProgressReminder, Object.assign({ providers: ['mock'] }, config))
   ctx.tools.register(defineContentToolFixture({
@@ -457,7 +457,7 @@ describe('HMR safety', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop)
     const fiber = await ctx.plugin(NoProgressReminder, { idleTurns: 1, requireGoal: false })
     ctx.tools.register(defineContentToolFixture({
       name: 'todo_write',
@@ -486,7 +486,7 @@ describe('config validation fails loud', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop)
     return ctx
   }
 
@@ -511,7 +511,7 @@ describe('Cursor subscription route', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop)
     await ctx.plugin(NoProgressReminder, { idleTurns: 1, requireGoal: false })
     ctx.tools.register(defineContentToolFixture({
       name: 'todo_write',

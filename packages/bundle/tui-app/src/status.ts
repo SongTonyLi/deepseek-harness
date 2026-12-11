@@ -70,7 +70,7 @@ export interface StatusFacts {
 }
 
 /** The read face of `ctx.sessionProjections` this module needs. */
-export type StatusProjections = Pick<SessionProjectionRegistry, 'snapshot'>
+export type StatusProjections = Pick<SessionProjectionRegistry, 'getProjections'>
 
 /** The client-visible keys one status read selects. */
 const STATUS_KEYS = [
@@ -91,7 +91,7 @@ const STATUS_KEYS = [
  * @returns the facts every registered key yields; unregistered keys leave their fact absent.
  */
 export function readStatusFacts(projections: StatusProjections, session: Session): StatusFacts {
-  const { values } = projections.snapshot(session, STATUS_KEYS)
+  const { values } = projections.getProjections(session, STATUS_KEYS)
   const facts: StatusFacts = {}
   const pressure = values.contextPressure
   const used = pressure?.projectedTokens ?? pressure?.pressureTokens

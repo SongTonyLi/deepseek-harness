@@ -14,6 +14,14 @@
   config:
     defaultEnabled: true
 
+# The terminal's standard preset is an empty revision over the existing global
+# TUI composition. Chat declares its isolated rows in presets/chat.patch.yml.
+- id: agent-preset-registry
+  name: '@deepseek-ai/dsh-agent-preset-registry'
+  disabled: false
+  config:
+    default: standard
+
 - id: tool-subagent
   config:
     provider: spawn
@@ -97,6 +105,15 @@
 
     - id: tui-app-startup
       name: '@deepseek-ai/dsh-tui-app/startup'
+
+    # Directory-owned Sessions and local DeepSeek chat exports. The importer is
+    # in-process only in this composition: no Host, Remote, or HTTP server is mounted.
+    - id: workspace
+      name: '@deepseek-ai/dsh-workspace'
+    - id: deepseek-chat-import
+      name: '@deepseek-ai/dsh-deepseek-chat-import'
+    - id: tui-chat-import
+      name: '@deepseek-ai/dsh-tui-app/chat-import'
 
     # Reads its invocation from the ordinary tuiStartup provider.
     - id: tui-app

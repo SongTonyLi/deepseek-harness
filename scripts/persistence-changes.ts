@@ -35,14 +35,45 @@ export interface PersistenceChange {
   readonly previous: string | null
   readonly after: string | null
   readonly decision: PersistenceDecision
+  readonly parents?: never
+}
+
+/** A reconciliation records a compatibility decision for each predecessor. */
+export interface PersistenceReconciliationChange {
+  readonly root: string
+  readonly after: string | null
+  readonly parents: readonly { readonly previous: string; readonly decision: PersistenceDecision }[]
+  readonly previous?: never
+  readonly decision?: never
 }
 
 /** A document's machine record, independent of its translated prose. */
-export interface PersistenceChangeRecord {
+export interface PersistenceChangeRecordV1 {
   readonly schemaVersion: 1
   readonly id: string
   readonly baseline: boolean
   readonly changes: readonly PersistenceChange[]
+}
+
+/** Explicit multi-parent reconciliation of existing root histories. */
+export interface PersistenceChangeRecordV2 {
+  readonly schemaVersion: 2
+  readonly id: string
+  readonly baseline: false
+  readonly changes: readonly PersistenceReconciliationChange[]
+}
+
+/** Supported acknowledgement record formats. */
+export type PersistenceChangeRecord = PersistenceChangeRecordV1 | PersistenceChangeRecordV2
+
+/** Return all per-root predecessor decisions in a record.
+ * @param change - one version 1 transition or version 2 reconciliation.
+ * @returns every predecessor and its compatibility decision.
+ */
+export function persistenceParents(
+  change: PersistenceChange | PersistenceReconciliationChange,
+): readonly { readonly previous: string | null; readonly decision: PersistenceDecision }[] {
+  return change.parents ?? [{ previous: change.previous, decision: change.decision }]
 }
 
 /** A parsed acknowledgement and its self-contained after schemas. */
@@ -547,20 +578,31 @@ function parseDocument(source: string, filename: string, allowIncomplete = false
   if (openings.length !== 1 || block === null) throw new Error(`${filename}: expected exactly one persistence-change block`)
   const input = record(load(block[1] as string, { schema: JSON_SCHEMA }), filename)
   keys(input, ['schemaVersion', 'id', 'baseline', 'changes'], filename)
-  if (input.schemaVersion !== 1) throw new Error(`${filename}: unsupported acknowledgement schema version`)
+  if (input.schemaVersion !== 1 && input.schemaVersion !== 2) throw new Error(`${filename}: unsupported acknowledgement schema version`)
   const id = identifier(input.id, filename)
   if (basename(filename) !== `${id}.md`) throw new Error(`${filename}: record id does not match filename`)
   bool(input.baseline, filename)
+  if (input.schemaVersion === 2 && input.baseline !== false) throw new Error(`${filename}: reconciliation cannot be a baseline`)
   const roots = new Set<string>()
   for (const value of array(input.changes, `${filename} changes`)) {
     const change = record(value, filename)
-    keys(change, ['root', 'previous', 'after', 'decision'], filename)
+    keys(change, input.schemaVersion === 1 ? ['root', 'previous', 'after', 'decision'] : ['root', 'parents', 'after'], filename)
     const root = textValue(change.root, 'changed root')
     if (roots.has(root)) throw new Error(`${filename}: duplicate change for ${root}`)
     roots.add(root)
-    if (change.previous !== null) identifier(change.previous, 'previous record')
     if (change.after !== null) digest(change.after, 'after digest')
-    if (change.decision !== 'same-version' && change.decision !== 'version-bump') throw new Error(`${filename}: invalid compatibility decision`)
+    const parents = input.schemaVersion === 1 ? [change] : array(change.parents, `${filename} parents`).map(value => record(value, filename))
+    if (input.schemaVersion === 2 && parents.length < 2) throw new Error(`${filename}: reconciliation requires at least two parents`)
+    const seen = new Set<string>()
+    for (const parent of parents) {
+      if (input.schemaVersion === 2) keys(parent, ['previous', 'decision'], filename)
+      if (parent.previous !== null || input.schemaVersion === 2) {
+        const previous = identifier(parent.previous, 'previous record')
+        if (seen.has(previous)) throw new Error(`${filename}: duplicate parent ${previous}`)
+        seen.add(previous)
+      }
+      if (parent.decision !== 'same-version' && parent.decision !== 'version-bump') throw new Error(`${filename}: invalid compatibility decision`)
+    }
   }
   if (roots.size === 0) throw new Error(`${filename}: changes must not be empty`)
   if (!allowIncomplete && (source.includes(EXPLANATION_PLACEHOLDER) || source.includes(EVIDENCE_PLACEHOLDER))) throw new Error(`${filename}: complete compatibility and verification prose`)
@@ -587,6 +629,11 @@ export function validatePersistenceHistory(entries: readonly PersistenceHistoryE
   for (const entry of entries) {
     if (records.has(entry.record.id)) throw new Error(`duplicate persistence record ${entry.record.id}`)
     records.set(entry.record.id, entry)
+    const declaredRoots = new Set<string>()
+    for (const change of entry.record.changes) {
+      if (declaredRoots.has(change.root)) throw new Error(`${entry.record.id}: duplicate change for ${change.root}`)
+      declaredRoots.add(change.root)
+    }
     const expected = entry.record.changes.filter(change => change.after !== null).map(change => change.root).sort()
     if (JSON.stringify(expected) !== JSON.stringify(entry.snapshot.roots.map(root => root.key).sort())) throw new Error(`${entry.record.id}: snapshot roots do not match acknowledged after schemas`)
     for (const change of entry.record.changes) {
@@ -596,14 +643,22 @@ export function validatePersistenceHistory(entries: readonly PersistenceHistoryE
     }
   }
   const states = new Map<string, 'visiting' | 'visited'>()
-  const successors = new Map<string, string>()
-  const nodes = new Map<string, { entry: PersistenceHistoryEntry; change: PersistenceChange }>()
+  const successors = new Set<string>()
+  const nodes = new Map<string, { entry: PersistenceHistoryEntry; change: PersistenceChange | PersistenceReconciliationChange }>()
   const tips = new Map<string, Tip>()
   const nodeKey = (id: string | null, root: string): string => JSON.stringify([id, root])
   for (const entry of entries) for (const change of entry.record.changes) {
-    const parentKey = nodeKey(change.previous, change.root)
-    if (successors.has(parentKey)) throw new Error(`forked persistence history for ${change.root}: ${successors.get(parentKey)} and ${entry.record.id}`)
-    successors.set(parentKey, entry.record.id)
+    const parents = persistenceParents(change)
+    if (change.parents !== undefined && parents.length < 2) throw new Error(`${entry.record.id}: reconciliation requires at least two parents`)
+    const seen = new Set<string | null>()
+    for (const parent of parents) {
+      if (change.parents !== undefined && parent.previous === null) throw new Error(`${entry.record.id}: reconciliation parent must name a record`)
+      if (seen.has(parent.previous)) throw new Error(`${entry.record.id}: duplicate parent ${String(parent.previous)}`)
+      seen.add(parent.previous)
+      const parentKey = nodeKey(parent.previous, change.root)
+      if (parent.previous === null && successors.has(parentKey)) throw new Error(`forked persistence history for ${change.root}: duplicate root origin`)
+      successors.add(parentKey)
+    }
     nodes.set(nodeKey(entry.record.id, change.root), { entry, change })
   }
   function visit(id: string, root: string): PersistenceRoot | null {
@@ -614,27 +669,31 @@ export function validatePersistenceHistory(entries: readonly PersistenceHistoryE
     const after = found.entry.snapshot.roots.find(item => item.key === root) ?? null
     if (states.get(key) === 'visited') return after
     states.set(key, 'visiting')
-    const before = found.change.previous === null ? null : visit(found.change.previous, root)
-    if (!found.entry.record.baseline) {
+    for (const parent of persistenceParents(found.change)) {
+      const before = parent.previous === null ? null : visit(parent.previous, root)
+      if (found.entry.record.baseline) continue
       const differences = classifyPersistenceChange(before, after)
-      if (differences.length === 0) throw new Error(`${id}: unchanged acknowledgement for ${root}`)
-      if (root === 'SessionHeader' && headerVersion(before) !== headerVersion(after) && found.change.decision !== 'version-bump') {
+      if (differences.length === 0 && found.entry.record.schemaVersion === 1) throw new Error(`${id}: unchanged acknowledgement for ${root}`)
+      if (root === 'SessionHeader' && headerVersion(before) !== headerVersion(after) && parent.decision !== 'version-bump') {
         throw new PersistenceChangeFailure(`${id}: SessionHeader.version changes require an increasing version-bump transition`,
           'version-transition-required', differences.map(change => ({ root, ...change })), [rootTransition(before, after)])
       }
-      if (found.change.decision === 'version-bump') {
+      if (parent.decision === 'version-bump') {
         const header = found.entry.record.changes.find(change => change.root === 'SessionHeader')
-        const oldHeader = header?.previous === null || header === undefined ? null : visit(header.previous, 'SessionHeader')
-        const from = headerVersion(oldHeader)
+        const oldHeaders = header === undefined ? [] : persistenceParents(header).map(item => item.previous === null ? null : visit(item.previous, 'SessionHeader'))
         const to = headerVersion(found.entry.snapshot.roots.find(item => item.key === 'SessionHeader') ?? null)
-        if (from === undefined || to === undefined || to <= from) {
+        if (oldHeaders.length === 0 || to === undefined
+          || oldHeaders.some(old => headerVersion(old) === undefined || to <= (headerVersion(old) as number))) {
           throw new PersistenceChangeFailure(`${id}: version-bump requires this record's own increasing SessionHeader.version transition`,
             'version-transition-required', differences.map(change => ({ root, ...change })), [rootTransition(before, after)])
         }
       }
     }
     states.set(key, 'visited')
-    if (!successors.has(key)) tips.set(root, { id, root: after })
+    if (!successors.has(key)) {
+      if (tips.has(root)) throw new Error(`forked persistence history for ${root}: unresolved duplicate tips`)
+      tips.set(root, { id, root: after })
+    }
     return after
   }
   for (const entry of entries) for (const change of entry.record.changes) visit(entry.record.id, change.root)
@@ -744,12 +803,12 @@ function reportedDifferences(history: PersistenceHistory, current: PersistenceSc
   ).map(change => ({ root, ...change })))
 }
 
-function machineBlock(change: PersistenceChangeRecord): string {
+function machineBlock(change: PersistenceChangeRecordV1): string {
   return ['```yaml persistence-change', 'schemaVersion: 1', `id: ${change.id}`, `baseline: ${String(change.baseline)}`, 'changes:',
     ...change.changes.flatMap(item => [`  - root: ${JSON.stringify(item.root)}`, `    previous: ${item.previous === null ? 'null' : JSON.stringify(item.previous)}`, `    after: ${item.after === null ? 'null' : JSON.stringify(item.after)}`, `    decision: ${item.decision}`]), '```'].join('\n')
 }
 
-function scaffold(change: PersistenceChangeRecord, chinese: boolean, prose?: PersistenceChangeProse): string {
+function scaffold(change: PersistenceChangeRecordV1, chinese: boolean, prose?: PersistenceChangeProse): string {
   const summary = chinese ? '概述' : 'Summary'
   const compatibility = chinese ? '兼容性' : 'Compatibility'
   const verification = chinese ? '验证' : 'Verification'
@@ -782,7 +841,7 @@ export function parsePersistenceProse(value: unknown): PersistenceChangeProsePai
   return pair as unknown as PersistenceChangeProsePair
 }
 
-function updateDocument(source: string, change: PersistenceChangeRecord, chinese: boolean, prose?: PersistenceChangeProse): string {
+function updateDocument(source: string, change: PersistenceChangeRecordV1, chinese: boolean, prose?: PersistenceChangeProse): string {
   source = source.replace(/^```yaml persistence-change[^\S\n]*\n[\s\S]*?^```[^\S\n]*$/mu, machineBlock(change))
   if (prose === undefined) return source
   const headings = chinese ? ['概述', '兼容性', '验证'] : ['Summary', 'Compatibility', 'Verification']
@@ -843,7 +902,11 @@ function executeCommand(
   const existing = update ? entries.find(entry => entry.record.id === id) : undefined
   if (update && existing === undefined) throw new Error(`${id}: cannot update a missing acknowledgement`)
   if (existing?.record.baseline === true) throw new Error('cannot update the persistence baseline')
-  if (existing !== undefined && entries.some(entry => entry.record.changes.some(change => change.previous === id))) {
+  if (existing?.record.schemaVersion === 2) throw new Error(`${id}: cannot update a reconciliation with --update`)
+  const hasSuccessors = existing !== undefined && entries.some(entry => entry.record.changes.some(
+    change => persistenceParents(change).some(parent => parent.previous === id),
+  ))
+  if (hasSuccessors) {
     throw new Error(`${id}: cannot update an acknowledgement with successors`)
   }
   const prior = entries.filter(entry => entry !== existing)
@@ -862,7 +925,7 @@ function executeCommand(
   }
   const decision = values.decision ?? (versionChanged ? 'version-bump' : 'same-version')
   const roots = current.roots.filter(root => changed.includes(root.key))
-  const change: PersistenceChangeRecord = { schemaVersion: 1, id, baseline, changes: changed.sort().map(key => ({
+  const change: PersistenceChangeRecordV1 = { schemaVersion: 1, id, baseline, changes: changed.sort().map(key => ({
     root: key, previous: history?.tips.get(key)?.id ?? null,
     after: roots.find(root => root.key === key)?.digest ?? null, decision,
   })) }

@@ -1,0 +1,238 @@
+/**
+ * Host plugin importing a DeepSeek chat export (chat.deepseek.com
+ * `deepseek_data-*.zip`) as stored DSH Sessions in a chosen Workspace. The
+ * browser uploads the archive, or the Host obtains it from the signed-in
+ * DeepSeek account. The archive is staged in an unnamed file of the staging
+ * directory while it is imported.
+ * @module @deepseek-ai/dsh-deepseek-chat-import
+ */
+
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import Schema from '@deepseek-ai/schemastery'
+import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-attachment'
+import type {} from '@deepseek-ai/dsh-client-connection'
+import type {} from '@deepseek-ai/dsh-deepseek-account'
+import type {} from '@deepseek-ai/dsh-session-data'
+import type {} from '@deepseek-ai/dsh-session-persistence'
+import type {} from '@deepseek-ai/dsh-workspace'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
+import { ExportSourceError } from './archive.ts'
+import { importDeepseekChatExport } from './importer.ts'
+import type { DeepseekChatImportWorkspace } from './importer.ts'
+import { ACCOUNT_PATH, UPLOAD_PATH } from './protocol.ts'
+import { stageBody } from './staged-archive.ts'
+import { createAccountRoute, createUploadRoute } from './upload.ts'
+import type { ImportClaim, UploadRouteHandler } from './upload.ts'
+import type { DeepseekChatImportLimits, DeepseekChatImportResult } from './types.ts'
+
+export { ExportEntryError, ExportSourceError } from './archive.ts'
+export { ExportConversationError } from './conversation.ts'
+export type { AccountExportArchive, AccountExportRequest, AccountExportSource } from './account-export.ts'
+export type { ExportArchive, ExportEntryErrorCode } from './archive.ts'
+export type { ConvertConversationOptions, ConvertedConversation, ExportConversationErrorCode } from './conversation.ts'
+export type { DeepseekChatImportDependencies, DeepseekChatImportRequest, DeepseekChatImportWorkspace } from './importer.ts'
+export type { StagedArchive } from './staged-archive.ts'
+export type { AccountRouteHandler, ImportClaim, UploadRouteHandler } from './upload.ts'
+export type {
+  DeepseekChatImportFailureReason, DeepseekChatImportLimits, DeepseekChatImportLine, DeepseekChatImportResponse, DeepseekChatImportResult,
+  DeepseekChatImportSkip,
+} from './types.ts'
+
+/** Deployment limits of the importer. */
+export interface Config {
+  /** Most Sessions one import writes, choosing the conversations the export index lists as most recently updated. */
+  maxSessions: number
+  /** Largest export archive, in bytes, one upload or account download may carry. */
+  maxUploadBytes: number
+  /**
+   * Directory an archive is staged in while it is imported; it needs free space for one archive of `maxUploadBytes`.
+   * The staged file has no name, and its bytes are freed when the import ends or the Host process exits.
+   */
+  stagingDirectory: string
+  /** Largest declared uncompressed size, in bytes, of one archive entry; larger entries are not decompressed. */
+  maxEntryBytes: number
+  /** Largest UTF-8 size, in bytes, of an imported title, matching the session-title service's limit of the composition. */
+  maxTitleBytes: number
+  /** Account import: wait, in milliseconds, between two reads of the server's export task. */
+  exportPollIntervalMs: number
+  /** Account import: longest wait, in milliseconds, for the server to finish the export; the server-side export continues after it. */
+  exportWaitTimeoutMs: number
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Import routes and Remote limits of the DeepSeek chat export importer. */
+    deepseekChatImport: DeepseekChatImportService
+  }
+}
+
+/** Serves the owner-only upload and account import routes and the limits the browser reads first. */
+export default class DeepseekChatImportService extends TypertRemoteService {
+  static inject = ['agents', 'sessionData', 'sessionPersistence', 'workspaceRegistry']
+  static Config: Schema<Config> = Schema.object({
+    maxSessions: Schema.natural().min(1).default(1000)
+      .description('Most Sessions one import writes, choosing the conversations the export index lists as most recently updated.'),
+    // The DeepSeek export API writes archives of at most 5 GB, so the default accepts every export it can produce.
+    maxUploadBytes: Schema.natural().min(1).default(5 * 1024 * 1024 * 1024)
+      .description('Largest export archive, in bytes, one upload or account download may carry.'),
+    // The system temporary directory can be memory-backed, so the shipped composition names a directory on disk.
+    stagingDirectory: Schema.string().default(join(tmpdir(), 'dsh-deepseek-chat-import'))
+      .description('Directory an archive is staged in while it is imported; it needs free space for one archive of maxUploadBytes. '
+        + 'The staged file has no name, and its bytes are freed when the import ends or the Host process exits.'),
+    maxEntryBytes: Schema.natural().min(1).default(256 * 1024 * 1024)
+      .description('Largest declared uncompressed size, in bytes, of one archive entry; larger entries are not decompressed.'),
+    maxTitleBytes: Schema.natural().min(1).default(80)
+      .description('Largest UTF-8 size, in bytes, of an imported title; keep it equal to the session-title maxTitleBytes.'),
+    exportPollIntervalMs: Schema.natural().min(1).default(3000)
+      .description('Account import: wait, in milliseconds, between two reads of the server\'s export task.'),
+    exportWaitTimeoutMs: Schema.natural().min(1).default(30 * 60 * 1000)
+      .description('Account import: longest wait, in milliseconds, for the server to finish the export; '
+        + 'the server-side export continues after it.'),
+  })
+
+  /** The running import, which owns the single import slot. */
+  private active: { readonly owner: 'local' | 'route'; readonly controller: AbortController; readonly settled: Promise<void> } | undefined
+
+  constructor(ctx: Context, private readonly config: Config) {
+    super(ctx, 'deepseekChatImport', { namespace: 'deepseekChatImport' })
+    ctx.inject(['connection'], (scope) => {
+      const handler: UploadRouteHandler = {
+        maxUploadBytes: config.maxUploadBytes,
+        stagingDirectory: config.stagingDirectory,
+        claim: () => this.claim('route'),
+        // The registry lookup validates the wire id; an unknown id answers undefined.
+        workspace: id => ctx.workspaceRegistry.get(id as WorkspaceId),
+        import: (archiveFd, workspace, onProgress, signal) => this.importArchive(archiveFd, workspace, onProgress, signal),
+        failed: (error) => { ctx.logger.error('deepseek-chat-import: import failed', error) },
+      }
+      scope.effect(() => async () => {
+        const active = this.active
+        if (active?.owner !== 'route') return
+        active.controller.abort()
+        await active.settled
+      }, 'deepseek-chat-import: running route import')
+      scope.effect(
+        () => scope.connection.fetch.register({
+          path: UPLOAD_PATH, methods: ['POST'], requestBody: 'streaming', fetch: createUploadRoute(handler),
+        }),
+        'deepseek-chat-import: upload route',
+      )
+      scope.effect(
+        () => scope.connection.fetch.register({
+          path: ACCOUNT_PATH, methods: ['POST'], requestBody: 'buffered',
+          fetch: createAccountRoute({
+            ...handler,
+            // The account service is optional and may be replaced, so each request reads the one mounted now.
+            account: () => ctx.get('deepseekAccount'),
+            pollIntervalMs: config.exportPollIntervalMs,
+            waitTimeoutMs: config.exportWaitTimeoutMs,
+          }),
+        }),
+        'deepseek-chat-import: account route',
+      )
+    })
+    ctx.effect(() => async () => {
+      // Unloading cancels the running import and completes only after it stops writing.
+      this.active?.controller.abort()
+      await this.active?.settled
+    }, 'deepseek-chat-import: running import')
+  }
+
+  /**
+   * Report what the browser reads before it offers an import. Only the owner
+   * may import, so every other principal is refused.
+   * @param signal - Client cancellation or Remote withdrawal.
+   * @returns the largest accepted archive size, the most Sessions one import writes, and whether the Host can import
+   * from the DeepSeek account.
+   * @throws {RemoteError} `deepseekChatImport/owner-only` for a caller that is not the owner.
+   */
+  @Remote
+  limits(signal: AbortSignal): DeepseekChatImportLimits {
+    signal.throwIfAborted()
+    if (principalOf(this.ctx.invocation) !== undefined) {
+      throw new RemoteError('deepseekChatImport/owner-only', 'only the owner may import DeepSeek chat exports', {})
+    }
+    return {
+      maxUploadBytes: this.config.maxUploadBytes,
+      maxSessions: this.config.maxSessions,
+      account: this.ctx.get('deepseekAccount') !== undefined,
+    }
+  }
+
+  /**
+   * Import a locally selected ZIP into a registered Workspace. This in-process method is not a Remote or an Agent tool.
+   * It shares the import slot and configured limits with the routes. Once staging starts, cancellation or an oversized
+   * stream cancels the source; a source rejected before staging remains the caller's responsibility. Cancelling retains
+   * Sessions already written; a completed result lists skipped conversations.
+   * @param source - ZIP bytes, consumed once and staged in the configured directory.
+   * @param workspaceId - registered target Workspace.
+   * @param signal - caller cancellation; plugin unload also cancels and awaits the import.
+   * @returns the import summary, including partial failures.
+   * @throws {ExportSourceError} for a busy importer, missing Workspace, oversized or invalid archive, or staging failure.
+   * @throws {RemoteError} when invoked from a remote or Agent context.
+   */
+  async importZip(source: ReadableStream<Uint8Array>, workspaceId: WorkspaceId, signal: AbortSignal): Promise<DeepseekChatImportResult> {
+    if (this.ctx.invocation !== undefined || this.ctx.agents.currentInitiator() !== undefined) {
+      throw new RemoteError('deepseekChatImport/owner-only', 'only a local user may import a local archive', {})
+    }
+    signal.throwIfAborted()
+    const claim = this.claim('local')
+    if (claim === undefined) throw new ExportSourceError('busy', 'another import is running')
+    try {
+      const workspace = this.ctx.workspaceRegistry.get(workspaceId)
+      if (workspace === undefined) {
+        throw new ExportSourceError('workspace-not-found', `workspace ${workspaceId} does not exist`)
+      }
+      const combined = AbortSignal.any([signal, claim.signal])
+      const archive = await stageBody(
+        this.config.stagingDirectory, { headers: new Headers(), body: source }, this.config.maxUploadBytes, combined,
+      )
+      if (archive === undefined) {
+        throw new ExportSourceError('too-large', `the archive exceeds ${this.config.maxUploadBytes} bytes`)
+      }
+      try {
+        return await this.importArchive(archive.fd, workspace, () => {}, combined)
+      } finally {
+        await archive.close()
+      }
+    } finally {
+      claim.release()
+    }
+  }
+
+  private importArchive(
+    archiveFd: number, workspace: DeepseekChatImportWorkspace, onProgress: (done: number, total: number) => void, signal: AbortSignal,
+  ): Promise<DeepseekChatImportResult> {
+    return importDeepseekChatExport({
+      sessionData: this.ctx.sessionData,
+      agents: this.ctx.agents,
+      attachments: this.ctx.get('attachments'),
+      workspaceRegistered: id => this.ctx.workspaceRegistry.get(id as WorkspaceId) !== undefined,
+      createId: () => randomUUID(),
+      warn: (message) => { this.ctx.logger.warn(message) },
+    }, {
+      archiveFd, workspace,
+      limits: { maxSessions: this.config.maxSessions, maxEntryBytes: this.config.maxEntryBytes, maxTitleBytes: this.config.maxTitleBytes },
+      onProgress,
+    }, signal)
+  }
+
+  private claim(owner: 'local' | 'route'): ImportClaim | undefined {
+    if (this.active !== undefined) return undefined
+    const controller = new AbortController()
+    const { promise: settled, resolve: settle } = Promise.withResolvers<void>()
+    this.active = { owner, controller, settled }
+    return {
+      signal: controller.signal,
+      release: () => {
+        this.active = undefined
+        settle()
+      },
+    }
+  }
+}

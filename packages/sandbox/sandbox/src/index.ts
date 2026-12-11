@@ -27,7 +27,7 @@ export {
 export type {
   EscalationApproval,
   EscalationApprover,
-  EscalationEnvironment,
+  EscalationHost,
   EscalationOutcome,
   EscalationRequest,
   SandboxEscalationErrorCode,
@@ -56,6 +56,12 @@ export interface SandboxReadScope {
 
 /** A confining (non-`danger-full-access`) mode — the modes a {@link SandboxPolicy} can carry. */
 export type ConfinedSandboxMode = Exclude<SandboxMode, 'danger-full-access'>
+
+/** Every built-in confinement runner identity a provider can select. */
+export const SANDBOX_RUNNERS = ['bwrap', 'landlock', 'seatbelt', 'windows-acl'] as const
+
+/** Confinement runner a provider selects. */
+export type SandboxRunner = typeof SANDBOX_RUNNERS[number]
 
 /**
  * The complete file-effect policy resolved for one capability call. The root
@@ -91,6 +97,14 @@ export interface SandboxExecutionPolicy {
  * an absolute boundary must not treat it as `full`.
  */
 export type SandboxEnforcement = 'full' | 'partial'
+
+/** How completely one provider's selected backend enforces a confined policy. */
+export interface SandboxBackendDescription {
+  /** Selected runner identity. */
+  readonly runner: SandboxRunner
+  /** Enforcement completeness of the selected runner. */
+  readonly enforcement: SandboxEnforcement
+}
 
 /**
  * What one confined execution is allowed to touch — carried PER CALL, not
@@ -314,6 +328,19 @@ export abstract class SandboxProvider extends Service {
    */
   escalationNote(_policy: SandboxExecutionPolicy, _target: SandboxMode): EscalationNote | undefined {
     return undefined
+  }
+
+  /**
+   * Report a backend already selected or deterministically known without probing.
+   * Reporting consumers use this fact; it wraps no argv, prepares no state, and starts no probe.
+   * @param signal - checks cancellation before returning the current description.
+   * @returns the selected runner and enforcement, or `undefined` until selection is known.
+   */
+  describe(signal?: AbortSignal): Promise<SandboxBackendDescription | undefined> {
+    return Promise.resolve().then(() => {
+      signal?.throwIfAborted()
+      return undefined
+    })
   }
 }
 

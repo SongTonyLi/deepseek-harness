@@ -88,6 +88,23 @@ afterEach(async () => {
 })
 
 describe('sandbox read fence', () => {
+  it('does not use compound reads when local read-scope authorization applies', async () => {
+    await mount(true, 'workspace-write', true)
+    ctx.on('approval/request', () => Promise.resolve('rejected'))
+    const readRegular = vi.fn(() => { throw new Error('compound read bypassed authorization') })
+    Object.assign(ctx.fs, { readRegular })
+    const { agent } = await readingAgent()
+    await symlink(join(outside, 'secret.txt'), join(ws, 'link.txt'))
+
+    expect(text(await call('read', { file_path: 'a.txt' }, agent))).toContain('inside')
+    for (const path of ['.env', join(outside, 'secret.txt'), 'link.txt']) {
+      const result = await call('read', { file_path: path }, agent)
+      expect(result.error).toMatchObject({ info: { code: 'FS_SANDBOX_DENIED' } })
+      expect(text(result)).not.toContain('outside\n')
+    }
+    expect(readRegular).not.toHaveBeenCalled()
+  })
+
   it('reads inside the scope and refuses outside paths and hidden files', async () => {
     await mount(true)
     expect(text(await call('read', { file_path: 'a.txt' }))).toContain('inside')

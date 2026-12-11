@@ -36,15 +36,14 @@ describe('listSessionChoices', () => {
       get: (id: string) => id === 'session-child' ? { id } : undefined,
     } as never)
     ctx.provide('sessionProjections', {
-      snapshot: () => ({ values: { title: 'Live title' } }),
-    } as never)
-    ctx.provide('sessionProjectionCache', {
-      cachedSnapshot: (header: SessionHeader) => (
-        header.id === 'session-b' ? { values: { title: 'Cached' } } : undefined
-      ),
-      cachedPredecessorTitle: (header: SessionHeader) => (
-        header.id === 'session-c' ? { values: { title: 'Predecessor' } } : undefined
-      ),
+      getProjections: () => ({ values: { title: 'Live title' } }),
+      getProjectionsFromCache: (header: SessionHeader, keys: string[], options: { acceptLowerFormatVersion?: boolean }) => {
+        expect(keys).toEqual(['title'])
+        expect(options.acceptLowerFormatVersion).toBe(true)
+        if (header.id === 'session-b') return { values: { title: 'Cached' } }
+        if (header.id === 'session-c') return { values: { title: 'Predecessor' } }
+        return undefined
+      },
     } as never)
     const choices = await listSessionChoices(ctx, 'session-a' as SessionId, signal)
     expect(titleReads).toBe(0)
@@ -63,6 +62,22 @@ describe('listSessionChoices', () => {
     await expect(listSessionChoices(ctx, 'session-a' as SessionId, signal)).resolves.toEqual([])
   })
 
+  it('lists rewind children but excludes archived and side sessions', async () => {
+    const ctx = new Context()
+    ctx.provide('sessionQuery', {
+      listSessions: () => Promise.resolve([
+        record('session-main', 4),
+        record('session-rewound', 3, { origin: 'rewind' }),
+        record('session-archived', 2, { origin: 'rewind' }),
+        record('session-side', 1, { origin: 'side' }),
+      ]),
+    } as never)
+    ctx.provide('workspaceRegistry', { archivedSessionIds: ['session-archived'] } as never)
+    await expect(listSessionChoices(ctx, 'session-main' as SessionId, signal)).resolves.toEqual([
+      { id: 'session-rewound', title: undefined, cwd: '/work', createdAt: 3 },
+    ])
+  })
+
   it('falls through an empty live title to the cache, and treats a blank cache row as missing', async () => {
     const ctx = new Context()
     ctx.provide('sessionQuery', {
@@ -72,15 +87,12 @@ describe('listSessionChoices', () => {
       get: (id: string) => id === 'session-live' ? { id } : undefined,
     } as never)
     ctx.provide('sessionProjections', {
-      snapshot: () => ({ values: { title: null } }),
-    } as never)
-    ctx.provide('sessionProjectionCache', {
-      cachedSnapshot: (header: SessionHeader) => (
+      getProjections: () => ({ values: { title: null } }),
+      getProjectionsFromCache: (header: SessionHeader) => (
         header.id === 'session-live'
           ? { values: { title: 'From cache' } }
           : { values: { title: '' } }
       ),
-      cachedPredecessorTitle: () => undefined,
     } as never)
     await expect(listSessionChoices(ctx, 'session-other' as SessionId, signal)).resolves.toEqual([
       { id: 'session-live', title: 'From cache', cwd: '/work', createdAt: 2 },

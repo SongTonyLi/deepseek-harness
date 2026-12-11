@@ -41,6 +41,7 @@ declare module '@deepseek-ai/cordis' {
 interface CompiledToolRestriction {
   readonly allow?: ReadonlySet<string>
   readonly deny?: ReadonlySet<string>
+  readonly includeOwn: boolean
 }
 
 /** Names one scope's contributions can offer before restrictions. */
@@ -68,9 +69,10 @@ class ToolLayer implements ScopeLayer {
     return this.tools.isEmpty() && this.includes.isEmpty() && this.restrictions.isEmpty()
   }
 
-  /** Whether every compiled restriction in this layer admits an inherited tool name. */
-  admits(name: string): boolean {
+  /** Whether this layer's applicable restrictions admit a tool name. */
+  admits(name: string, own = false): boolean {
     for (const filter of this.restrictions.values()) {
+      if (own && !filter.includeOwn) continue
       if ((filter.allow !== undefined && !filter.allow.has(name))
         || (filter.deny !== undefined && filter.deny.has(name))) return false
     }
@@ -124,8 +126,8 @@ export class ToolsService extends Service implements ToolRegistry {
   private readonly roots = new WeakMap<object, RootSelection>()
   /** The `roots` key of the unscoped selection, which serves every scope without its own. */
   private readonly unscoped = {}
-  /** Environment registries by scope key, keyed like `roots`. */
-  private readonly environments = new WeakMap<object, ToolRegistry>()
+  /** Host registries by scope key, keyed like `roots`. */
+  private readonly hosts = new WeakMap<object, ToolRegistry>()
   private readonly guards = new ScopedLayers(() => new GuardLayer(), () => {})
   private viewing = false
   /** Whether `ctx.tools` is calling into a root, which must not read `ctx.tools`. */
@@ -261,16 +263,28 @@ export class ToolsService extends Service implements ToolRegistry {
 
   /**
    * Restrict inherited tools for the calling scope. Restrictions intersect;
-   * the scope's own registrations and inclusions stay visible. `allow` names
-   * must be ones an inherited registration or inclusion can offer; an
+   * by default the scope's own registrations and inclusions stay visible and
+   * `allow` names must be ones an inherited registration or inclusion can offer; an
    * inclusion contributes its unscoped entries, so a tool a provider adds to
    * Agents later can be allowed in advance. `deny` accepts any name, so a
    * scope can deny a tool before anything offers it.
-   * @param filter - inherited-tool mask: `allow` (keep only) and/or `deny` (remove).
+   * With `includeOwn`, the mask also applies to contributions in the calling
+   * scope and its descendants, including later registrations and inclusions;
+   * `allow` names may also name the calling scope's current contributions.
+   * With `allowFuture`, an `allow` name that no contribution offers yet is
+   * accepted and stays admitted if a contribution offers it later, so a policy
+   * can name its tools while the providing plugin is unavailable.
+   * This filters contributions through `ctx.tools`, not entries or bindings a
+   * root registers directly. Roots must honor the supplied registration view.
+   * @param filter - tool mask: `allow` (keep only) and/or `deny` (remove).
+   * @param options - `includeOwn` also filters own and descendant contributions;
+   * `allowFuture` accepts `allow` names no contribution offers yet. Omitting both
+   * preserves the inherited-only, known-names behavior.
    * @returns the exact disposer that lifts this restriction.
-   * @throws Error when the context is unscoped, the filter is empty, a name is `run_code`, or an `allow` name is not inherited.
+   * @throws Error when the context is unscoped, the filter is empty, a name is `run_code`,
+   * or an `allow` name is not known in the selected view without `allowFuture`.
    */
-  restrict(filter: ToolRestriction): () => void {
+  restrict(filter: ToolRestriction, options?: { readonly includeOwn?: boolean; readonly allowFuture?: boolean }): () => void {
     const scope = scopeOf(this.ctx)
     if (scope === undefined) {
       throw new Error('tools.restrict() requires a scoped context (agent.ctx): a context-global restriction would mask every agent — deny the tool for the intended agent instead')
@@ -281,16 +295,19 @@ export class ToolsService extends Service implements ToolRegistry {
       throw new Error('tools.restrict({}) is a no-op: pass `allow` and/or `deny` (an empty filter is almost always a materialized-empty-config bug)')
     }
     const compiled: CompiledToolRestriction = {
+      includeOwn: options?.includeOwn === true,
       ...allow !== undefined ? { allow: new Set(allow) } : {},
       ...deny !== undefined ? { deny: new Set(deny) } : {},
     }
     if ([...allow ?? [], ...deny ?? []].includes(RUN_CODE_NAME)) {
       throw new Error(`tools.restrict() cannot name reserved PTC program entry "${RUN_CODE_NAME}"; restrict the tools programs call instead`)
     }
-    const known = this.names(scope).restrictable
-    const unknown = (allow ?? []).filter(name => !known.has(name))
+    const names = this.names(scope)
+    const known = compiled.includeOwn ? names.known : names.restrictable
+    const unknown = options?.allowFuture === true ? [] : (allow ?? []).filter(name => !known.has(name))
     if (unknown.length > 0) {
-      throw new Error(`tools.restrict() names unknown inherited tool${unknown.length > 1 ? 's' : ''} ${unknown.map(n => `"${n}"`).join(', ')}; known inherited tools: ${[...known].sort().join(', ') || '(none)'}`)
+      const kind = compiled.includeOwn ? '' : ' inherited'
+      throw new Error(`tools.restrict() names unknown${kind} tool${unknown.length > 1 ? 's' : ''} ${unknown.map(n => `"${n}"`).join(', ')}; known${kind} tools: ${[...known].sort().join(', ') || '(none)'}`)
     }
     return this.layers.effect(this.ctx, layer => layer.restrictions.append(compiled), { label: 'tools.restrict()' })
   }
@@ -298,7 +315,7 @@ export class ToolsService extends Service implements ToolRegistry {
   /**
    * Resolve the deciding candidates a scope sees. Restrictions across the scope
    * chain intersect over inherited tools; the viewing scope's own contributions
-   * remain exempt. The nearest place offering a name decides it.
+   * remain exempt except from restrictions with `includeOwn`. The nearest place offering a name decides it.
    * @param scope - the viewing scope, or undefined for the unscoped view.
    * @returns visible candidates by name.
    */
@@ -315,7 +332,9 @@ export class ToolsService extends Service implements ToolRegistry {
       for (const [name, candidate] of inherited) {
         if (layers.every(layer => layer.admits(name))) visible.set(name, candidate)
       }
-      for (const [name, candidate] of own?.candidates(scope) ?? []) visible.set(name, candidate)
+      for (const [name, candidate] of own?.candidates(scope) ?? []) {
+        if (layers.every(layer => layer.admits(name, true))) visible.set(name, candidate)
+      }
       return visible
     })
   }
@@ -338,7 +357,7 @@ export class ToolsService extends Service implements ToolRegistry {
 
   /**
    * Resolve one registration as a scope sees it: nearer contributions shadow
-   * farther ones, and a restricted inherited tool reads as absent.
+   * farther ones, and a restricted tool reads as absent.
    * @param name - the tool name as registered or included.
    * @param scope - the viewing scope (the agent); omitted selects the unscoped view.
    * @returns the registration the scope resolves, or undefined when none is visible.
@@ -349,7 +368,7 @@ export class ToolsService extends Service implements ToolRegistry {
       const layers = this.layers.chainLayers(scope)
       const own = this.layers.peek(scope)
       const owned = own?.candidate(name, scope)
-      if (owned !== undefined) return owned
+      if (owned !== undefined) return layers.every(layer => layer.admits(name, true)) ? owned : undefined
       if (!layers.every(layer => layer.admits(name))) return undefined
       for (const layer of layers.toReversed()) {
         if (layer === own) continue
@@ -485,34 +504,34 @@ export class ToolsService extends Service implements ToolRegistry {
   }
 
   /**
-   * The registry that answers a scope's lookups: the nearest environment
+   * The registry that answers a scope's lookups: the nearest host
    * registry, which reads the scope's root, else the root itself.
    * @param scope - Agent or preset scope; omitted reads only the unscoped selections.
    * @throws ToolRegistryUnavailableError when the scope's root is missing or unloaded.
    */
   private selectRoot(scope?: ScopeKey): ToolSource {
     const root = this.selectBaseRoot(scope)
-    return [...scopeChainOf(scope), this.unscoped].map(key => this.environments.get(key)).find(found => found !== undefined) ?? root
+    return [...scopeChainOf(scope), this.unscoped].map(key => this.hosts.get(key)).find(found => found !== undefined) ?? root
   }
 
   /**
-   * Select the environment registry for the calling scope and the scopes
+   * Select the execution host registry for the calling scope and the scopes
    * below it without their own. `ctx.tools` includes the root each viewing
    * scope selects in it, resolved at every query, so it stays above any root
    * the scope selects, including one that loads later or reloads; lookups,
    * declarations, and calls then go through it. It offers the root's entries
-   * in execution environments, such as copies with `resolveEnvironment` whose
+   * on execution hosts, such as copies with `resolveHost` whose
    * `origin` names the root's definition, and must not read `ctx.tools`.
    * Selecting or removing it emits `tools/change`.
-   * @param registry - the environment registry; its `include()` receives, once, a view of the root each scope selects.
+   * @param registry - the execution host registry; its `include()` receives, once, a view of the root each scope selects.
    * @returns the effect disposer that removes the registry and its inclusion.
-   * @throws Error when the calling scope already has an environment registry.
+   * @throws Error when the calling scope already has a host registry.
    * @throws ToolCompositionError when the registry reads `ctx.tools` or offers conflicting entries for the calling scope's root.
    */
-  setEnvironments(registry: ToolRegistry): () => void {
+  setHosts(registry: ToolRegistry): () => void {
     const scope = scopeOf(this.ctx)
     const key = scope ?? this.unscoped
-    if (this.environments.has(key)) throw new Error('Only one tool environment registry may be set in each scope')
+    if (this.hosts.has(key)) throw new Error('Only one tool host registry may be set in each scope')
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; preserve the Cordis disposer identity
     return this.ctx.effect(function* (this: ToolsService) {
       // Each lookup resolves the requesting scope's current root, so a root that loads later or reloads is seen.
@@ -520,9 +539,9 @@ export class ToolsService extends Service implements ToolRegistry {
         get: (name, viewer) => this.selectBaseRoot(viewer).get(name, viewer),
         getAll: viewer => this.selectBaseRoot(viewer).getAll(viewer),
       }))
-      this.environments.set(key, registry)
+      this.hosts.set(key, registry)
       yield () => {
-        this.environments.delete(key)
+        this.hosts.delete(key)
         removeInclusion()
         this.notifyChange()
       }
@@ -530,7 +549,7 @@ export class ToolsService extends Service implements ToolRegistry {
       // A registry that cannot offer the root's entries fails here instead of at the first model step.
       if (record?.registry !== undefined) this.callRoot(() => resolveToolList(registry.getAll(scope)))
       this.notifyChange()
-    }.bind(this), 'tools.setEnvironments()')
+    }.bind(this), 'tools.setHosts()')
   }
 
   /**

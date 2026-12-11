@@ -258,7 +258,7 @@ export class AppleContainerSandboxProvider extends LocalSandboxProvider {
         input: { hint: '<container|local>' },
         handler: async ({ agent, rawInput }) => {
           const backend = rawInput.trim()
-          if (backend === '') return { kind: 'success', text: await this.describe(agent.session) }
+          if (backend === '') return { kind: 'success', text: await this.describeSessionBackend(agent.session) }
           if (!isSandboxBackend(backend)) {
             return { kind: 'error', text: `unknown backend "${backend}" (available: container, local)` }
           }
@@ -389,7 +389,7 @@ export class AppleContainerSandboxProvider extends LocalSandboxProvider {
   }
 
   /** The `/sandbox` status line for `session`. */
-  private async describe(session: Session): Promise<string> {
+  private async describeSessionBackend(session: Session): Promise<string> {
     if (this.backendFor(session) === 'local') {
       return 'backend local: confined commands run on this host under the local sandbox (/sandbox container switches)'
     }

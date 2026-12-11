@@ -2,12 +2,14 @@
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { checkpointRowsOf, MemorySessionDataService, mountAgentLoopTestDependencies, restoreCheckpoint } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import type { BuiltinLlmFailureCode, GenerateOptions, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
-import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import SessionContinuation, { SessionContinuationBusyError } from '../src/index.ts'
+import { continuationProjectionDefinition } from '../src/projection.ts'
 import type { RetrySource, SessionRequestId } from '../src/types.ts'
 
 /** Two failed requests followed by one completed response. */
@@ -39,7 +41,7 @@ async function setup(code: BuiltinLlmFailureCode = 'SERVER') {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   const adapter = new ContinuationAdapter(code)
   ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
   const fiber = await ctx.plugin(SessionContinuation)
@@ -120,20 +122,20 @@ it('restores the projection from its checkpoint and unregisters it on disposal',
   agent.followup(human('task'))
   await agent.whenIdle()
   const events = agent.session.snapshotEvents()
-  const expected = ctx.sessionProjections.snapshot(agent.session).values.conversationContinuation
+  const expected = ctx.sessionProjections.getProjections(agent.session).values.conversationContinuation
   expect(expected).not.toBeNull()
-  const checkpoint = ctx.sessionProjections.checkpoint(agent.session)
+  const checkpoint = checkpointRowsOf(ctx, agent.session)
   expect(checkpoint.conversationContinuation?.ver).toBe(4)
-  const restored = ctx.sessionProjections.restore(
-    checkpoint,
-    [],
-    SessionLogOffset(events.length),
-    agent.session.header,
-    agent.session.inheritedEventCount,
-  )
-  expect(restored.snapshot.values.conversationContinuation).toBe(expected)
-  const replayed = ctx.sessionProjections.restore({}, events, SessionLogOffset(0), agent.session.header, agent.session.inheritedEventCount)
-  expect(replayed.snapshot.values.conversationContinuation).toBe(expected)
+  const replayCtx = new Context()
+  onTestFinished(() => replayCtx.fiber.dispose())
+  await replayCtx.plugin(MemorySessionDataService)
+  await replayCtx.plugin(SessionProjectionRegistry)
+  await replayCtx.sessionProjections.register(continuationProjectionDefinition)
+  const log = { header: agent.session.header, events, inheritedEventCount: agent.session.inheritedEventCount, eventState: 'shared-frozen' as const }
+  const restored = restoreCheckpoint(replayCtx, checkpoint, log)
+  expect(restored.snapshot.values.conversationContinuation).toEqual(expected)
+  const replayed = restoreCheckpoint(replayCtx, {}, log)
+  expect(replayed.snapshot.values.conversationContinuation).toEqual(expected)
   await fiber.dispose()
-  expect(ctx.sessionProjections.snapshot(agent.session).values).not.toHaveProperty('conversationContinuation')
+  expect(ctx.sessionProjections.getProjections(agent.session).values).not.toHaveProperty('conversationContinuation')
 })

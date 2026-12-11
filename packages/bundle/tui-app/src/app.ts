@@ -174,6 +174,7 @@ import { parseUserShellLine, userShellContextText, userShellTranscriptRows } fro
 import { PROVIDER_DEFAULT, effortHint, effortItems, effortLabel, matchEffort } from './effort.ts'
 import { SEARCH_ROUTE_ITEMS, applySearchRoute, currentSearchRoute, type SearchRoute } from './search-route.ts'
 import { matchPermission, permissionHint, permissionItems } from './permission.ts'
+import { agentPresetItems, selectAgentPreset } from './preset.ts'
 import { SandboxPrompt } from './sandbox.ts'
 import { exportSessionZip } from './export.ts'
 import { CardFlow, StreamPacer } from './pace.ts'
@@ -710,6 +711,7 @@ const LOCAL_COMMANDS: readonly CompletableCommand[] = [
   { name: 'help', description: 'Show commands and keys' },
   { name: 'model', description: 'Pick the model and reasoning effort for the next request (/model provider/model, /model save)' },
   { name: 'effort', description: 'Pick the current model\'s reasoning effort for the next request (/effort <id>, /effort default)' },
+  { name: 'preset', description: 'Pick the agent preset before the first turn (/preset <id>)', hint: '<id>' },
   { name: 'permission', description: 'Pick the permission preset (/permission <preset>)', hint: '<preset>' },
   { name: 'sessions', description: 'Switch to another session' },
   { name: 'resume', description: 'Resume a previous session' },
@@ -1939,7 +1941,7 @@ export class TuiApp {
       memberTodos: (id) => {
         const child = agents?.get(SessionId(id))
         if (child === undefined || projections === undefined) return undefined
-        return projections.snapshot(child.session, ['todos']).values.todos ?? []
+        return projections.getProjections(child.session, ['todos']).values.todos ?? []
       },
       revisions: taskRevisions(this.teamLog.map(event => ({ type: event.type, data: event.data }))),
       note: id => this.activitySubagents.get(SessionId(id))?.note,
@@ -2569,7 +2571,7 @@ export class TuiApp {
       if (child === undefined) continue
       const live: SubagentLiveFacts = { running: child.status === 'running' }
       if (projections !== undefined) {
-        const { values } = projections.snapshot(child.session, ['subagentTiming', 'tokenUsage'])
+        const { values } = projections.getProjections(child.session, ['subagentTiming', 'tokenUsage'])
         const timing = values.subagentTiming
         if (timing !== undefined) {
           live.settledMs = timing.settledMs
@@ -4652,6 +4654,9 @@ export class TuiApp {
       case 'effort':
         await this.runCurrentEffort(argument)
         return
+      case 'preset':
+        await this.chooseAgentPreset(argument)
+        return
       case 'permission':
         await this.choosePermission(argument)
         return
@@ -5364,6 +5369,39 @@ export class TuiApp {
     ))
     if (picked === undefined) return
     await this.applyPermission(presets, picked.value)
+  }
+
+  /**
+   * Choose the bound Agent's composition before its first turn. An empty
+   * argument lists the usable declarations; a typed id selects directly.
+   * @param argument - preset id, or empty for the picker.
+   */
+  private async chooseAgentPreset(argument: string): Promise<void> {
+    const presets = this.deps.ctx.get('agentPresets')
+    if (presets === undefined) {
+      this.notice('no agent preset registry is composed', 'error')
+      return
+    }
+    const bound = this.bound
+    try {
+      if (argument !== '') {
+        this.notice(`agent preset: ${await selectAgentPreset(this.deps.ctx, bound.agent, argument)}`, 'success')
+        return
+      }
+      const roster = agentPresetItems(await presets.list(), presets.composedPreset(bound.agent.ctx))
+      if (roster.items.length === 0) {
+        this.notice('no selectable agent presets', 'error')
+        return
+      }
+      const picked = await this.showModal(new PickPrompt(this.deps.palette, 'Agent preset', roster.items, {
+        body: ['Choose before the first turn; the registry records the selection'],
+        ...roster.current === undefined ? {} : { current: roster.current },
+      }))
+      if (picked === undefined || this.operationAbandoned(bound)) return
+      this.notice(`agent preset: ${await selectAgentPreset(this.deps.ctx, bound.agent, picked.value)}`, 'success')
+    } catch (error: unknown) {
+      if (!this.operationAbandoned(bound)) this.notice(describeFailure(error), 'error')
+    }
   }
 
   /**
