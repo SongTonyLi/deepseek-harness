@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { BENCH_NOW, KEY, bench, type Bench } from './bench.ts'
+import { observedCut } from './observation-stub.ts'
 import { createPalette } from '../src/style.ts'
 import { SUBAGENT_PANEL_MAX_ROWS, renderSubagentPanel, subagentPanelView } from '../src/subagent-panel.ts'
 
@@ -34,7 +35,7 @@ type ProjectionsStub = Exclude<NonNullable<Parameters<typeof bench>[0]>['project
  * @returns the stub to hand the bench.
  */
 function childProjections(values: (id: string) => Record<string, unknown>): ProjectionsStub {
-  return { snapshot: (session: Session) => ({ asOfSeq: 1, values: values(session.id) }), onChanged: () => () => {} }
+  return { getProjections: (session: Session) => ({ asOfSeq: 1, values: values(session.id) }), onChanged: () => () => {} }
 }
 
 /**
@@ -267,8 +268,8 @@ describe('the live subagent panel', () => {
         ctx.provide('sessionQuery', {
           observeSession: (id: string) => Promise.resolve({
             header: { id, createdAt: BENCH_NOW, cwd: `/work/${id}` },
-            events: [],
             projections: { asOfSeq: 1, values: { title: `${id} title`, turnOutline: [] } },
+            ...observedCut([]),
             [Symbol.dispose]: () => {},
           }),
         } as never)
@@ -465,8 +466,8 @@ describe('the live subagent panel', () => {
         ctx.provide('sessionQuery', {
           observeSession: (id: string) => Promise.resolve({
             header: { id, createdAt: BENCH_NOW, cwd: `/work/${id}` },
-            events: [],
             projections: { asOfSeq: 1, values: { title: `${id} title`, turnOutline: [] } },
+            ...observedCut([]),
             [Symbol.dispose]: () => {},
           }),
         } as never)
@@ -731,8 +732,8 @@ describe('the live subagent panel', () => {
         ctx.provide('sessionQuery', {
           observeSession: (id: string) => Promise.resolve({
             header: { id, createdAt: BENCH_NOW, cwd: `/work/${id}` },
-            events: [],
             projections: { asOfSeq: 1, values: { turnOutline: [] } },
+            ...observedCut([]),
             [Symbol.dispose]: () => {},
           }),
         } as never)
@@ -765,7 +766,7 @@ describe('the live subagent panel', () => {
         return Promise.resolve([entry('session-kid')] as never)
       },
       projections: {
-        snapshot: () => ({ asOfSeq: 1, values: {} }),
+        getProjections: () => ({ asOfSeq: 1, values: {} }),
         onChanged(listener: (session: Session) => void) {
           listeners.add(listener)
           return () => listeners.delete(listener)

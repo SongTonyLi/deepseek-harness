@@ -8,9 +8,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
-import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-session-title/types'
+import type {} from '@deepseek-ai/dsh-workspace'
 import { formatTimestamp } from './transcript.ts'
 
 /** One switchable session as the picker shows it. */
@@ -23,7 +23,8 @@ export interface SessionChoice {
 }
 
 /**
- * List persisted sessions newest first, with their titles; the current session and subagents are excluded.
+ * List persisted sessions newest first, with their titles; the current session,
+ * subagents, side conversations, and archived sessions are excluded.
  *
  * Titles come from the live `title` projection or the durable projection
  * cache, the same values the browser list uses. The picker does not load
@@ -39,9 +40,11 @@ export interface SessionChoice {
 export async function listSessionChoices(ctx: Context, currentId: SessionId, signal: AbortSignal): Promise<SessionChoice[]> {
   const query = ctx.get('sessionQuery')
   if (query === undefined) return []
+  const archived = new Set(ctx.get('workspaceRegistry')?.archivedSessionIds)
   const records = (await query.listSessions(signal))
-    // Forks remain switchable regardless of parent lineage.
-    .filter(record => record.header.origin === undefined && record.header.id !== currentId)
+    // Forks and rewind children remain switchable regardless of parent lineage.
+    .filter(record => (record.header.origin === undefined || record.header.origin === 'rewind')
+      && record.header.id !== currentId && !archived.has(record.header.id))
     .sort((left, right) => right.header.createdAt - left.header.createdAt)
   return records.map(record => ({
     id: record.header.id,
@@ -71,11 +74,10 @@ export function describeSession(choice: SessionChoice): { label: string; descrip
 function sessionListTitle(ctx: Context, header: SessionHeader): string | undefined {
   const live = ctx.get('sessions')?.get(header.id)
   if (live !== undefined) {
-    const title = ctx.get('sessionProjections')?.snapshot(live, ['title']).values.title
+    const title = ctx.get('sessionProjections')?.getProjections(live, ['title']).values.title
     if (typeof title === 'string' && title !== '') return title
   }
-  const cache = ctx.get('sessionProjectionCache')
-  const cached = cache?.cachedSnapshot(header) ?? cache?.cachedPredecessorTitle(header)
+  const cached = ctx.get('sessionProjections')?.getProjectionsFromCache(header, ['title'], { acceptLowerFormatVersion: true })
   const title = cached?.values.title
   return typeof title === 'string' && title !== '' ? title : undefined
 }

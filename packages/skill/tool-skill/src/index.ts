@@ -5,6 +5,7 @@
  */
 
 import type {} from '@deepseek-ai/dsh-working-directory'
+import type {} from '@deepseek-ai/dsh-tool-exec-host'
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -21,6 +22,7 @@ import {
   SkillError,
   type SkillDefinition,
   type SkillInvocationSource,
+  type SkillResourceBase,
   type SkillSummary,
   type SkillViewOptions,
 } from '@deepseek-ai/dsh-skill'
@@ -121,15 +123,32 @@ export function apply(ctx: Context, config: Config = {}): void {
   // Project skills come from the checkout the agent's tool calls target. The agent is its own scope
   // key, so the lookup resolves the layered registry exactly as this agent's composition sees it.
   const lookupFor = async (agent: Agent, signal: AbortSignal): Promise<SkillViewOptions> => {
-    const environment = ctx.workingDirectory.environment(agent.session)
-    return environment === undefined
+    const host = ctx.workingDirectory.host(agent.session)
+    return host === undefined
       ? { cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent }
-      : { cwd: environment.cwd, environment: environment.id, signal, scope: agent }
+      : { cwd: host.cwd, host: host.id, signal, scope: agent }
+  }
+
+  // While the model cannot switch hosts, the execution host a lookup names is the agent's only machine: a skill
+  // qualifies when its resources are in a directory on that host or at a URL, or when it has no resource base.
+  const usable = (lookup: SkillViewOptions, skill: SkillSummary): boolean => {
+    if (lookup.host === undefined || ctx.get('toolExecHosts')?.allowHostSwitch !== false) return true
+    const base = skill.resourceBase
+    return base === undefined || base.kind === 'url' || (base.kind === 'directory' && base.host === lookup.host)
+  }
+
+  // A base directory names its host only while the model can switch hosts; one without a host is on this machine.
+  const located = (base: SkillResourceBase | undefined): { resourceBase?: SkillResourceBase } => {
+    if (base === undefined) return {}
+    if (base.kind !== 'directory') return { resourceBase: { ...base } }
+    const toolExecHosts = ctx.get('toolExecHosts')
+    if (toolExecHosts?.allowHostSwitch !== true) return { resourceBase: { kind: 'directory', path: base.path } }
+    return { resourceBase: { kind: 'directory', path: base.path, host: base.host ?? toolExecHosts.localAlias } }
   }
 
   const skillTool = defineTool({
     name: 'skill',
-    environment: 'independent',
+    host: 'independent',
     description: 'Load the full instructions for a skill. Call it before acting on a task that names or clearly matches a skill in the session skill catalog.',
     parameters: {
       name: { type: 'string', required: true, description: 'The exact skill name from the available skills list.' },
@@ -149,6 +168,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                 properties: {
                   kind: { type: 'string', required: true, const: 'directory' },
                   path: { type: 'string', required: true },
+                  host: { type: 'string' },
                 },
               },
               {
@@ -182,13 +202,16 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (!isSkillName(args.name)) {
         throw new ToolArgsError([`invalid skill name "${args.name}"`])
       }
-      let lookup: SkillViewOptions
-      if (exec.agent === undefined) {
-        lookup = { signal: exec.signal }
-      } else {
-        lookup = await lookupFor(exec.agent, exec.signal)
+      const lookup: SkillViewOptions = exec.agent === undefined ? { signal: exec.signal } : await lookupFor(exec.agent, exec.signal)
+      const skill = await loadModelInvocableSkill(
+        ctx, args.name, lookup, streak, excludedSkills, candidate => usable(lookup, candidate),
+      )
+      return {
+        name: skill.name,
+        provider: skill.provider,
+        ...located(skill.resourceBase),
+        content: skill.content,
       }
-      return await loadModelInvocableSkill(ctx, args.name, lookup, streak, excludedSkills)
     },
     presentCall(args) {
       return { card: 'generic', title: `Load skill ${args.name}`, kind: 'read', rawInput: args.name }
@@ -228,10 +251,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       // gesture was never a claim this boundary recognizes. The check sits
       // on the loaded definition — the single lookup that produces what is
       // actually injected.
-      if (skill === undefined || !isUserInvocable(skill)) continue
+      if (skill === undefined || !isUserInvocable(skill) || !usable(lookup, skill)) continue
       const source: SkillInvocationSource = { kind: 'skill-invocation', name, form: 'instructions' }
       injections.push(createUserMessage({
-        content: [{ type: 'text', text: renderSkillContent(skill) }],
+        content: [{ type: 'text', text: renderSkillContent({ ...skill, ...located(skill.resourceBase) }) }],
         source,
       }))
     }
@@ -249,9 +272,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     const decision = await next()
     if (decision.kind === 'reject') return decision
     signal.throwIfAborted()
-    const snapshot = await ctx.skills.snapshot(await lookupFor(agent, signal))
+    const lookup = await lookupFor(agent, signal)
+    const snapshot = await ctx.skills.snapshot(lookup)
     signal.throwIfAborted()
-    const skills = snapshot.skills.filter(skill => isModelInvocable(skill) && !excludedSkills.has(skill.name))
+    const skills = snapshot.skills.filter(skill => isModelInvocable(skill) && !excludedSkills.has(skill.name) && usable(lookup, skill))
     const entries = catalogSourceEntries(skills, catalogDescriptionMaxLength)
     const incomplete = !snapshot.complete
     const digest = digestCatalogEntries(entries, incomplete)
@@ -327,34 +351,29 @@ function assertModelInvocable(name: string, skill: Pick<SkillSummary, 'invocatio
   }
 }
 
-function loadedSkill(
-  skill: SkillDefinition,
-): Pick<SkillDefinition, 'name' | 'provider' | 'resourceBase' | 'content'> {
-  return {
-    name: skill.name,
-    provider: skill.provider,
-    ...skill.resourceBase !== undefined ? { resourceBase: { ...skill.resourceBase } } : {},
-    content: skill.content,
-  }
-}
-
+/**
+ * Load one skill the model may invoke. The skill must be listed, not excluded, usable on the lookup's
+ * host, and model-invocable, both as a summary and as the loaded definition; any other name counts toward
+ * the unknown-skill streak and names the catalog the model can see.
+ */
 async function loadModelInvocableSkill(
   ctx: Context,
   name: string,
   lookup: SkillViewOptions,
   streak: UnknownSkillStreak | undefined,
   excludedSkills: ReadonlySet<string>,
-): Promise<Pick<SkillDefinition, 'name' | 'provider' | 'resourceBase' | 'content'>> {
-  const summaries = (await ctx.skills.list(lookup)).filter(skill => !excludedSkills.has(skill.name))
+  usable: (skill: SkillSummary) => boolean,
+): Promise<SkillDefinition> {
+  const summaries = (await ctx.skills.list(lookup)).filter(skill => !excludedSkills.has(skill.name) && usable(skill))
   const catalogNames = summaries.filter(isModelInvocable).map(skill => skill.name)
   const summary = summaries.find(skill => skill.name === name)
   if (summary === undefined) throwUnknownSkill(name, catalogNames, streak)
   assertModelInvocable(name, summary)
   const skill = await ctx.skills.get(name, lookup)
-  if (skill === undefined) throwUnknownSkill(name, catalogNames, streak)
+  if (skill === undefined || !usable(skill)) throwUnknownSkill(name, catalogNames, streak)
   assertModelInvocable(name, skill)
   if (streak !== undefined) streak.consecutiveUnknown = 0
-  return loadedSkill(skill)
+  return skill
 }
 
 function renderCatalogMessage(entries: SkillCatalogSource['entries'], incomplete: boolean): UserMessage {

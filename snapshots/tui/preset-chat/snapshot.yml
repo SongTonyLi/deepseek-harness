@@ -1,0 +1,12 @@
+version: 1
+scenario: preset-chat
+profile: tui
+composition: tui-preset-chat
+recording: authored
+header:
+  class: tui-preset-chat
+  pin: true
+  # The chat persona is the whole system prompt, byte-identical to the Web chat pin.
+  systemPromptSource: web/chat-preset
+platform: posix
+permission: danger-full-access

@@ -13,7 +13,31 @@ import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-user-approval'
-import type { CallFiles } from './environment.ts'
+import type { CallFiles } from './exec-host.ts'
+
+/**
+ * Observe absence and require that `info` describes a regular file.
+ * @param ctx - the plugin context that emits observation events.
+ * @param target - the resolved target.
+ * @param info - the target's stat result, or undefined when absent.
+ * @param exec - the current tool execution, including the owning Agent and cancellation.
+ * @returns the regular-file stat result.
+ */
+export function requireRegularReadTarget(
+  ctx: Context,
+  target: FsTarget,
+  info: FsInfo | undefined,
+  exec: ToolExecution,
+): FsInfo {
+  if (info === undefined) {
+    ctx.emit('fs/observed', target, { kind: 'absent' }, exec)
+    throw new FsError(`cannot read "${target.displayPath}": not found`, 'FS_NOT_FOUND')
+  }
+  if (info.type !== 'file') {
+    throw new FsError(`cannot read "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
+  }
+  return info
+}
 
 /**
  * Refuse a target the calling session's sandbox hides from reads: a path
@@ -21,15 +45,15 @@ import type { CallFiles } from './environment.ts'
  * and `write`, which present existing content, call it after resolution and
  * before any stat, so a refusal reveals nothing about the file; reaching
  * outside the workspace there takes a `danger-full-access` escalation.
- * Non-local calls (`exec.environment !== undefined`) skip this local host check.
+ * Calls bound to an exec host (`exec.host !== undefined`) skip this local host check.
  * @param ctx - the plugin context; reads are unconfined without `ctx.sandboxPolicy`.
- * @param exec - the current tool execution, supplying the session and environment target.
+ * @param exec - the current tool execution, supplying the session and exec host.
  * @param target - the resolved target.
  * @param mode - the call's approved escalation mode, when one applies.
  * @throws {FsError} `FS_SANDBOX_DENIED` when the target is outside the read scope.
  */
 export function assertSandboxReadable(ctx: Context, exec: ToolExecution, target: FsTarget, mode?: SandboxMode): void {
-  if (exec.environment !== undefined) return
+  if (exec.host !== undefined) return
   const policy = ctx.get('sandboxPolicy')
   const session = exec.agent?.session
   if (policy === undefined || policy.canRead(ctx.fs.processPath(target), {
@@ -98,7 +122,7 @@ async function approveOutsideRead(ctx: Context, exec: ToolExecution, path: strin
 
 /**
  * Resolve a model-supplied path and authorize one read of it under the
- * calling session's sandbox read scope. Non-local calls (`exec.environment !== undefined`)
+ * calling session's sandbox read scope. Calls bound to an exec host (`exec.host !== undefined`)
  * resolve through `files.fs` directly without local host read-scope checks or approvals.
  * A local path inside the scope reads without
  * asking, and a hidden secret file is refused without asking. Any other path
@@ -114,8 +138,8 @@ async function approveOutsideRead(ctx: Context, exec: ToolExecution, path: strin
  * follows resolution. Either way the hidden-name check repeats on the
  * canonical path, and the ask precedes every stat and read.
  * @param ctx - the plugin context; reads are unconfined without `ctx.sandboxPolicy`.
- * @param files - the files of the call's environment.
- * @param exec - the current tool execution, supplying the session, agent, call id, signal, and environment target.
+ * @param files - the files of the call's execution host.
+ * @param exec - the current tool execution, supplying the session, agent, call id, signal, and exec host.
  * @param requestedPath - the raw path supplied to the tool.
  * @param toolName - the reading tool's name, recorded on the approval request.
  * @returns the resolved target, authorized for this call.
@@ -129,7 +153,7 @@ export async function resolveAuthorizedReadTarget(
   requestedPath: string,
   toolName: string,
 ): Promise<FsTarget> {
-  if (exec.environment !== undefined) return files.fs.resolve(requestedPath, files.resolveOptions)
+  if (exec.host !== undefined) return files.fs.resolve(requestedPath, files.resolveOptions)
   const policy = ctx.get('sandboxPolicy')
   const session = exec.agent?.session
   const request = session === undefined ? {} : { session }
@@ -161,7 +185,7 @@ export async function resolveAuthorizedReadTarget(
  * {@link resolveAuthorizedReadTarget}), observe absence, and require a
  * regular file.
  * @param ctx - the plugin context that emits observation events.
- * @param files - the files of the call's environment.
+ * @param files - the files of the call's execution host.
  * @param exec - the current tool execution, including the owning Agent and cancellation.
  * @param requestedPath - the raw path supplied to the tool.
  * @param toolName - the reading tool's name, recorded on an approval request.
@@ -175,13 +199,6 @@ export async function resolveRegularReadTarget(
   toolName: string,
 ): Promise<{ target: FsTarget; info: FsInfo }> {
   const target = await resolveAuthorizedReadTarget(ctx, files, exec, requestedPath, toolName)
-  const info = await files.fs.stat(target, exec.signal)
-  if (info === undefined) {
-    ctx.emit('fs/observed', target, { kind: 'absent' }, exec)
-    throw new FsError(`cannot read "${target.displayPath}": not found`, 'FS_NOT_FOUND')
-  }
-  if (info.type !== 'file') {
-    throw new FsError(`cannot read "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
-  }
+  const info = requireRegularReadTarget(ctx, target, await files.fs.stat(target, exec.signal), exec)
   return { target, info }
 }

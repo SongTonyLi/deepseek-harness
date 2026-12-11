@@ -39,7 +39,7 @@ const IDENTICAL_DENY_LINE = 'identical to your previous call; no state changed'
 async function harness(config: Config = {}): Promise<Context> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await ctx.plugin(RepeatToolGuard, config)
   ctx.tools.register(defineContentToolFixture({ name: 'probe', description: 'p', parameters: {}, async execute() { return [{ type: 'text', text: 'ok' }] } }))
   ctx.tools.register(defineContentToolFixture({ name: 'other', description: 'o', parameters: {}, async execute() { return [{ type: 'text', text: 'ok' }] } }))
@@ -161,7 +161,7 @@ describe('chain semantics', () => {
               name: nestedName,
               arguments: {},
               ...exec.agent === undefined ? {} : { agent: exec.agent },
-              parent: { token: exec.token, environment: exec.environment },
+              parent: { token: exec.token, host: exec.host },
               signal: exec.signal,
             })
             nestedResults.push(result)
@@ -517,7 +517,7 @@ describe('blockThreshold', () => {
           name: 'loop',
           arguments: { q: 1 },
           ...exec.agent === undefined ? {} : { agent: exec.agent },
-          parent: { token: exec.token, environment: undefined },
+          parent: { token: exec.token, host: undefined },
           signal: exec.signal,
         }))
         return [{ type: 'text', text: 'ok' }]
@@ -683,7 +683,7 @@ describe('config validation fails loud', () => {
   async function spine(): Promise<Context> {
     const ctx = new Context()
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     return ctx
   }
 

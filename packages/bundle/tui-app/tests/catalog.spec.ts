@@ -26,6 +26,7 @@ import {
   showSetting,
   subagentDetail,
 } from '../src/catalog.ts'
+import { observedCut, type ObservedCutEvent } from './observation-stub.ts'
 
 const signal = new AbortController().signal
 const sessionId = 'session-root' as SessionId
@@ -219,14 +220,20 @@ describe('listSubagentChoices', () => {
 })
 
 /** A session query stub serving one observation and counting its disposals. */
-function observationStub(observation: object): { ctx: Context; observed: unknown[]; disposals: { count: number } } {
+function observationStub(
+  observation: { readonly events?: readonly ObservedCutEvent[] } & Record<string, unknown>,
+): { ctx: Context; observed: unknown[]; disposals: { count: number } } {
   const ctx = new Context()
   const observed: unknown[] = []
   const disposals = { count: 0 }
   ctx.provide('sessionQuery', {
     observeSession: (...args: unknown[]) => {
       observed.push(args)
-      return Promise.resolve({ ...observation, [Symbol.dispose]: () => { disposals.count += 1 } })
+      return Promise.resolve({
+        ...observation,
+        ...observedCut(observation.events ?? []),
+        [Symbol.dispose]: () => { disposals.count += 1 },
+      })
     },
   } as never)
   return { ctx, observed, disposals }
@@ -389,16 +396,17 @@ describe('listDeliverables', () => {
     const ctx = new Context()
     const observed: unknown[] = []
     let disposed = 0
+    const events = [
+      { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+      { type: 'deliverables/presented', seq: 1, time: 2, data: { turn: 1, callId: 'call-1', files: [{ path: 'report.md', description: 'Summary' }] } },
+      { type: 'deliverables/presented', seq: 2, time: 3, data: { turn: 1, callId: 'call-2', files: [{ path: 'notes.txt' }] } },
+      { type: 'deliverables/presented', seq: 3, time: 4, data: { turn: 3, callId: 'call-3', files: [{ path: '/abs/chart.png', description: 'Chart' }] } },
+    ]
     ctx.provide('sessionQuery', {
       observeSession: (...args: unknown[]) => {
         observed.push(args)
         return Promise.resolve({
-          events: [
-            { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
-            { type: 'deliverables/presented', seq: 1, time: 2, data: { turn: 1, callId: 'call-1', files: [{ path: 'report.md', description: 'Summary' }] } },
-            { type: 'deliverables/presented', seq: 2, time: 3, data: { turn: 1, callId: 'call-2', files: [{ path: 'notes.txt' }] } },
-            { type: 'deliverables/presented', seq: 3, time: 4, data: { turn: 3, callId: 'call-3', files: [{ path: '/abs/chart.png', description: 'Chart' }] } },
-          ],
+          ...observedCut(events),
           [Symbol.dispose]: () => { disposed += 1 },
         })
       },
@@ -421,7 +429,7 @@ describe('sessionOutline', () => {
   it('names the missing registry and the unregistered projection', () => {
     expect(() => sessionOutline(new Context(), session)).toThrow('session projections are not mounted in this profile')
     const ctx = new Context()
-    ctx.provide('sessionProjections', { snapshot: () => ({ asOfSeq: -1, values: {} }) } as never)
+    ctx.provide('sessionProjections', { getProjections: () => ({ asOfSeq: -1, values: {} }) } as never)
     expect(() => sessionOutline(ctx, session)).toThrow('the turnOutline projection is not registered in this profile')
   })
 
@@ -429,7 +437,7 @@ describe('sessionOutline', () => {
     const ctx = new Context()
     const asked: unknown[] = []
     ctx.provide('sessionProjections', {
-      snapshot: (...args: unknown[]) => {
+      getProjections: (...args: unknown[]) => {
         asked.push(args)
         return {
           asOfSeq: 5,
@@ -473,9 +481,13 @@ const changesEvents = [
 ]
 
 /** A log of `events` and a workspace-changes service holding `held` summaries by sequence and answering `diff` with one comparison. */
-function changesCtx(events: readonly unknown[], held: Record<number, unknown> = { 7: changesSummary }, diff?: unknown): Context {
+function changesCtx(
+  events: readonly ObservedCutEvent[],
+  held: Record<number, unknown> = { 7: changesSummary },
+  diff?: unknown,
+): Context {
   const ctx = new Context()
-  ctx.provide('sessionQuery', { observeSession: () => Promise.resolve({ events, [Symbol.dispose]: () => {} }) } as never)
+  ctx.provide('sessionQuery', { observeSession: () => Promise.resolve({ ...observedCut(events), [Symbol.dispose]: () => {} }) } as never)
   ctx.provide('workspaceChanges', { summary: (_id: unknown, seq: number) => held[seq], diff: () => Promise.resolve(diff) } as never)
   return ctx
 }

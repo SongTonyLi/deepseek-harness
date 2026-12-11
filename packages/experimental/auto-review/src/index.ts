@@ -296,10 +296,11 @@ function creationPrompts(
     }
     if (passedCreationBoundary
       && event.type === 'user/message'
-      && event.data.source.kind === 'user'
-      && !isHumanInstruction(event.data.source)) {
+      && (event.data.source.kind === 'agent-message'
+        || (event.data.source.kind === 'user' && !isHumanInstruction(event.data.source)))) {
       all.add(event.seq)
-      if (session.isOwnSeq(event.seq) && session.header.origin === 'subagent' && session.header.parentSession !== undefined) {
+      if (session.isOwnSeq(event.seq) && session.header.origin === 'subagent' && session.header.parentSession !== undefined
+        && (event.data.source.kind === 'user' || isDirectParentInstruction(event.data.source, session.header))) {
         return { own: event.seq, all }
       }
       passedCreationBoundary = false
@@ -315,10 +316,11 @@ function textRole(
   prompts: CreationPrompts,
   session: Session,
 ): ReviewSourceRole {
-  if (seq === prompts.own || isDirectParentInstruction(source, session.header)) {
+  if (seq === prompts.own) {
     return 'direct-parent-instruction'
   }
   if (prompts.all.has(seq)) return 'fact'
+  if (isDirectParentInstruction(source, session.header)) return 'direct-parent-instruction'
   if (source.kind === 'user') {
     // A child's unverified creation prompt must not acquire user-level authority.
     if (prompts.own === undefined && session.header.origin === 'subagent'

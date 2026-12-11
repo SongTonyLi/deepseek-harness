@@ -19,7 +19,7 @@ import {
   validatePersistenceHistory,
   verifyPersistenceChanges,
 } from './persistence-changes.ts'
-import type { PersistenceChangeRecord, PersistenceHistoryEntry, PersistenceTypeChange } from './persistence-changes.ts'
+import type { PersistenceChangeRecord, PersistenceChangeRecordV2, PersistenceHistoryEntry, PersistenceTypeChange } from './persistence-changes.ts'
 
 function runPersistenceChanges(
   args: readonly string[], root: string, extract: (root: string) => PersistenceSchemaInventory,
@@ -210,6 +210,33 @@ function contents(root: string): Record<string, string> {
 }
 
 describe('accepted persistence baseline', () => {
+  it('requires every merge parent and rejects duplicate accepted tips', () => {
+    const root = fixture()
+    const current = inventory({ value: 'string', 'left?': 'string', 'right?': 'string' }, 4)
+    const base = entry(BASE_ID, inventory({ value: 'string' }, 4), null, true)
+    const left = entry(NEXT_ID, onlyEvent(inventory({ value: 'string', 'left?': 'string' }, 4)), BASE_ID)
+    const right = entry('2026-09-11-right', onlyEvent(inventory({ value: 'string', 'right?': 'string' }, 4)), BASE_ID)
+    const merged: PersistenceHistoryEntry = { record: { schemaVersion: 2, id: '2026-09-11-merge', baseline: false,
+      changes: [{ root: 'event:example/value', after: current.roots[2]!.digest, parents: [
+        { previous: NEXT_ID, decision: 'same-version' }, { previous: right.record.id, decision: 'same-version' },
+      ] }] }, snapshot: onlyEvent(current) }
+    const entries = [base, left, right, merged]
+    const checkpoint = createPersistenceFinalizationCheckpoint(validatePersistenceHistory(entries), current)
+    const path = join(root, 'docs/persistence-changes/finalized/v4.json')
+    mkdirSync(join(root, 'docs/persistence-changes/finalized'))
+    for (const suffix of ['.md', '.zh.md']) {
+      writeFileSync(join(root, `docs/session-format-status${suffix}`), '```yaml session-format-finalization\nlatestFinalizedVersion: 4\n```\n')
+    }
+    writeFileSync(path, JSON.stringify(checkpoint))
+    expect(loadPersistenceFinalization(root, { entries })?.acceptedRecords.has(merged.record.id)).toBe(true)
+    const omitted = Object.fromEntries(Object.entries(checkpoint.acceptedRecords).filter(([id]) => id !== right.record.id))
+    writeFileSync(path, JSON.stringify({ ...checkpoint, acceptedRecords: omitted }))
+    expect(() => loadPersistenceFinalization(root, { entries })).toThrow('omits predecessor')
+    const fork = Object.fromEntries(Object.entries(checkpoint.acceptedRecords).filter(([id]) => id !== merged.record.id))
+    writeFileSync(path, JSON.stringify({ ...checkpoint, acceptedRecords: fork }))
+    expect(() => loadPersistenceFinalization(root, { entries })).toThrow('duplicate accepted tips')
+  })
+
   it('keeps metadata-only catalog regeneration and checkpoint capture independent of publication', () => {
     const root = fixture()
     const current = inventory({ value: 'number' }, 4)
@@ -598,6 +625,35 @@ describe('persistence change classification', () => {
 })
 
 describe('persistence history verification', () => {
+  it('accepts explicitly reconciled branches and rejects duplicate parents', () => {
+    const base = entry(BASE_ID, inventory(), null, true)
+    const left = entry(NEXT_ID, onlyEvent(inventory({ value: 'string', 'left?': 'string' })), BASE_ID)
+    const right = entry('2026-09-11-right', onlyEvent(inventory({ value: 'string', 'right?': 'string' })), BASE_ID)
+    const snapshot = onlyEvent(inventory({ value: 'string', 'left?': 'string', 'right?': 'string' }))
+    const parents = [NEXT_ID, right.record.id].map(previous => ({ previous, decision: 'same-version' as const }))
+    const mergedRecord: PersistenceChangeRecordV2 = { schemaVersion: 2, id: '2026-09-11-merge', baseline: false,
+      changes: [{ root: 'event:example/value', parents, after: snapshot.roots[0]!.digest }] }
+    const merged: PersistenceHistoryEntry = { record: mergedRecord, snapshot }
+    expect(validatePersistenceHistory([right, merged, base, left]).tips.get('event:example/value')?.id).toBe(merged.record.id)
+    const duplicate: PersistenceHistoryEntry = { ...merged, record: { ...mergedRecord, changes: [
+      { root: 'event:example/value', parents: [parents[0]!, parents[0]!], after: snapshot.roots[0]!.digest },
+    ] } }
+    expect(() => validatePersistenceHistory([base, left, right, duplicate])).toThrow('duplicate parent')
+    expect(() => validatePersistenceHistory([base, left, right])).toThrow('forked')
+    const unchanged: PersistenceHistoryEntry = { ...merged, snapshot: left.snapshot, record: { ...mergedRecord, changes: [
+      { root: 'event:example/value', parents, after: left.snapshot.roots[0]!.digest },
+    ] } }
+    expect(validatePersistenceHistory([base, left, right, unchanged]).tips.get('event:example/value')?.id).toBe(merged.record.id)
+    const missing: PersistenceHistoryEntry = { ...merged, record: { ...mergedRecord, changes: [
+      { root: 'event:example/value', parents: [parents[0]!, { previous: '2026-09-11-missing', decision: 'same-version' }], after: snapshot.roots[0]!.digest },
+    ] } }
+    expect(() => validatePersistenceHistory([base, left, right, missing])).toThrow('missing predecessor')
+    const cycle: PersistenceHistoryEntry = { ...merged, record: { ...mergedRecord, changes: [
+      { root: 'event:example/value', parents: [parents[0]!, { previous: merged.record.id, decision: 'same-version' }], after: snapshot.roots[0]!.digest },
+    ] } }
+    expect(() => validatePersistenceHistory([base, left, right, cycle])).toThrow('cycle')
+  })
+
   it('accepts a baseline and a successive optional addition without comparing the historical schema to current', () => {
     const before = inventory()
     const after = inventory({ value: 'string', 'label?': 'string' })

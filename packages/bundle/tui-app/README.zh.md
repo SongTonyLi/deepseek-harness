@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-`dsh-tui-app` 是 dsh 的终端表层：`dsh tui` 在你的终端里启动一个多轮会话，没有浏览器、也没有服务器。回复流式显示，工具调用变成可折叠的卡片，审批与 `ask_user_question` 的问题出现在输入框上方，`@` 补全路径与会话，`/` 命令与 Web 共用注册表。方向键在停靠的检视面板中走遍对话记录；`Ctrl+G` 把它整屏读出、各轮次并排。持久化会话可通过 `/resume`、`/sessions` 或启动参数 `--resume` 恢复；`/new`、`/clear` 与 `/fork` 创建会话，`/export` 写出 ZIP。它运行 `dsh web` 的模型、工具与安全默认值，同一时间一个会话。
+`dsh-tui-app` 是 dsh 的终端表层：`dsh tui` 在没有浏览器、也没有服务器的情况下运行多轮会话。回复流式显示，工具调用变成可折叠的卡片，审批与提问出现在输入框上方，`/` 命令共用 Web 的注册表，`@` 补全引用。`/preset` 保留标准模式的编码工具，或切换到聊天模式的 DeepSeek persona。检视面板走遍对话记录；`Ctrl+G` 把它整屏读出。`/resume`、`/sessions`、`/new`、`/clear` 与 `/fork` 管理持久化会话，`/export` 写出 ZIP，`/import-chat` 导入 DeepSeek 会话导出压缩包，并沿用 `dsh web` 的模型、工具与安全默认值，同一时间一个会话。
 
 ## 目录
 
@@ -36,7 +36,7 @@ dsh tui --resume <session-id>             # continue an earlier session
 dsh tui --no-open                         # print sign-in URLs without opening a browser
 ```
 
-一次退出保存会话之后，应用在 stderr 为当时绑定的根会话打印 `dsh: session <id> saved; resume with: dsh --profile tui --resume <id>`；[退出](#quitting)列出退出时打印的每一行。恢复的会话会在接受输入前先重绘其持久化历史，并沿用该会话上次使用的模型；日志里还没有请求头时则使用启动默认模型。在终端内，`/resume` 与 `/sessions` 打开同一个选择器，按从新到旧列出当前会话以外的持久化根会话，并恢复选中的先前会话，`/new` 使用启动默认模型开始新的空会话，而 `/clear` 开始新的空会话并保留当前模型和推理强度；先前会话仍留在磁盘上可用 `/resume` 恢复，`/fork` 把当前会话复制到其最后一个完成轮次并作为新会话，切割点与浏览器的 fork 相同。切换会释放先前的 Agent 并重绘下一个会话的对话记录。
+一次退出保存会话之后，应用在 stderr 为当时绑定的根会话打印 `dsh: session <id> saved; resume with: dsh --profile tui --resume <id>`；[退出](#quitting)列出退出时打印的每一行。恢复的会话会在接受输入前先重绘其持久化历史，并沿用该会话上次使用的模型与记录的 agent 预设；日志里还没有请求头或预设选择时则使用启动默认值。在终端内，`/resume` 与 `/sessions` 打开同一个选择器，按从新到旧列出当前会话以外的持久化根会话，并恢复选中的先前会话，`/new` 使用启动默认模型与标准预设开始新的空会话，而 `/clear` 开始新的空会话并保留当前模型和推理强度；先前会话仍留在磁盘上可用 `/resume` 恢复，`/fork` 把当前会话复制到其最后一个完成轮次并作为带有所记录预设的新会话，切割点与浏览器的 fork 相同。切换会释放先前的 Agent 并重绘下一个会话的对话记录。
 
 恢复或切换会话后，失败尝试中已保存的文本与推理仍会显示。这些诊断条目不会进入模型历史、添加未执行的工具卡片，也不会计入已提交的 token 总量。
 
@@ -180,6 +180,7 @@ follow-ups 面板持有键盘时：
 | `/help` | 列出命令，以及每个焦点状态所应答的按键；输入为空时按 `?` 效果相同 |
 | `/model` | 为下一次请求选择模型（输入即可过滤行），若模型声明多于一种推理强度则接着选择强度；当前生效的行标出其推理强度，选择把推理强度交给模型时标为 `effort default`。`/model <provider>/<model>` 直接选择，`/model save` 把当前选择存为默认，在模型列表中按 `Ctrl+S` 则把高亮的模型存为下次启动的默认而不关闭列表：当前生效的行连同其推理强度一起保存，其他行不带推理强度保存。每条保存通知都写明所存的推理强度 |
 | `/effort [id]` | 不带参数时为下一次请求打开当前模型的推理强度选择器，与编辑器中的 `Shift+Tab` 打开的是同一个；id 直接选择，`/effort default` 恢复提供方默认值 |
+| `/preset [id]` | 不带参数时打开标准与聊天预设选择器；id 通过 `agentPresets.select` 直接选择。只有在所记录预设尚未开始轮次时才可选择，轮次运行期间会被拒绝。标准模式保留现有 TUI 工具与编码 persona；聊天模式使用中文 DeepSeek persona 与 latest-reminder，并在执行器上只允许 `web_search` 与 `web_fetch`，包括直接调用与之后注册的工具 |
 | `/permission [preset]` | 不带参数时打开权限预设选择器；preset 直接选择。随附 profile 包含实验性 Auto review；`/permission auto` 为当前会话选中它，在 Apple container 后端上它保留容器（`workspace-write`），而不是切换到完全访问 |
 | `/sandbox [container\|local]` | 已组合 Apple container 提供方时，打开带有实时访问预览的后端选择器；带参数时通过共享命令直接切换。选择器标记当前后端，隐藏不可用的容器选项并说明原因，显示 workspace、读写限制，以及 `danger-full-access` 绕过任一后端时的警告。`Enter` 应用，`Esc` 保留当前后端。文件策略与审批设置不变；使用 `/permission` 控制它们，但仍处于完全访问的 Auto 会话除外：选择器把容器预览为受限，因为 Auto 会从下一次调用起把自己限制在容器内 |
 | `/search [deepseek\|openrouter [model]]` | 不带参数时打开网页搜索路由选择器；`deepseek` 恢复默认路由，`openrouter` 通过 OpenRouter 路由 `web_search`，使用 `OPENROUTER_API_KEY` 与所输入的模型（默认：`/model` 所选模型属于 OpenRouter 时使用该模型，否则为 `deepseek/deepseek-v4-flash-0731`）。它写入 `web-search-deepseek` 设置命名空间，下一次搜索即读取 |
@@ -196,6 +197,7 @@ follow-ups 面板持有键盘时：
 | `/signin` | 通过提供方的通知与提示登录；`/signin <key>` 跳过选择器 |
 | `/login` | 用提供方订阅登录（隐藏仅收集密钥的登录）；`/login <key>` 跳过选择器 |
 | `/export [dir]` | 把本会话的日志 ZIP（含子会话与附件）写入 `dir`，默认 workspace |
+| `/import-chat <path>` | 从本地文件把 DeepSeek 会话导出 ZIP 导入本会话记录目录所属的工作区（Workspace）；结果统计导入的会话数，逐条列出被跳过的会话及原因，并统计因导入上限而未纳入的较早会话，这些会话可通过 `/resume` 打开 |
 | `/status` | 上下文窗口用量与构成、含缓存命中的 token 总计、会话统计、todo、目标、计划模式与权限 |
 | `/context` | 上下文窗口此刻的用法：200 个单元格的网格，旁边是模型、占用，以及系统提示词、工具定义、指令文件、技能、其他注入上下文与消息的估算 token，最后是剩余空间。每个类别以自己的色相绘制单元格——系统提示词蓝色、工具青色、指令橙色、技能黄色、其他上下文绿色、消息品红色。保存最新一轮新增 token 的单元格是热区，以粗体绘制，并在 `▲ hot` 行计数。终端运行动效时，网格在打开时逐格填充，一道亮带扫过热区；轮次进行期间，报告每四分之一秒重新读取用量、标记为 `live`，并让第一个空闲单元格闪烁。当没有轮次进行且打开动画结束、另一个 `/context` 打开、会话切换，或它离开重绘窗口时，报告定格。减弱动效时只绘制定格后的报告 |
 | `/todos` | 在独立屏幕上打开 todos 页面：共享任务及其负责人与子任务，以及本 agent 的 todo 列表，每项标为 delivered、in progress、stuck、deferred 或 pending；`Enter` 打开任务负责人的会话，`Esc` 关闭 |
@@ -308,7 +310,7 @@ runner 等待完整应用就绪（`ctx.get('loader')?.await()`），并在核心
 
 ### 基于 base 的 patch 面
 
-该 patch 叠加在 `dsh-base` 之上：在 base 的 `system-prompt` 行上设置编码 persona 前缀，继承 base 的工具执行器与 PTC 运行时，挂载由终端应答其问题的模型侧 `ask_user_question` 工具，挂载浏览器所组合的同一批 `@` 引用解析器（`file-reference-local`、`session-reference`）与 `present` 交付物工具，加入 `/outline` 与 `/status` 背后的 `session-turn-outline` 与 `session-stats` 投影行，并挂载启动提供方与 runner。base 的 agent 平面行（bash、文件系统、技能、目标、压缩、子 agent）保持启用，因为终端在进程范围内组合其 Agent。
+该 patch 叠加在 `dsh-base` 之上：在 base 的 `system-prompt` 行上设置编码 persona 前缀，继承 base 的工具执行器与 PTC 运行时，启用以标准模式为默认的 agent 预设注册表，并在独立的预设 patch 中声明标准与聊天模式。标准模式是在现有全局 TUI 组合之上的空修订；聊天模式在隔离修订中挂载 persona、latest-reminder、网页工具、压缩与执行器限制。该 patch 还挂载由终端应答其问题的模型侧 `ask_user_question` 工具，挂载浏览器所组合的同一批 `@` 引用解析器（`file-reference-local`、`session-reference`）与 `present` 交付物工具，加入 `/outline` 与 `/status` 背后的 `session-turn-outline` 与 `session-stats` 投影行，挂载 `/import-chat` 背后的 `workspace`、`deepseek-chat-import` 与 `tui-chat-import` 行——本组合不挂载 Host、Remote 或 HTTP 服务器，因此导入器的浏览器路由不存在——并挂载启动提供方与 runner。base 的 agent 平面行（bash、文件系统、技能、目标、压缩、子 agent）保持启用，因为标准模式在进程范围内组合其 Agent。
 
 ### 源码地图
 
@@ -320,11 +322,15 @@ runner 等待完整应用就绪（`ctx.get('loader')?.await()`），并在核心
 | [`src/app.ts`](src/app.ts) | 终端应用：布局、按键路由、命令、会话绑定、接缝、日志与流的折叠、编辑器上方的 activity board、停止与退出的装填、退出所停止工作的清点、它挂载的临时提示行、阅读器所依托的终端交接，以及提交时解析的 `!` / `!!` |
 | [`src/keys.ts`](src/keys.ts) | 按键模型：各焦点区域、一次按键在每个区域中的含义、它们逐级收缩的按键提示、进入用的按键、`/help` 的各行，以及交接窗口 |
 | [`src/sessions.ts`](src/sessions.ts) | `/resume` 与 `/sessions` 共用的持久化会话列表及选择器行；标题来自实时或缓存的 title 投影 |
+| [`src/workspace.ts`](src/workspace.ts) | 终端会话的工作区成员资格：为会话记录目录查找或创建注册表记录，并在创建或恢复会话时附加该会话 |
 | [`src/effort.ts`](src/effort.ts) | `/model`、`/effort` 与编辑器 `Shift+Tab` 共用的推理强度名称及选择器行，以及状态栏、`/model` 中当前生效的行与默认模型保存通知所绘制的 `effort <id>` 标签 |
 | [`src/permission.ts`](src/permission.ts) | `/permission` 的权限预设名称及选择器行 |
+| [`src/preset.ts`](src/preset.ts) | agent 预设名册行，以及 `/preset` 调用注册表在轮次前选择操作的逻辑 |
+| [`src/chat-policy.ts`](src/chat-policy.ts) | 聊天预设在执行器上强制仅网页工具的掩码，覆盖继承、自身、后代与之后注册的工具 |
 | [`src/search-route.ts`](src/search-route.ts) | `/search` 背后的网页搜索路由及 `web-search-deepseek` 设置写入 |
 | [`src/attach.ts`](src/attach.ts) | `/attach`：本地文件经附件存储成为图片或文件块 |
 | [`src/export.ts`](src/export.ts) | `/export`：通过导出包的归档辅助函数写出会话日志 ZIP |
+| [`src/chat-import.ts`](src/chat-import.ts) | `/import-chat`：打开 DeepSeek 会话导出 ZIP 的本地文件命令，报告工作区导入写入、跳过以及因导入上限而未纳入的内容 |
 | [`src/blocks.ts`](src/blocks.ts) | 对话记录组件：用户提示、用户 shell 运行、assistant 回复、工具卡片、系统提示词与注入上下文、通知；可导航的块暴露其各小节并绘制焦点标记条，可折叠的块则承载两个折叠键共用的那条标记。每个块保留上次画出的行，回复还保留上次 Markdown 解析所着色的代码围栏，并只对最后一个已关闭围栏之后仍打开的尾部重新词法分析，因此已稳定的对话记录每帧只花每块一次键比较，一次流式增量也只为发生变化的那个围栏着色 |
 | [`src/context.ts`](src/context.ts) | 把已记录的系统提示词与注入的用户消息投影为对话记录小节 |
 | [`src/context-usage.ts`](src/context-usage.ts) | `/context` 报告：把测量的 surface 节点归入各类别与热区、单元格网格与图例，以及带动画的块 |
@@ -370,6 +376,8 @@ runner 等待完整应用就绪（`ctx.get('loader')?.await()`），并在核心
 | [`src/work-tree.ts`](src/work-tree.ts) | 以树表示的分工：共享任务及其负责人与负责人的 todo、本 agent 自己的分支、五种状态及其原因，以及从日志读取的任务修订 |
 | [`src/todos-page.ts`](src/todos-page.ts) | todos 页面：树栏与详情栏、它们的堆叠布局、按键，以及出现、展开与状态变化的动效 |
 | [`cordis.patch.yml`](cordis.patch.yml) | 基于 `dsh-base` 的终端 patch |
+| [`presets/standard.patch.yml`](presets/standard.patch.yml) | 在现有全局 TUI 组合之上的标准预设声明 |
+| [`presets/chat.patch.yml`](presets/chat.patch.yml) | 聊天预设声明：DeepSeek persona、latest-reminder、网页工具、压缩与仅网页执行器策略 |
 | — | 不发布运行时不变量伴随模块；应用只在一个 Agent 上注册监听器，不持有其他观察者可能与之矛盾的可变关系。 |
 | [`tests/app.spec.ts`](tests/app.spec.ts) | 基于伪终端的渲染、按键、命令、停止与退出的装填、编辑器上方的 follow-ups 行、activity board 与两个接缝 |
 | [`tests/background.spec.ts`](tests/background.spec.ts) | 基于真实工具运行时、作业注册表与作业工具的 `Ctrl+B`：旋转指示提示、被移走的结果与卡片、作业行、`/jobs` 输出与 `Ctrl+K`、完成通知、拒绝、失败与轮次停止 |
@@ -408,8 +416,10 @@ runner 等待完整应用就绪（`ctx.get('loader')?.await()`），并在核心
 | [`tests/compaction.spec.ts`](tests/compaction.spec.ts) | 基于真实会话追加的压缩说明：被替换与保留的节点、多次压缩、失败，以及格式化后的各行 |
 | [`tests/compaction-app.spec.ts`](tests/compaction-app.spec.ts) | 终端中的 `/compact`：旋转指示、`Esc`、排队的提示、被拒绝的切换、取代结果的压缩块，以及从重放日志绘出的压缩块 |
 | [`tests/command-attachments-app.spec.ts`](tests/command-attachments-app.spec.ts) | 暂存附件与共享命令：`/plan` 与 `/goal` 的顺序和编码字节、拒绝附件的命令、错误、`Esc` 与退出、准入期间新增、被拒绝的清除、提示、切换与视图、图片数量与字节上限，以及 `/permission` 与 `/sandbox` 保留暂存行 |
+| [`tests/chat-import.spec.ts`](tests/chat-import.spec.ts) | `/import-chat` 命令：把选定的压缩包导入会话所在工作区并报告被跳过的会话，以及缺少路径、压缩包、目录上下文或工作区与导入失败的情形 |
 | [`tests/sessions.spec.ts`](tests/sessions.spec.ts) | 会话选择器列表：最新在前、实时或缓存标题、隐藏子 agent |
 | [`tests/index.spec.ts`](tests/index.spec.ts) | 创建、恢复分页、恢复时的模型组装、fork 切割、会话切换、退出流程与失败报告 |
+| [`tests/preset-loader.spec.ts`](tests/preset-loader.spec.ts) | 标准与聊天预设的真实 Loader 组合、直接执行拒绝，以及记录预设的恢复与 fork |
 | [`tests/quit.spec.ts`](tests/quit.spec.ts) | 退出顺序、时间预算、强制退出、被隔离的步骤失败、进度通知，以及每种结果映射出的输出行与退出码 |
 | [`tests/startup.spec.ts`](tests/startup.spec.ts) | 基于真实 Loader 配置树的命令行解析 |
 | [`tests/shortcuts.spec.ts`](tests/shortcuts.spec.ts) | 空输入与草稿中的 `?`、任一区域的 `Ctrl+T`、根会话上的 `Ctrl+P`，以及 `Ctrl+L` 重绘 |
@@ -535,6 +545,7 @@ Before each tool call, say in one short sentence what you are doing and why it s
 - **todos 页面只读取存活的 teammate**——teammate 的 todo 列表从其存活的 Agent 读取，因此 `/resume` 之后，负责人未在运行的进行中任务显示为 stuck 且没有子任务，直到继续该 teammate；已交付的任务不保留子任务，因为没有任何记录按任务保存负责人的列表；被交还或重新打开的任务只在 lead 的视图中显示为 deferred，因为只有它的日志保存任务修订。
 - **审批为一次性**——提示只提供允许一次或拒绝，与审批接缝的词汇一致；没有记忆的授权。
 - **仅浏览器的页面留在浏览器**——workspace 与目录选择器、在应用中打开的链接、轨迹账本与逐条消息的点赞/点踩没有终端对应物；`/settings`、`/plugins`、`/subagents`、`/outline` 与共享的 `/feedback` 以文本覆盖其事实，子 agent 的对话记录在子 agent 视图中阅读。
+- **会话导入读取本地导出文件**——`/import-chat` 导入已在本机上的 `deepseek_data-*.zip` 文件，从不请求 DeepSeek 导出，因此浏览器“导入 DeepSeek 会话”对话框中的账号来源、文件选择器与进度条在终端没有对应物（[指南](../../../docs/user/guide/deepseek-chat-import.zh.md)）。
 - **交付物只列名、不打开**——`/deliverables` 列出交付路径，`/changes` 显示逐行对比；浏览器会预览这些文件。
 - **历史由终端回滚区持有**——键盘可以走遍对话记录的每个块与每个部分，工具卡片与上下文块可以折叠，阅读器的 `/` 过滤可以收窄本会话的各轮次；搜索一个轮次的文本以及其他会话的历史，属于浏览器表层。
 - **滚走的聚焦块只在检视面板中被标记**——pi-tui 只对它写出的上一帧的最后 `rows` 行做差分重绘，要改动其上方的内容就得清空终端回滚区，因此更靠前的块得不到标记条，检视面板标题写出 `off screen`，其边框转为暗色，在它上面按 `Space` 会打开阅读器而不是重写它；`Ctrl+O` 是唯一仍会重写那些行的按键，在高于终端的对话记录上它会让 pi-tui 整屏重绘。

@@ -20,6 +20,8 @@ import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { launchedThroughSsh, launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { SessionLogOffset, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-query'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 // Empty type imports carry the loader Context merge for the settlement await
 // and the cmdline Context merge for the appExit host value.
 import type {} from '@deepseek-ai/cordis-plugin-loader'
@@ -35,6 +37,7 @@ import { createPalette } from './style.ts'
 import { internals, type TuiHost } from './internals.ts'
 import { TOAST_MS } from './toast.ts'
 import { describeFailure } from './transcript.ts'
+import { attachSessionToWorkspace } from './workspace.ts'
 
 /** Stable Cordis plugin name. */
 export const name = 'tui-app'
@@ -258,7 +261,7 @@ async function observeBoundHistory(ctx: Context, id: SessionId): Promise<readonl
   const query = ctx.get('sessionQuery')
   if (query === undefined) throw new Error('tui-app: resuming a session needs a composed session query engine')
   using observation = await query.observeSession(id, { projectionMode: 'none' })
-  return observation.events
+  return await observation.data.readEvents(SessionLogOffset(0), SessionLogOffset(observation.cursor + 1))
 }
 
 /** The injected core services, read together after settlement. */
@@ -294,21 +297,24 @@ async function forkSeed(
   ctx: Context,
   id: SessionId,
   turn: number | undefined,
-): Promise<{ seed: SessionEvent[]; sharedEndSeq: SessionLogOffset }> {
+): Promise<{ seed: SessionEvent[]; sharedEndSeq: SessionLogOffset; cwd: string | undefined }> {
   const query = ctx.get('sessionQuery')
   if (query === undefined) throw new Error('forking a session needs a composed session query engine')
   using source = await query.observeSession(id)
-  const boundary = source.events.findLast(event => event.type === 'turn/end' && (turn === undefined || event.data.turn === turn))
+  // The observation cut is `[0, cursor]`, so the read must end after the captured cursor.
+  const events = await source.data.readEvents(SessionLogOffset(0), SessionLogOffset(source.cursor + 1))
+  const boundary = events.findLast(event => event.type === 'turn/end' && (turn === undefined || event.data.turn === turn))
   if (boundary === undefined) {
     throw new Error(turn === undefined
       ? `session ${id} has no completed turn to fork from`
       : `session ${id} has no completed turn ${String(turn)} to fork from`)
   }
   let cut = boundary.seq + 1
-  while (cut < source.events.length && source.events[cut]?.type !== 'turn/start') cut += 1
+  while (cut < events.length && events[cut]?.type !== 'turn/start') cut += 1
   return {
-    seed: source.events.slice(0, cut),
+    seed: events.slice(0, cut),
     sharedEndSeq: sharedPrefixEnd(SessionLogOffset(cut), source.persistedEventCount),
+    cwd: source.header.cwd,
   }
 }
 
@@ -326,6 +332,18 @@ function agentOptionsFor(selection: ModelSelection): AgentOptions {
 }
 
 /**
+ * Read the latest preset selection carried by a fork or side-agent seed.
+ * @param seed - inherited events in log order.
+ * @param created - creation-time preset of the source Session, if recorded.
+ * @returns the latest recorded preset, or undefined when the seed records none.
+ */
+function seedPreset(seed: readonly SessionEvent[], created?: string): string | undefined {
+  let preset = created ?? null
+  for (const event of seed) preset = agentPresetProjectionDefinition.apply(preset, event)
+  return preset ?? undefined
+}
+
+/**
  * The terminal's session host over the core Agent registry. Every Agent gets
  * the model-switch notice installed, so `/model` writes the durable selection
  * through `agent.model` and the notice names the new route on the next
@@ -339,34 +357,56 @@ function agentOptionsFor(selection: ModelSelection): AgentOptions {
  * @param btw - the tools a `/btw` side agent may call.
  * @returns the host.
  */
-function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: Pick<Config, 'btwTools' | 'btwSandboxedTools'>): SessionHost {
+export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: Pick<Config, 'btwTools' | 'btwSandboxedTools'>): SessionHost {
   const { agents, defaultModel } = core
+  const presets = ctx.get('agentPresets')
   // `/model` writes the durable selection through `agent.model`; the Agent
   // scope only needs the pre-step notice that names a changed route.
-  const agentSetup: AgentSetup = (agentCtx) => { installModelSelection(agentCtx) }
+  const agentSetup: AgentSetup = async (agentCtx, agent) => {
+    if (presets !== undefined) {
+      const recorded = presets.presetForSession(agent.session)
+      await presets.mount(agentCtx, recorded ?? undefined)
+    }
+    installModelSelection(agentCtx)
+  }
   const bind = async (
     open: (setup: AgentSetup) => ReturnType<typeof agents.create>,
     history: readonly SessionEvent[],
+    sessionCwd: string,
   ): Promise<BoundSession> => {
     const handle = await open(agentSetup)
     await handle.agent.whenIdle()
+    try {
+      await attachSessionToWorkspace(ctx, handle.agent.id, sessionCwd)
+    } catch (error: unknown) {
+      await handle.dispose()
+      throw error
+    }
     return { agent: handle.agent, history, dispose: () => handle.dispose() }
   }
   const create = (
     seed: SessionEvent[] | undefined,
     fork: { parent: SessionId; sharedEndSeq: SessionLogOffset } | undefined,
     initialSelection?: ModelSelection,
+    cwdOverride?: string,
   ): Promise<BoundSession> => bind((setup) => {
     const model = initialSelection ?? defaultModel.currentSelection()
+    const sessionCwd = cwdOverride ?? cwd
+    const source = fork === undefined ? undefined : agents.get(fork.parent)
+    const agentPreset = seed === undefined ? presets?.defaultId : seedPreset(seed, source?.session.header.agentPreset)
     return agents.create({
       sessionId: brandString<SessionId>(`session-${randomUUID()}`),
       ...seed === undefined ? {} : { seed, inheritedEventCount: SessionLogOffset(seed.length) },
       ...fork === undefined ? {} : { parentSource: { sessionId: fork.parent, endSeq: fork.sharedEndSeq } },
-      meta: { cwd, ...fork === undefined ? {} : { parentSession: fork.parent, isSeeded: true } },
+      meta: {
+        cwd: sessionCwd,
+        ...agentPreset === undefined ? {} : { agentPreset },
+        ...fork === undefined ? {} : { parentSession: fork.parent, isSeeded: true },
+      },
       agentOptions: agentOptionsFor(model),
       setup,
     })
-  }, seed ?? [])
+  }, seed ?? [], cwdOverride ?? cwd)
   const resume = async (id: SessionId): Promise<BoundSession> => {
     const launch = defaultModel.currentSelection()
     const handle = await agents.resume({
@@ -375,6 +415,14 @@ function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: Pick<Co
       setup: agentSetup,
     })
     await handle.agent.whenIdle()
+    if (handle.agent.session.header.cwd !== undefined) {
+      try {
+        await attachSessionToWorkspace(ctx, handle.agent.id, handle.agent.session.header.cwd)
+      } catch (error: unknown) {
+        await handle.dispose()
+        throw error
+      }
+    }
     return {
       agent: handle.agent,
       history: await observeBoundHistory(ctx, id),
@@ -385,8 +433,8 @@ function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: Pick<Co
     create: selection => create(undefined, undefined, selection),
     resume,
     fork: async (id, turn) => {
-      const { seed, sharedEndSeq } = await forkSeed(ctx, id, turn)
-      return create(seed, { parent: id, sharedEndSeq })
+      const { seed, sharedEndSeq, cwd: sourceCwd } = await forkSeed(ctx, id, turn)
+      return create(seed, { parent: id, sharedEndSeq }, undefined, sourceCwd)
     },
     aside: async (parent) => {
       const session = parent.agent.session
@@ -396,18 +444,19 @@ function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: Pick<Co
       let persistedEventCount: SessionLogOffset | undefined
       {
         using observed = await query.observeSession(session.id, { projectionMode: 'none' })
-        events = observed.events
+        events = await observed.data.readEvents(SessionLogOffset(0), SessionLogOffset(observed.cursor + 1))
         persistedEventCount = observed.persistedEventCount
       }
       const { seed, inheritedEventCount, sharedEndSeq } = btwSeed(events, persistedEventCount)
       const model = parent.agent.model.current() ?? defaultModel.currentSelection()
-      const aside = await bind((setup) => {
+      const agentPreset = presets?.composedPreset(parent.agent.ctx) ?? seedPreset(seed, session.header.agentPreset)
+      // The side agent starts in the directory the working session works in now.
+      /* v8 ignore next -- TUI sessions record cwd on create; process cwd is the fallback when a header omitted it */
+      const workdir = ctx.get('workingDirectory')?.get(session) ?? session.header.cwd ?? cwd
+      const aside = await bind(() => {
         // No parent Agent and no subagent catalog entry: the working Agent
         // neither owns nor lists the side agent, and the side agent is not
         // its continuable child, so it cannot message it.
-        // The side agent starts in the directory the working session works in now.
-        /* v8 ignore next -- TUI sessions record cwd on create; process cwd is the fallback when a header omitted it */
-        const workdir = ctx.get('workingDirectory')?.get(session) ?? session.header.cwd ?? cwd
         return agents.create({
           sessionId: brandString<SessionId>(`session-${randomUUID()}`),
           ...seed.length === 0 ? {} : {
@@ -415,14 +464,21 @@ function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: Pick<Co
             inheritedEventCount,
             parentSource: { sessionId: session.id, endSeq: sharedEndSeq },
           },
-          meta: { cwd: workdir, parentSession: session.id, isSeeded: seed.length > 0, origin: 'subagent' },
+          meta: {
+            cwd: workdir,
+            parentSession: session.id,
+            isSeeded: seed.length > 0,
+            origin: 'subagent',
+            ...agentPreset === undefined ? {} : { agentPreset },
+          },
           agentOptions: agentOptionsFor(model),
-          setup: async (agentCtx, agent) => {
-            await setup(agentCtx, agent)
+          setup: (agentCtx, agent) => {
+            if (presets !== undefined) presets.composeFrom(agentCtx, parent.agent.ctx)
+            installModelSelection(agentCtx)
             restrictBtwAgent(agentCtx, agent, btw)
           },
         })
-      }, [])
+      }, [], workdir)
       // The seed's inbox splices carry the parent's queued prompts and context,
       // which the parent's own Agent claims. Left pending here, the side agent's
       // first turn would claim them ahead of the user's question.

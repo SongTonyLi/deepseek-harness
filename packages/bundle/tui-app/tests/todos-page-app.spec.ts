@@ -30,7 +30,7 @@ function closed(test: Bench): boolean {
 /** A projection registry that serves each session its own todo list. */
 function todosBySession(lists: Map<string, TodoItem[]>): NonNullable<Exclude<Parameters<typeof bench>[0], undefined>['projections']> {
   return {
-    snapshot: (session: Session) => ({ asOfSeq: 1, values: { todos: lists.get(session.id) ?? null } }),
+    getProjections: (session: Session) => ({ asOfSeq: 1, values: { todos: lists.get(session.id) ?? null } }),
     onChanged: () => () => {},
   }
 }

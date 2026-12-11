@@ -544,11 +544,18 @@ describe('normalizeSessionLog', () => {
       time: 5,
       data: { operation: 'create', createdAt: 123, updatedAt: 124 },
     })
-    const tool = JSON.stringify({ type: 'tool/result', seq: 3, time: 6, data: { createdAt: 125 } })
-    const goalWithoutClocks = JSON.stringify({ type: 'goal/change', seq: 4, time: 7, data: { operation: 'resume' } })
-    const out = normalizeSessionLog(`${header({})}\n${goal}\n${tool}\n${goalWithoutClocks}\n`, ctx)
+    const cleared = JSON.stringify({
+      type: 'goal/change',
+      seq: 3,
+      time: 6,
+      data: { operation: 'clear', clearedAt: 126 },
+    })
+    const tool = JSON.stringify({ type: 'tool/result', seq: 4, time: 7, data: { createdAt: 125, clearedAt: 127 } })
+    const goalWithoutClocks = JSON.stringify({ type: 'goal/change', seq: 5, time: 8, data: { operation: 'resume' } })
+    const out = normalizeSessionLog(`${header({})}\n${goal}\n${cleared}\n${tool}\n${goalWithoutClocks}\n`, ctx)
     expect(out).toContain('"operation":"create","createdAt":0,"updatedAt":0')
-    expect(out).toContain('"createdAt":125')
+    expect(out).toContain('"operation":"clear","clearedAt":0')
+    expect(out).toContain('"createdAt":125,"clearedAt":127')
     expect(out).toContain('"operation":"resume"')
   })
 
@@ -572,7 +579,7 @@ describe('normalizeSessionLog', () => {
     expect(normalized[6]?.data).toEqual({ startedAt: 300, finishedAt: 400 })
   })
 
-  it('normalizes subagent catalog child creation clocks', () => {
+  it('normalizes subagent catalog and sidechat forked child creation clocks', () => {
     const catalog = JSON.stringify({
       type: 'subagent/catalog',
       seq: 2,
@@ -584,8 +591,107 @@ describe('normalizeSessionLog', () => {
         mode: 'one-shot',
       },
     })
-    const out = normalizeSessionLog(`${header({})}\n${catalog}\n`, ctx)
-    expect(out).toContain('"childCreatedAt":0')
+    const sidechat = JSON.stringify({
+      type: 'plugin:client-ui-sidechat/forked',
+      seq: 3,
+      time: 6,
+      ignorable: true,
+      data: {
+        sourceId: 'parent',
+        childId: 'side-child',
+        childCreatedAt: 456,
+      },
+    })
+    const out = normalizeSessionLog(`${header({})}\n${catalog}\n${sidechat}\n`, ctx)
+    expect(out.match(/"childCreatedAt":0/g)).toHaveLength(2)
+  })
+
+  const reminderLine = '2026-01-02,Friday,,Web,English'
+  const reminderRecord = (content: unknown, sections: unknown) => JSON.stringify({
+    type: 'user/message',
+    seq: 2,
+    time: 5,
+    data: {
+      content,
+      source: { kind: 'latest-reminder', form: 'snapshot', sections },
+    },
+  })
+
+  it('tokenizes the date, weekday, and language of a latest-reminder message and its source section', () => {
+    const raw = reminderRecord(
+      [{ type: 'text', text: `<system-reminder>\n${reminderLine}\n</system-reminder>` }],
+      [{ name: 'latest-reminder', text: reminderLine }],
+    )
+    const out = normalizeSessionLog(`${header({})}\n${raw}\n`, ctx)
+    const data = (JSON.parse(out.trimEnd().split('\n')[1] ?? '{}') as {
+      data: { content: { text: string }[]; source: { sections: { text: string }[] } }
+    }).data
+    expect(data.content[0]?.text)
+      .toBe('<system-reminder>\n{{reminderDate}},{{reminderWeekday}},,Web,{{reminderLanguage}}\n</system-reminder>')
+    expect(data.source.sections[0]?.text).toBe('{{reminderDate}},{{reminderWeekday}},,Web,{{reminderLanguage}}')
+    expect(out).not.toContain('2026-01-02')
+    expect(out).not.toContain('Friday')
+    expect(normalizeSessionLog(out, ctx)).toBe(out)
+  })
+
+  it('leaves an already-tokenized latest-reminder message unchanged', () => {
+    const tokenized = JSON.stringify({
+      type: 'user/message',
+      data: {
+        content: [{ type: 'text', text: '<system-reminder>\n{{reminderDate}},{{reminderWeekday}},,Web,{{reminderLanguage}}\n</system-reminder>' }],
+        source: {
+          kind: 'latest-reminder',
+          form: 'snapshot',
+          sections: [{ name: 'latest-reminder', text: '{{reminderDate}},{{reminderWeekday}},,Web,{{reminderLanguage}}' }],
+        },
+        role: 'user',
+        id: '{{message:4}}',
+      },
+      surfaceOp: 'append',
+    })
+    const out = normalizeSessionLog(`${header({})}\n${tokenized}\n`, ctx)
+    expect(JSON.parse(out.trimEnd().split('\n')[1] ?? '{}')).toEqual(JSON.parse(tokenized))
+  })
+
+  it('tokenizes only user messages whose source kind is latest-reminder', () => {
+    const timeContext = JSON.stringify({
+      type: 'user/message',
+      seq: 2,
+      time: 5,
+      data: { content: [{ type: 'text', text: reminderLine }], source: { kind: 'time-context' } },
+    })
+    const assistant = JSON.stringify({
+      type: 'assistant/message',
+      seq: 3,
+      time: 6,
+      data: { content: [{ type: 'text', text: reminderLine }], source: { kind: 'latest-reminder' } },
+    })
+    const out = normalizeSessionLog(`${header({})}\n${timeContext}\n${assistant}\n`, ctx)
+    expect(out.match(new RegExp(reminderLine, 'g'))).toHaveLength(2)
+  })
+
+  it('handles latest-reminder records without text blocks or sections', () => {
+    const malformed = [
+      { type: 'user/message', seq: 2, time: 5, data: null },
+      { type: 'user/message', seq: 3, time: 6, data: 'reminder' },
+      { type: 'user/message', seq: 4, time: 7, data: { content: [] } },
+      { type: 'user/message', seq: 5, time: 8, data: { content: [], source: null } },
+      { type: 'user/message', seq: 6, time: 9, data: { content: [], source: 'latest-reminder' } },
+      { type: 'user/message', seq: 7, time: 10, data: { source: { kind: 'latest-reminder' } } },
+      {
+        type: 'user/message',
+        seq: 8,
+        time: 11,
+        data: {
+          content: [null, 'reminder', { type: 'image', data: 'AAAA' }],
+          source: { kind: 'latest-reminder', sections: [null, 'reminder', { name: 'latest-reminder' }] },
+        },
+      },
+    ].map(record => JSON.stringify(record)).join('\n')
+    const out = normalizeSessionLog(`${header({})}\n${malformed}\n`, ctx)
+    expect(out.trimEnd().split('\n')).toHaveLength(8)
+    expect(out).toContain('"source":"latest-reminder"')
+    expect(out).toContain('"data":"AAAA"')
   })
 
   it('handles complete envelopes when optional normalized fields are absent', () => {

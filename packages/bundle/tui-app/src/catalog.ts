@@ -12,7 +12,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { pluginFiberPhase } from './plugin-phase.ts'
 import type { BundleInfo, ChangeResult, PluginManager } from '@deepseek-ai/dsh-plugin-manager'
-import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-session-title/types'
@@ -273,7 +273,8 @@ export async function subagentDetail(ctx: Context, choice: SubagentChoice, signa
     const title = values?.title
     if (title !== undefined && title !== null) rows.push(`title: ${title}`)
     rows.push(...foldDetailRows(values?.turnOutline ?? [], outlineRows, 'turn'))
-    rows.push(...foldDetailRows(presentedPaths(observation.events), path => [`presented: ${path}`], 'file'))
+    const presented = await observation.data.readEvents(SessionLogOffset(0), SessionLogOffset(observation.cursor + 1))
+    rows.push(...foldDetailRows(presentedPaths(presented), path => [`presented: ${path}`], 'file'))
     return rows
   } catch (error: unknown) {
     return [`cannot read ${choice.id}: ${describeFailure(error)}`]
@@ -320,7 +321,8 @@ export async function listDeliverables(ctx: Context, sessionId: SessionId, signa
   if (query === undefined) throw new Error('the session query engine is not mounted in this profile')
   using observation = await query.observeSession(sessionId, { signal, projectionMode: 'none' })
   const turns = new Map<number, PresentedFile[]>()
-  for (const event of observation.events) {
+  const events = await observation.data.readEvents(SessionLogOffset(0), SessionLogOffset(observation.cursor + 1))
+  for (const event of events) {
     if (event.type !== 'deliverables/presented') continue
     const files = turns.get(event.data.turn) ?? []
     files.push(...event.data.files)
@@ -348,7 +350,7 @@ export async function listDeliverables(ctx: Context, sessionId: SessionId, signa
 export function sessionOutline(ctx: Context, session: Session): string[] {
   const projections = ctx.get('sessionProjections')
   if (projections === undefined) throw new Error('session projections are not mounted in this profile')
-  const outline = projections.snapshot(session, ['turnOutline']).values.turnOutline
+  const outline = projections.getProjections(session, ['turnOutline']).values.turnOutline
   if (outline === undefined) throw new Error('the turnOutline projection is not registered in this profile')
   return outline.flatMap(outlineRows)
 }
@@ -409,7 +411,8 @@ export async function listTurnChanges(
   let announced: { seq: number; turn: number } | undefined
   // The latest announcement of a turn replaces its earlier ones, so the last
   // matching event is the one whose summary the Host still serves.
-  for (const event of observation.events) {
+  const events = await observation.data.readEvents(SessionLogOffset(0), SessionLogOffset(observation.cursor + 1))
+  for (const event of events) {
     if (event.type !== 'workspace/changes') continue
     if (turn !== undefined && event.data.turn !== turn) continue
     announced = { seq: event.seq, turn: event.data.turn }

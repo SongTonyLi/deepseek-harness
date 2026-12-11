@@ -35,7 +35,7 @@ const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 6
 async function setup(options: { code?: BuiltinLlmFailureCode; service?: boolean; child?: boolean } = {}) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const adapter = new Adapter(options.code ?? 'SERVER')
   ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
   if (options.service !== false) await ctx.plugin(SessionContinuation)

@@ -472,7 +472,7 @@ describe('Esc and the running turn', () => {
       running: true,
       subagents: () => Promise.resolve([CHILD]),
       projections: {
-        snapshot: () => ({ asOfSeq: 1, values: { todos: [{ content: 'read the spec', status: 'pending' }] } }),
+        getProjections: () => ({ asOfSeq: 1, values: { todos: [{ content: 'read the spec', status: 'pending' }] } }),
         onChanged: () => () => {},
       },
     })

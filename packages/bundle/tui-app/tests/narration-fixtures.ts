@@ -59,7 +59,7 @@ export function terminalConfig(): Config {
 export async function spawnChild(ctx: Context, parent: Agent, id: string): Promise<Agent> {
   const handle = await ctx.agents.create({
     sessionId: brandString<SessionId>(id),
-    meta: childSessionMeta(parent, 1, false),
+    meta: childSessionMeta(parent, 1),
     agentOptions: { subagentDepth: 1 },
     setup: childCtx => applyChildComposition(childCtx, parent, {}),
   })

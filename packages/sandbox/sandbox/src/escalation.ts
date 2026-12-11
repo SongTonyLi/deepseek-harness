@@ -183,9 +183,9 @@ export interface EscalationApproval<A = object, C = string> {
   signal?: AbortSignal
 }
 
-/** The execution environment an escalated call runs in, as the approval prompt names it. */
-export interface EscalationEnvironment {
-  /** The environment's display name. */
+/** The execution host an escalated call runs on, as the approval prompt names it. */
+export interface EscalationHost {
+  /** The host's display name. */
   readonly name: string
   /** The absolute directory on that machine the call runs in. */
   readonly directory: string
@@ -204,10 +204,10 @@ export interface EscalationRequest {
   /** Localized sentence appended to the approval prompt, such as where the escalated call runs. */
   note?: EscalationNote
   /**
-   * The execution environment the call runs in, which the prompt and the audit reason name; absent for a call on this
+   * The execution host the call runs on, which the prompt and the audit reason name; absent for a call on this
    * host. The approval is asked on this host either way, before the call reaches that machine.
    */
-  environment?: EscalationEnvironment
+  host?: EscalationHost
 }
 
 /**
@@ -223,7 +223,7 @@ export interface EscalationRequest {
  * @returns the granted mode, consumed by the one call that asked.
  */
 export async function approveEscalation<A, C>(request: EscalationRequest, approval: EscalationApproval<A, C>): Promise<SandboxMode> {
-  const { requestedMode: mode, effectiveMode, justification, subject, note, environment } = request
+  const { requestedMode: mode, effectiveMode, justification, subject, note, host } = request
   if (mode === effectiveMode || (WIDER_MODES[mode] ?? []).includes(effectiveMode)) return effectiveMode
   // Widening is an EXECUTION check against the call's effective mode —
   // deliberately not a schema constraint (the enum is the closed target
@@ -249,7 +249,7 @@ export async function approveEscalation<A, C>(request: EscalationRequest, approv
   // Self-contained for the audit trail: approval/asked stores this reason,
   // and the target mode is part of the grant's identity.
   let reason = `escalate sandbox to ${mode}`
-  if (environment !== undefined) reason += ` on ${environment.name} in ${environment.directory}`
+  if (host !== undefined) reason += ` on ${host.name} in ${host.directory}`
   reason += `: ${justification}`
   if (note !== undefined) reason += ` (${note.en})`
   const outcome = await approval.approver.request({
@@ -257,7 +257,7 @@ export async function approveEscalation<A, C>(request: EscalationRequest, approv
     toolName: approval.toolName,
     callId: approval.callId,
     reason,
-    displayReason: escalationDisplayReason(mode, justification, environment, note),
+    displayReason: escalationDisplayReason(mode, justification, host, note),
     ...approval.signal ? { signal: approval.signal } : {},
   })
   switch (outcome) {

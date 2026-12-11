@@ -91,7 +91,7 @@ describe('restrictBtwAgent', () => {
     const registered = new Set(services.tools)
     const tools = {
       get: (name: string) => registered.has(name) ? {} : undefined,
-      restrict: (filter: unknown) => { restrictions.push(filter) },
+      restrict: (filter: unknown, options?: unknown) => { restrictions.push([filter, options]) },
     }
     const services_: Record<string, unknown> = {
       ...services.tools === undefined ? {} : { tools },
@@ -111,19 +111,19 @@ describe('restrictBtwAgent', () => {
       { type: 'sandbox/mode', data: { mode: 'read-only', source: 'delegation' } },
       { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
     ])
-    expect(restrictions).toEqual([{ allow: ['read', 'grep', 'bash'] }])
+    expect(restrictions).toEqual([[{ allow: ['read', 'grep', 'bash'] }, { includeOwn: true }]])
   })
 
   it('hides command tools when the command executor does not confine', () => {
     const { agentCtx, agent, restrictions } = world({ tools: ['read', 'bash'], confined: false })
     restrictBtwAgent(agentCtx, agent, policy)
-    expect(restrictions).toEqual([{ allow: ['read'] }])
+    expect(restrictions).toEqual([[{ allow: ['read'] }, { includeOwn: true }]])
   })
 
   it('hides command tools without a command executor and restricts nothing without a tool registry', () => {
     const bare = world({ tools: ['bash'] })
     restrictBtwAgent(bare.agentCtx, bare.agent, policy)
-    expect(bare.restrictions).toEqual([{ allow: [] }])
+    expect(bare.restrictions).toEqual([[{ allow: [] }, { includeOwn: true }]])
     const none = world({})
     restrictBtwAgent(none.agentCtx, none.agent, policy)
     expect(none.restrictions).toEqual([])

@@ -29,6 +29,9 @@
 /deepseek-ai-dsh-util-values/use-this-package/group-members-by-phase:
   en: 220f96c9bdcadd92
   zh: 8644e04689bf9143
+/deepseek-ai-dsh-util-values/use-this-package/read-browser-details-from-a-user-agent:
+  en: 412d355bf8a75dd8
+  zh: 6de03d2b4e3a3902
 /deepseek-ai-dsh-util-values/use-this-package/close-a-discriminated-union:
   en: f21b7bd8040a72eb
   zh: 19548d3e537c0b5b
@@ -36,8 +39,8 @@
   en: b4b4f5bf1f554b97
   zh: 8b01c6f8c0df1df4
 /deepseek-ai-dsh-util-values/understand-the-implementation/source-map:
-  en: dfb764dc19e92ded
-  zh: 757434a79b6f9e86
+  en: a1f581f805f4773b
+  zh: d2094e111dde3240
 /deepseek-ai-dsh-util-values/further-exploration:
   en: 3be59be736dc8e9a
   zh: 4f419cb5db38fd12

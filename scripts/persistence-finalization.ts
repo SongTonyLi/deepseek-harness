@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSON_SCHEMA, load } from 'js-yaml'
+import { persistenceParents, validatePersistenceHistory } from './persistence-changes.ts'
 import type { PersistenceHistory, PersistenceHistoryEntry } from './persistence-changes.ts'
 import type { PersistenceRoot, PersistenceSchemaInventory } from './persistence-schema-model.ts'
 
@@ -43,14 +44,16 @@ function rootMap(roots: readonly PersistenceRoot[]): Record<string, RootIdentity
 
 function recordDigest(entry: PersistenceHistoryEntry): string {
   const record = entry.record
+  const changes = [...record.changes].sort((a, b) => compare(a.root, b.root)).map(change => record.schemaVersion === 1 ? ({
+    root: change.root, previous: change.previous, after: change.after, decision: change.decision,
+  }) : ({ root: change.root, parents: [...persistenceParents(change)].sort((a, b) => compare(a.previous ?? '', b.previous ?? '')),
+    after: change.after }))
   const semantic = { record: { schemaVersion: record.schemaVersion, id: record.id, baseline: record.baseline,
-    changes: [...record.changes].sort((a, b) => compare(a.root, b.root)).map(change => ({
-      root: change.root, previous: change.previous, after: change.after, decision: change.decision,
-    })) }, snapshot: { formatVersion: entry.snapshot.formatVersion,
+    changes }, snapshot: { formatVersion: entry.snapshot.formatVersion,
     roots: [...entry.snapshot.roots].sort((a, b) => compare(a.key, b.key)).map(root => ({
       key: root.key, ...identity(root), schema: root.schema,
     })) } }
-  return createHash('sha256').update('dsh-persistence-finalization-record-v1\n').update(JSON.stringify(semantic)).digest('hex')
+  return createHash('sha256').update(`dsh-persistence-finalization-record-v${record.schemaVersion}\n`).update(JSON.stringify(semantic)).digest('hex')
 }
 
 function writerVersion(roots: readonly PersistenceRoot[]): number {
@@ -140,19 +143,26 @@ export function loadPersistenceFinalization(root: string, history: Pick<Persiste
     if (selected.length === 0 || !selected.some(entry => entry.record.baseline)) throw new Error(`${file}: accepted records must include the persistence baseline`)
     const predecessors = new Set<string>()
     for (const entry of selected) for (const change of entry.record.changes) {
-      if (change.previous !== null) {
-        if (!Object.hasOwn(locked, change.previous)) throw new Error(`${file}: accepted history omits predecessor ${change.previous}`)
-        predecessors.add(JSON.stringify([change.previous, change.root]))
+      for (const parent of persistenceParents(change)) if (parent.previous !== null) {
+        if (!Object.hasOwn(locked, parent.previous)) throw new Error(`${file}: accepted history omits predecessor ${parent.previous}`)
+        const predecessor = entries.get(parent.previous)
+        if (!predecessor?.record.changes.some(item => item.root === change.root)) throw new Error(`${file}: missing predecessor ${parent.previous} for ${change.root}`)
+        predecessors.add(JSON.stringify([parent.previous, change.root]))
       }
     }
     const tips = new Map<string, PersistenceRoot>()
+    const tipRoots = new Set<string>()
     for (const entry of selected) for (const change of entry.record.changes) {
-      if (!predecessors.has(JSON.stringify([entry.record.id, change.root])) && change.after !== null) {
+      if (!predecessors.has(JSON.stringify([entry.record.id, change.root]))) {
+        if (tipRoots.has(change.root)) throw new Error(`${file}: duplicate accepted tips for ${change.root}`)
+        tipRoots.add(change.root)
+        if (change.after === null) continue
         const schema = entry.snapshot.roots.find(root => root.key === change.root)
         if (schema === undefined) throw new Error(`${file}: accepted history omits schema ${change.root}`)
         tips.set(change.root, schema)
       }
     }
+    validatePersistenceHistory(selected)
     const expectedRoots = rootMap([...tips.values()])
     const declaredRoots = object(checkpoint.roots, `${file} roots`)
     if (Object.keys(declaredRoots).length !== tips.size || Object.entries(expectedRoots).some(([key, expected]) => {

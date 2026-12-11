@@ -55,6 +55,10 @@ const snapshot = snapshotJsonValue(input) as JsonValue
 
 `groupByPhase(members, phaseOf, keyOf, entryOf)` 按成员阶段身份的稳定键对成员分组。分组按首个成员的顺序排列，成员保持输入顺序，`entryOf` 为每个成员生成其贡献的条目。阶段身份（例如省略字段对应的 `null`）及其键格式由调用方负责；键相同的阶段身份共享一个分组，该分组报告其首个成员的阶段身份。
 
+### 从 User-Agent 读取浏览器信息
+
+`readBrowserUserAgent(userAgent)` 从传入的 User-Agent 字符串读取浏览器、操作系统和设备信息。`readBrowserModel(model)` 去除型号首尾空白并省略通用占位值。两个函数都会省略输入无法识别的信息。
+
 ### 封闭可辨识联合类型
 
 在封闭可辨识联合类型的 default 分支中使用 `assertNever(value, context?)`。新增变体会让每个穷尽 switch 在 TypeScript 编译时失败；如果某个运行时值逃过了声明类型，该函数会抛出带可选上下文标签的错误。
@@ -74,6 +78,7 @@ JSON 校验器为每个正在遍历的容器保留一个位置，每次读取一
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | JSON 值类型、普通原型识别、校验与快照遍历、结构相等、深度冻结、阶段分组、弱键/强值关联和穷尽联合类型失败 |
+| [`src/browser-user-agent.ts`](src/browser-user-agent.ts) | 解析 User-Agent 标记和过滤浏览器报告的设备型号 |
 | [`src/partial-json.ts`](src/partial-json.ts) | 懒扫描顶层参数，并检测已读取答案的变化 |
 
 </details>

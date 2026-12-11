@@ -1,0 +1,14 @@
+- id: session-persistence-jsonl
+  config:
+    root: !!js "ctx.get('profileContext').cwd + '/.sessions'"
+    compression: none
+- id: session-title-llm
+  disabled: true
+- id: sandbox-apple-container
+  config:
+    backend: local
+    executable: './missing-snapshot-container'
+# One imported Session; the index's next conversation is over the limit.
+- id: deepseek-chat-import
+  config:
+    maxSessions: 1

@@ -21,6 +21,9 @@
       "path": "../../attachment/attachment"
     },
     {
+      "path": "../../account/deepseek-chat-import/tsconfig.host.json"
+    },
+    {
       "path": "../../boot/cmdline"
     },
     {
@@ -40,6 +43,9 @@
     },
     {
       "path": "../../core/agent-default-model"
+    },
+    {
+      "path": "../../preset/agent-preset-registry"
     },
     {
       "path": "../../core/session"
@@ -70,6 +76,12 @@
     },
     {
       "path": "../../interaction/commands"
+    },
+    {
+      "path": "../../context/latest-reminder"
+    },
+    {
+      "path": "../../preset/persona"
     },
     {
       "path": "../../interaction/permission-presets"
@@ -145,6 +157,12 @@
     },
     {
       "path": "../../workflow/tool-workflow"
+    },
+    {
+      "path": "../../web/tool-web"
+    },
+    {
+      "path": "../../workspace/workspace"
     },
     {
       "path": "../../util/brand"

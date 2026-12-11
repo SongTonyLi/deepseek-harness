@@ -2,6 +2,9 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import * as ChatPolicy from '../src/chat-policy.ts'
 import AgentRegistry, {
   AgentModel,
   assembleContextFor,
@@ -14,17 +17,23 @@ import AgentRegistry, {
 import AgentDefaultModelConfig from '@deepseek-ai/dsh-agent-default-model'
 import { createInboxStub, createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ToolWorkflowRunStartData } from '@deepseek-ai/dsh-tool-workflow/types'
 import { SessionLogOffset, type EpochHeader, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import AgentPresetRegistry from '@deepseek-ai/dsh-agent-preset-registry'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { BTW_SANDBOXED_TOOLS, BTW_TOOLS } from '../src/btw.ts'
 import { Config, apply } from '../src/index.ts'
 import { internals } from '../src/internals.ts'
 import { DISABLE_MOUSE, ENABLE_MOUSE } from '../src/pointer.ts'
 import { FakeTerminal, KEY } from './bench.ts'
+import { observedCut } from './observation-stub.ts'
 
 const originalInternals = { ...internals }
 afterEach(() => {
@@ -47,6 +56,36 @@ interface Observed {
   swallowed: number
   /** What the Agent's `whenIdle` waits on; a test sets it after startup, because binding awaits it once. */
   idle: Promise<void> | undefined
+}
+
+/** Mount a real two-preset roster around the runner's scripted Agent factory. */
+async function mountPresetRoster(ctx: Context): Promise<void> {
+  await ctx.plugin(Loader)
+  ctx.loader.builtins.chatPolicy = ChatPolicy
+  await ctx.plugin(ToolRuntime)
+  ctx.tools.setRoot(new NativeToolRegistry())
+  for (const name of ['web_search', 'web_fetch', 'read', 'bash']) {
+    ctx.tools.register(defineTool({
+      name,
+      description: `Fixture ${name}.`,
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: () => Promise.resolve(`ran:${name}`),
+    }))
+  }
+  await ctx.plugin(AgentPresetRegistry, { default: 'standard' })
+  expect(ctx.get('agentPresets')).toBeDefined()
+  for (const id of ['standard', 'chat']) {
+    await ctx.plugin({
+      inject: ['agentPresets'],
+      async* apply(owner: Context) {
+        yield await owner.agentPresets.register({
+          id,
+          plugins: id === 'chat' ? [{ id: 'tui-chat-policy', name: 'cordis:chatPolicy' }] : [],
+        })
+      },
+    })
+  }
 }
 
 /** Mount the real registries around a scripted Agent factory and capture the process effects. */
@@ -113,6 +152,10 @@ async function bench(
       model: agentOptions.model ?? 'test-model',
       ...agentOptions.reasoningEffort === undefined ? {} : { reasoningEffort: agentOptions.reasoningEffort },
     }
+    // The loop makes the Agent itself its scope key; prompt and tool
+    // registrations through agent.ctx must resolve for assemblies and lookups
+    // keyed by that same Agent.
+    const scoped = { ctx: ownerCtx }
     const agent: Agent = {
       id: session.id,
       options: resolvedOptions,
@@ -120,7 +163,7 @@ async function bench(
       model: new AgentModel(() => modelProjection.stateOf(session), session, resolvedOptions),
       inbox,
       status: 'idle',
-      ctx: ownerCtx,
+      get ctx() { return scoped.ctx },
       cancel: () => { observed.cancels += 1; observed.order.push('cancel') },
       runMaintenance: () => Promise.reject(new Error('not used')),
       send: () => {},
@@ -129,9 +172,11 @@ async function bench(
       inject: () => {},
       whenIdle: () => observed.idle ?? Promise.resolve(),
     }
-    await setup?.(ownerCtx, agent)
+    const scope = createScope(ownerCtx, agent)
+    scoped.ctx = scope.ctx
+    await setup?.(scope.ctx, agent)
     ctx.agents.register(agent)
-    return { agent, dispose: () => { observed.order.push('dispose'); return Promise.resolve() } }
+    return { agent, dispose: async () => { observed.order.push('dispose'); await scope.dispose() } }
   }
   ctx.agents.setFactory({
     createAgent(ownerCtx, createOptions) {
@@ -155,8 +200,11 @@ async function bench(
         resumeOptions.resumeSessionId,
         resumeOptions.setup,
         undefined,
-        undefined,
+        options.history,
         resumeOptions.agentOptions,
+        // A resumed Session replays its stored log as its own events, not as
+        // an inherited fork prefix.
+        SessionLogOffset(0),
       )
     },
     createFromData: () => Promise.reject(new Error('not used')),
@@ -183,7 +231,10 @@ async function bench(
         const stored = options.persistedEventCount === undefined
           ? {}
           : { persistedEventCount: SessionLogOffset(options.persistedEventCount) }
-        return Promise.resolve({ events, ...stored, [Symbol.dispose]: () => { observed.order.push('release-observation') } })
+        return Promise.resolve({
+          ...observedCut(events, { header: { id, cwd: process.cwd(), createdAt: 0 }, ...stored }),
+          [Symbol.dispose]: () => { observed.order.push('release-observation') },
+        })
       },
       listSessions: () => Promise.resolve([{ header: { id: 'session-old', createdAt: 1 } }]),
     } as never)
@@ -278,6 +329,59 @@ describe('tui runner', () => {
     expect(observed.order).toEqual(['followup', 'release', 'cancel', 'flush', 'dispose', 'exit:0'])
     expect(observed.err).toMatch(/^dsh: session session-[\w-]+ saved; resume with: dsh --profile tui --resume session-[\w-]+\n$/u)
     expect(observed.terminal.stopped).toBe(true)
+  })
+
+  it('mounts the default preset for new Agents and recomposes a fork from its recorded selection', async () => {
+    const { ctx, observed } = await bench({ observed: [
+      { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+      { type: 'agent-preset/selected', seq: 1, time: 1, data: { agentPreset: 'chat' } },
+      { type: 'turn/end', seq: 2, time: 1, data: { turn: 1, reason: { kind: 'completed' } } },
+    ] as SessionEvent[] })
+    await mountPresetRoster(ctx)
+    apply(ctx, config())
+    await settled()
+    const first = observed.created[0]?.sessionId
+    const agent = first === undefined ? undefined : ctx.agents.get(first)
+    expect(agent?.session.header.agentPreset).toBe('standard')
+    expect(agent?.ctx.get('agentPresets')?.composedPreset(agent.ctx)).toBe('standard')
+
+    typeLine(observed.terminal, '/fork')
+    await settled()
+    const fork = observed.created[1]
+    expect(fork?.meta?.agentPreset).toBe('chat')
+    const forked = fork === undefined ? undefined : ctx.agents.get(fork.sessionId)
+    expect(forked?.ctx.get('agentPresets')?.composedPreset(forked.ctx)).toBe('chat')
+  })
+
+  it('mounts the latest recorded preset on resume instead of the creation header', async () => {
+    const { ctx } = await bench({ history: [
+      { type: 'agent-preset/selected', seq: 0, time: 1, data: { agentPreset: 'chat' } },
+    ] as SessionEvent[], resumeHeader: { config: { provider: 'logged', model: 'logged-model' } } })
+    await mountPresetRoster(ctx)
+    apply(ctx, config({ resume: 'session-old' }))
+    await settled()
+    const agent = ctx.agents.get('session-old' as SessionId)
+    expect(agent?.ctx.get('agentPresets')?.composedPreset(agent.ctx)).toBe('chat')
+  })
+
+  it('denies a non-chat tool at direct executor dispatch and keeps web tools callable', async () => {
+    const { ctx, observed } = await bench()
+    await mountPresetRoster(ctx)
+    apply(ctx, config())
+    await settled()
+    const id = observed.created[0]?.sessionId
+    const agent = id === undefined ? undefined : ctx.agents.get(id)
+    if (agent === undefined) throw new Error('the runner published no agent')
+    await ctx.agentPresets.select(agent, 'chat')
+    const signal = new AbortController().signal
+    const call = (name: string) => executeModelToolFixture(ctx, {
+      agent, callId: ToolCallId(`call-${name}`), name, arguments: {}, signal,
+    })
+    expect(await call('web_search')).toMatchObject({ isError: false, value: 'ran:web_search' })
+    expect(await call('read')).toMatchObject({
+      isError: true,
+      error: { info: { code: 'UNKNOWN_TOOL' } },
+    })
   })
 
   it('names the work it stops before the resume hint, which comes last', async () => {
@@ -419,6 +523,7 @@ describe('tui runner', () => {
       type: 'user/message',
       seq,
       time: 1,
+      surfaceOp: 'append',
       data: createUserMessage({ content: [{ type: 'text', text: `prompt ${String(seq)}` }], source: { kind: 'user' } }),
     })) as never[]
     const { ctx, observed } = await bench({ history })
@@ -439,6 +544,7 @@ describe('tui runner', () => {
         type: 'user/message',
         seq: 1,
         time: 1,
+        surfaceOp: 'append',
         data: createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } }),
       },
       { type: 'turn/end', seq: 2, time: 1, data: { turn: 1, reason: { kind: 'interrupted' } } },
@@ -836,6 +942,36 @@ describe('tui runner', () => {
     expect(side?.seed).toBeUndefined()
     expect(side?.inheritedEventCount).toBeUndefined()
     expect(side?.agentOptions).toEqual({ provider: 'test-provider', model: 'test-model' })
+  })
+
+  it('composes /btw from its parent preset and intersects the parent tool restriction', async () => {
+    const { ctx, observed } = await bench({ observed: [] })
+    await mountPresetRoster(ctx)
+    apply(ctx, config())
+    await settled()
+    const root = observed.created[0]?.sessionId
+    const parent = root === undefined ? undefined : ctx.agents.get(root)
+    if (parent === undefined) throw new Error('the runner published no parent')
+    await ctx.agentPresets.select(parent, 'chat')
+    parent.ctx.get('tools')!.restrict({ allow: ['web_search', 'web_fetch'] }, { includeOwn: true })
+
+    typeLine(observed.terminal, '/btw')
+    await settled()
+    const side = observed.created[1]
+    expect(side?.meta?.agentPreset).toBe('chat')
+    const aside = side === undefined ? undefined : ctx.agents.get(side.sessionId)
+    if (aside === undefined) throw new Error('the runner published no side agent')
+    expect(aside.ctx.get('agentPresets')?.composedPreset(aside.ctx)).toBe('chat')
+    // The parent preset admits web tools; the side agent's read-only policy
+    // admits the same two and refuses everything else (read, bash).
+    expect(aside.ctx.get('tools')?.getAll(aside).map(tool => tool.name)).toEqual(['web_search', 'web_fetch'])
+    const denied = await executeModelToolFixture(ctx, {
+      agent: aside, callId: ToolCallId('aside-denied'), name: 'read', arguments: {}, signal: new AbortController().signal,
+    })
+    expect(denied).toMatchObject({
+      isError: true,
+      error: { info: { code: 'UNKNOWN_TOOL' } },
+    })
   })
 
   it('opens a /btw side agent over an empty session as an unseeded child that shares no prefix', async () => {

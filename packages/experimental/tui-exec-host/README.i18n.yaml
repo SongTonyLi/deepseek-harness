@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/tui-exec-host/README.md
+/:
+  en: 822a29bf75557ae6
+  zh: ef5d9c8aee9a139b
+/deepseek-ai-dsh-tui-exec-host:
+  en: 996ee679b939bcb2
+  zh: a7560bca0eac6c8a
+/deepseek-ai-dsh-tui-exec-host/summary:
+  en: 0284dc690fe03b0c
+  zh: d30bc21b2fc44007
+/deepseek-ai-dsh-tui-exec-host/table-of-contents:
+  en: cbfb676bb9a7a2de
+  zh: 066c367bf901f944
+/deepseek-ai-dsh-tui-exec-host/use-this-package:
+  en: adb897d0f53c2bbc
+  zh: aa63981e03f517a5
+/deepseek-ai-dsh-tui-exec-host/understand-the-implementation:
+  en: ab75fa005ead06ab
+  zh: 6c7785471a9c2a51
+/deepseek-ai-dsh-tui-exec-host/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/deepseek-ai-dsh-tui-exec-host/model-experience/human-host-selection:
+  en: 2b9bb524928726d8
+  zh: 2b9bb524928726d8
+/deepseek-ai-dsh-tui-exec-host/model-experience/human-host-selection/what-the-model-sees:
+  en: 3efb48077357cd03
+  zh: 9cca9c954ae6df85
+/deepseek-ai-dsh-tui-exec-host/model-experience/human-host-selection/token-effect:
+  en: d6648c797dbcc00a
+  zh: 5d3b7d3637910b25
+/deepseek-ai-dsh-tui-exec-host/model-experience/human-host-selection/kv-cache-effect:
+  en: 75ffbed33752ce66
+  zh: 6e4ca550d8bd8e58
+/deepseek-ai-dsh-tui-exec-host/known-limitations-and-deferred-work:
+  en: 24352ed5b95c301c
+  zh: 22ef99b8200e9bbc
+/deepseek-ai-dsh-tui-exec-host/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

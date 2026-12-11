@@ -41,10 +41,10 @@ function typeLine(terminal: { type(data: string): void }, text: string): void {
   terminal.type(KEY.enter)
 }
 
-/** A projection registry stub whose snapshot the test controls. */
+/** A projection registry stub whose projection read the test controls. */
 function projectionsStub(values: () => Record<string, unknown>): NonNullable<Exclude<Parameters<typeof bench>[0], undefined>['projections']> {
   return {
-    snapshot: () => ({ asOfSeq: 1, values: values() }),
+    getProjections: () => ({ asOfSeq: 1, values: values() }),
     onChanged() { return () => {} },
   }
 }
@@ -326,7 +326,7 @@ describe('TuiApp', () => {
     const test = await bench({
       running: true,
       projections: {
-        snapshot: () => ({ asOfSeq: -1, values: { contextPressure } }),
+        getProjections: () => ({ asOfSeq: -1, values: { contextPressure } }),
         onChanged: () => () => {},
       },
     })
@@ -384,7 +384,7 @@ describe('TuiApp', () => {
     const test = await bench({
       running: true,
       projections: {
-        snapshot: () => ({
+        getProjections: () => ({
           asOfSeq: -1,
           values: { contextPressure: { projectedTokens: 0, pressureTokens: 0, contextWindow: 128_000 } },
         }),
@@ -1468,7 +1468,8 @@ describe('TuiApp', () => {
 
   it('lets Escape close the completion list instead of arming the stop', async () => {
     const test = await bench({ running: true })
-    test.terminal.type('/')
+    // A command prefix keeps the list on one page as the command table grows.
+    test.terminal.type('/sess')
     await test.settle()
     expect(test.terminal.text()).toContain('/sessions')
     test.terminal.type(KEY.escape)
@@ -1548,7 +1549,7 @@ describe('the status bar', () => {
     const contextPressure = { projectedTokens: 54_000, pressureTokens: 50_000, contextWindow: 128_000 }
     return bench({
       projections: {
-        snapshot: () => ({ asOfSeq: -1, values: { contextPressure } }),
+        getProjections: () => ({ asOfSeq: -1, values: { contextPressure } }),
         onChanged: () => () => {},
       },
     })
@@ -1639,7 +1640,7 @@ describe('the status bar', () => {
     const contextPressure = { projectedTokens: 54_000, pressureTokens: 50_000, contextWindow: 128_000 }
     const test = await bench({
       projections: {
-        snapshot: () => ({
+        getProjections: () => ({
           asOfSeq: -1,
           values: {
             contextPressure,

@@ -203,6 +203,25 @@ interface SandboxReadScope {
 }
 ```
 
+## Describing the selected backend
+
+`describe(signal?)` reports a built-in runner the provider already selected or can identify deterministically, plus its enforcement completeness, without wrapping argv, preparing host state, or starting a probe. It resolves `undefined` while a multi-rung choice is unknown, when the chain is unavailable, or for an operator-supplied runner; provider failures reject.
+
+```ts type-equiv
+/** Confinement runner a provider selects. */
+type SandboxRunner = typeof SANDBOX_RUNNERS[number]
+```
+
+```ts type-equiv
+/** How completely one provider's selected backend enforces a confined policy. */
+interface SandboxBackendDescription {
+  /** Selected runner identity. */
+  readonly runner: SandboxRunner
+  /** Enforcement completeness of the selected runner. */
+  readonly enforcement: SandboxEnforcement
+}
+```
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -277,6 +296,14 @@ readScope(_policy: SandboxExecutionPolicy): SandboxReadScope | undefined
  * @returns the localized sentence, or `undefined` when the prompt needs no addition.
  */
 escalationNote(_policy: SandboxExecutionPolicy, _target: SandboxMode): EscalationNote | undefined
+
+/**
+ * Report a backend already selected or deterministically known without probing.
+ * Reporting consumers use this fact; it wraps no argv, prepares no state, and starts no probe.
+ * @param signal - checks cancellation before returning the current description.
+ * @returns the selected runner and enforcement, or `undefined` until selection is known.
+ */
+describe(signal?: AbortSignal): Promise<SandboxBackendDescription | undefined>
 ```
 
 Source: [`packages/sandbox/sandbox/src/index.ts`](../../packages/sandbox/sandbox/src/index.ts)
