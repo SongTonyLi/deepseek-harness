@@ -1120,7 +1120,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-cua`
 
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/experimental/cua/src/index.ts:591`](../packages/experimental/cua/src/index.ts)
+- `source`: [`packages/experimental/cua/src/index.ts:601`](../packages/experimental/cua/src/index.ts)
 
 ```ts config-catalog
 /** Settings owned by the ui-cua profile entry. */
@@ -1129,6 +1129,8 @@ export interface Config {
   blockSystemInput: Volatile<boolean>
   /** Stop the window previews that other plugins display for CUA operations. */
   blockPreview: Volatile<boolean>
+  /** Switch the border and pointer animations that other plugins display for CUA operations to static reduced motion. */
+  blockAnimations: Volatile<boolean>
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-cua -->
@@ -1139,7 +1141,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-cua-animations`
 
 - `inject`: `subprocess`
-- `source`: [`packages/experimental/cua-animations/src/index.ts:24`](../packages/experimental/cua-animations/src/index.ts)
+- `source`: [`packages/experimental/cua-animations/src/index.ts:25`](../packages/experimental/cua-animations/src/index.ts)
 
 ```ts config-catalog
 /** Animation limits. */
@@ -7024,7 +7026,6 @@ export interface Config {
 | `@deepseek-ai/dsh-client-ui-reference` | — | [`packages/client/ui-reference/src/index.ts`](../packages/client/ui-reference/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-renderer` | — | [`packages/client/ui-renderer/src/index.ts`](../packages/client/ui-renderer/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-responsive` | — | [`packages/client/ui-responsive/src/index.ts`](../packages/client/ui-responsive/src/index.ts) |
-| `@deepseek-ai/dsh-client-ui-rewind` | `agents` · `sessionQuery` · `agentDefaultModel` · `workspaceRegistry` | [`packages/experimental/client-ui-rewind/src/index.ts`](../packages/experimental/client-ui-rewind/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-schedule` | — | [`packages/client/ui-schedule/src/index.ts`](../packages/client/ui-schedule/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-secret-mask` | — | [`packages/client/ui-secret-mask/src/index.ts`](../packages/client/ui-secret-mask/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-session` | — | [`packages/client/ui-session/src/index.ts`](../packages/client/ui-session/src/index.ts) |
@@ -7112,7 +7113,6 @@ export interface Config {
 | `@deepseek-ai/dsh-tool-session-list` | `tools` · `sessions` · `sessionQuery` · `workspaceRegistry` · `sessionProjections` | [`packages/session-query/tool-session-list/src/index.ts`](../packages/session-query/tool-session-list/src/index.ts) |
 | `@deepseek-ai/dsh-tools` | `systemPrompt` | [`packages/core/tools/src/index.ts`](../packages/core/tools/src/index.ts) |
 | `@deepseek-ai/dsh-tui-exec-host` | `commands` · `toolExecHosts` | [`packages/experimental/tui-exec-host/src/index.ts`](../packages/experimental/tui-exec-host/src/index.ts) |
-| `@deepseek-ai/dsh-tui-rewind` | `commands` · `rewind` | [`packages/experimental/tui-rewind/src/index.ts`](../packages/experimental/tui-rewind/src/index.ts) |
 | `@deepseek-ai/dsh-user-questions` | — | [`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-webhook` | `agents` · `agentDefaultModel` · `agentPresets` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` | [`packages/experimental/webhook/src/index.ts`](../packages/experimental/webhook/src/index.ts) |
 | `@deepseek-ai/dsh-working-directory-context` | `systemPrompt` · `workingDirectory` | [`packages/context/working-directory-context/src/index.ts`](../packages/context/working-directory-context/src/index.ts) |

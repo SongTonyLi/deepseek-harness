@@ -76,8 +76,6 @@ kind: "package-group"
 | [`read-aloud-bundle`](read-aloud-bundle/README.zh.md) | 默认禁用的可选朗读组合 | — |
 | [`client-ui-stats`](client-ui-stats/README.zh.md) | Web 端按轮次与步骤展示上下文、耗时、缓存与工具成本 | — |
 | [`client-ui-sidechat`](client-ui-sidechat/README.zh.md) | `/side` 把对话分出为右侧栏中的侧栏对话 | — |
-| [`client-ui-rewind`](client-ui-rewind/README.zh.md) | 撤回已发送的消息：从它之前起，在接替当前对话的新 Session 里继续 | `ctx.rewind` |
-| [`tui-rewind`](tui-rewind/README.zh.md) | 面向空闲 Session 的可选终端 rewind 命令 | — |
 | [`tui-exec-host`](tui-exec-host/README.zh.md) | 面向终端 Session、由用户主动选择执行宿主 | — |
 | [`auto-review`](auto-review/README.zh.md) | 每个原生或 PTC inner 工具调用前使用同一模型审查；TUI profile 包含它，Web 需显式开启 | — |
 | [`subagent-oar`](subagent-oar/README.zh.md) | 通过 OAR 执行外部编程智能体的独立任务 | `ctx.subagents` |
