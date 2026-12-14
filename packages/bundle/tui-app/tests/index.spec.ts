@@ -1,5 +1,8 @@
 /** The runner plugin: Agent creation or resume, the quit flow, and failure reporting. */
 
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -14,13 +17,16 @@ import AgentRegistry, {
   type CreateAgentOptions,
   type ResumeAgentOptions,
 } from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import AgentDefaultModelConfig from '@deepseek-ai/dsh-agent-default-model'
-import { createInboxStub, createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createInboxStub, createLiveSession, MemorySessionDataService, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
+import PermissionPresetService, { AUTO_PRESET, CUSTOM_PRESET } from '@deepseek-ai/dsh-permission-presets'
 import type { ToolWorkflowRunStartData } from '@deepseek-ai/dsh-tool-workflow/types'
 import { SessionLogOffset, type EpochHeader, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import AgentPresetRegistry from '@deepseek-ai/dsh-agent-preset-registry'
@@ -28,8 +34,9 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import { BTW_SANDBOXED_TOOLS, BTW_TOOLS } from '../src/btw.ts'
-import { Config, apply } from '../src/index.ts'
+import { Config, apply, sessionHost } from '../src/index.ts'
 import { internals } from '../src/internals.ts'
 import { DISABLE_MOUSE, ENABLE_MOUSE } from '../src/pointer.ts'
 import { FakeTerminal, KEY } from './bench.ts'
@@ -1246,5 +1253,192 @@ describe('the presentation tunables', () => {
     expect(validate({ streamPaceFrames: 0 })).toMatchObject({ streamPaceFrames: 0 })
     expect(() => validate({ toolRevealFrames: -1 })).toThrow()
     expect(validate({ toolRevealFrames: 0 })).toMatchObject({ toolRevealFrames: 0 })
+  })
+})
+
+describe('TUI default permission', () => {
+  const handles: AgentHandle[] = []
+  const contexts: Context[] = []
+
+  afterEach(async () => {
+    for (const handle of handles.splice(0)) await handle.dispose()
+    for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+  })
+
+  async function mountPermissionHost(options: {
+    auto?: boolean
+    confinesReads?: boolean
+    defaultPreset?: string
+    envMode?: string
+    persistenceRoot?: string
+  } = {}) {
+    const ctx = new Context()
+    contexts.push(ctx)
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    if (options.persistenceRoot !== undefined) await ctx.plugin(JsonlSessionPersistence, { root: options.persistenceRoot })
+    await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
+    await ctx.plugin(AgentLoop, {})
+    await ctx.plugin(ApprovalService, { policy: options.envMode === 'danger-full-access' ? 'never' : 'ask' })
+    ctx.provide('shell', {
+      sandboxMode: options.envMode === 'danger-full-access' ? 'danger-full-access' : 'workspace-write',
+      resolve() { throw new Error('permission host tests do not execute shell commands') },
+      run() { throw new Error('permission host tests do not execute shell commands') },
+      start() { throw new Error('permission host tests do not execute shell commands') },
+    })
+    if (options.confinesReads !== undefined) {
+      const confines = options.confinesReads
+      ctx.provide('sandboxPolicy', { confinesReads: () => confines } as never)
+    }
+    if (options.envMode !== undefined) {
+      ctx.provide('launchEnvironment', createLaunchEnvironmentSnapshot([
+        { source: 'project-env', path: '.env', values: { DSH_PERMISSION_MODE: options.envMode } },
+      ]))
+    }
+    await ctx.plugin(PermissionPresetService, {
+      presets: {
+        'read-only': { sandbox: 'read-only', approval: 'ask' },
+        'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
+        'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
+      },
+      ...options.defaultPreset === undefined ? {} : { defaultPreset: options.defaultPreset },
+    })
+    const autoFiber = options.auto === false
+      ? undefined
+      : await ctx.plugin(Object.assign((pluginCtx: Context) => {
+        pluginCtx.permissionPresets.registerAuto(() => {})
+      }, { inject: ['permissionPresets'] }))
+    const host = sessionHost(ctx, {
+      agents: ctx.agents,
+      defaultModel: ctx.agentDefaultModel,
+      sessions: ctx.sessions,
+    }, process.cwd(), { btwTools: [...BTW_TOOLS], btwSandboxedTools: [...BTW_SANDBOXED_TOOLS] })
+    return { ctx, host, autoFiber }
+  }
+
+  function recordedPermissionEvents(events: readonly SessionEvent[]) {
+    return events
+      .filter(event => event.type === 'permission/preset' || event.type === 'sandbox/mode' || event.type === 'approval/policy')
+      .map(event => [event.type, event.data])
+  }
+
+  it('defaults fresh TUI sessions to auto when Auto review is live and un-overridden', async () => {
+    vi.stubEnv('DSH_PERMISSION_MODE', undefined)
+    const { ctx, host } = await mountPermissionHost({ confinesReads: false })
+    const created = await host.create()
+    handles.push(created)
+
+    expect(ctx.permissionPresets.current(created.agent.session)).toBe(AUTO_PRESET)
+    expect(recordedPermissionEvents(created.agent.session.snapshotEvents())).toEqual([
+      ['permission/preset', { preset: AUTO_PRESET }],
+      ['sandbox/mode', { mode: 'danger-full-access' }],
+      ['approval/policy', { policy: 'ask' }],
+    ])
+  })
+
+  it('keeps workspace-write sandbox for fresh auto TUI sessions when the backend confines reads', async () => {
+    vi.stubEnv('DSH_PERMISSION_MODE', undefined)
+    const { ctx, host } = await mountPermissionHost({ confinesReads: true })
+    const created = await host.create()
+    handles.push(created)
+
+    expect(ctx.permissionPresets.current(created.agent.session)).toBe(AUTO_PRESET)
+    expect(recordedPermissionEvents(created.agent.session.snapshotEvents())).toEqual([
+      ['permission/preset', { preset: AUTO_PRESET }],
+      ['sandbox/mode', { mode: 'workspace-write' }],
+      ['approval/policy', { policy: 'ask' }],
+    ])
+  })
+
+  it('respects DSH_PERMISSION_MODE and explicit permission.defaultPreset overrides', async () => {
+    const byEnv = await mountPermissionHost({ envMode: 'workspace-write' })
+    const envBound = await byEnv.host.create()
+    handles.push(envBound)
+    expect(byEnv.ctx.permissionPresets.current(envBound.agent.session)).toBe('workspace-write')
+
+    vi.stubEnv('DSH_PERMISSION_MODE', undefined)
+    const byConfig = await mountPermissionHost({ defaultPreset: 'read-only' })
+    const configBound = await byConfig.host.create()
+    handles.push(configBound)
+    expect(byConfig.ctx.permissionPresets.current(configBound.agent.session)).toBe('read-only')
+  })
+
+  it('falls back to the base preset when Auto review is absent or disabled', async () => {
+    vi.stubEnv('DSH_PERMISSION_MODE', undefined)
+    const absent = await mountPermissionHost({ auto: false })
+    const first = await absent.host.create()
+    handles.push(first)
+    expect(absent.ctx.permissionPresets.current(first.agent.session)).toBe('workspace-write')
+
+    const toggled = await mountPermissionHost({ auto: true })
+    await toggled.autoFiber!.dispose()
+    const second = await toggled.host.create()
+    handles.push(second)
+    expect(toggled.ctx.permissionPresets.current(second.agent.session)).toBe('workspace-write')
+  })
+
+  it('applies auto on /new and /clear while preserving /fork, /resume, and /btw permissions', async () => {
+    vi.stubEnv('DSH_PERMISSION_MODE', undefined)
+    const { ctx, host } = await mountPermissionHost({ confinesReads: false })
+    const initial = await host.create()
+    handles.push(initial)
+    ctx.permissionPresets.set(initial.agent.session, 'workspace-write')
+    initial.agent.session.append('turn/start', { turn: 1 })
+    initial.agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const events = initial.agent.session.snapshotEvents()
+    ctx.provide('sessionQuery', {
+      observeSession: () => Promise.resolve({
+        ...observedCut(events, { header: { id: initial.agent.session.id, cwd: process.cwd(), createdAt: 0 } }),
+        [Symbol.dispose]: () => {},
+      }),
+    } as never)
+
+    const forked = await host.fork(initial.agent.session.id)
+    handles.push(forked)
+    expect(ctx.permissionPresets.current(forked.agent.session)).toBe('workspace-write')
+
+    const side = await host.aside(initial)
+    handles.push(side)
+    expect(ctx.permissionPresets.current(side.agent.session)).toBe(CUSTOM_PRESET)
+
+    const cleared = await host.create(initial.agent.model.current())
+    handles.push(cleared)
+    expect(ctx.permissionPresets.current(cleared.agent.session)).toBe(AUTO_PRESET)
+
+    const another = await host.create()
+    handles.push(another)
+    expect(ctx.permissionPresets.current(another.agent.session)).toBe(AUTO_PRESET)
+
+    const persistenceRoot = mkdtempSync(join(tmpdir(), 'dsh-tui-resume-permission-'))
+    try {
+      const first = await mountPermissionHost({ confinesReads: false, persistenceRoot })
+      const saved = await first.host.create()
+      const savedId = saved.agent.session.id
+      first.ctx.permissionPresets.set(saved.agent.session, 'workspace-write')
+      await first.ctx.sessions.flush(saved.agent.session)
+      await saved.dispose()
+      await first.ctx.fiber.dispose()
+
+      const second = await mountPermissionHost({ confinesReads: false, persistenceRoot })
+      second.ctx.provide('sessionQuery', {
+        observeSession: async (target: SessionId) => {
+          const handle = await second.ctx.sessionPersistence.open(target, 'read')
+          const result = await handle.read()
+          const header = handle.header
+          await handle.close()
+          return {
+            ...observedCut(result.events, {
+              header,
+              persistedEventCount: SessionLogOffset(result.events.length),
+            }),
+            [Symbol.dispose]: () => {},
+          }
+        },
+      } as never)
+      const resumed = await second.host.resume(savedId)
+      handles.push(resumed)
+      expect(second.ctx.permissionPresets.current(resumed.agent.session)).toBe('workspace-write')
+    } finally {
+      rmSync(persistenceRoot, { recursive: true, force: true })
+    }
   })
 })

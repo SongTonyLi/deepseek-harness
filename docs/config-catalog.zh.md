@@ -6408,7 +6408,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tui-app`
 
 - `inject`: `agentDefaultModel` · `agents` · `sessions`
-- `source`: [`packages/bundle/tui-app/src/index.ts:49`](../packages/bundle/tui-app/src/index.ts)
+- `source`: [`packages/bundle/tui-app/src/index.ts:51`](../packages/bundle/tui-app/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the invocation resolved from this app's injected provider service, plus presentation tunables. */

@@ -18,7 +18,8 @@ import { BTW_SANDBOXED_TOOLS, BTW_TOOLS, btwSeed, restrictBtwAgent, sharedPrefix
 import { installSubagentNarration } from './subagent-narration.ts'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { launchedThroughSsh, launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
-import { SessionLogOffset, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -31,6 +32,7 @@ import { CONTEXT_PREVIEW_LINES } from './blocks.ts'
 import { FADE_STEPS, FADE_TICK_MS } from './fade.ts'
 import { STREAM_PACE_FRAMES, TOOL_REVEAL_FRAMES } from './pace.ts'
 import { FOCUS_PREVIEW_LINES } from './inspector.ts'
+import { AUTO_PRESET_ID } from './permission.ts'
 import { QUIT_NOTICE_MS, quitOutcome, runQuit, safeWork, type QuitWork } from './quit.ts'
 import { READER_MIN_COLUMNS } from './reader.ts'
 import { createPalette } from './style.ts'
@@ -344,6 +346,22 @@ function seedPreset(seed: readonly SessionEvent[], created?: string): string | u
 }
 
 /**
+ * Apply `auto` to a newly created TUI Session when the Auto integration is
+ * live and neither `DSH_PERMISSION_MODE` nor `permission.defaultPreset`
+ * overrides the deployment default.
+ * @param ctx - plugin context carrying optional launch environment and permission services.
+ * @param session - fresh unpublished Session in its creation setup window.
+ */
+function applyTuiDefaultPermission(ctx: Context, session: Session): void {
+  const permissionPresets = ctx.get('permissionPresets')
+  if (permissionPresets === undefined) return
+  if (launchEnvironmentOf(ctx).get('DSH_PERMISSION_MODE') !== undefined) return
+  if (permissionPresets.configuredDefaultPreset !== undefined) return
+  if (!permissionPresets.names.includes(AUTO_PRESET_ID)) return
+  permissionPresets.set(session, AUTO_PRESET_ID)
+}
+
+/**
  * The terminal's session host over the core Agent registry. Every Agent gets
  * the model-switch notice installed, so `/model` writes the durable selection
  * through `agent.model` and the notice names the new route on the next
@@ -369,12 +387,17 @@ export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: 
     }
     installModelSelection(agentCtx)
   }
+  const freshSetup: AgentSetup = async (agentCtx, agent) => {
+    await agentSetup(agentCtx, agent)
+    applyTuiDefaultPermission(ctx, agent.session)
+  }
   const bind = async (
     open: (setup: AgentSetup) => ReturnType<typeof agents.create>,
     history: readonly SessionEvent[],
     sessionCwd: string,
+    setup: AgentSetup = agentSetup,
   ): Promise<BoundSession> => {
-    const handle = await open(agentSetup)
+    const handle = await open(setup)
     await handle.agent.whenIdle()
     try {
       await attachSessionToWorkspace(ctx, handle.agent.id, sessionCwd)
@@ -406,7 +429,7 @@ export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: 
       agentOptions: agentOptionsFor(model),
       setup,
     })
-  }, seed ?? [], cwdOverride ?? cwd)
+  }, seed ?? [], cwdOverride ?? cwd, seed === undefined ? freshSetup : agentSetup)
   const resume = async (id: SessionId): Promise<BoundSession> => {
     const launch = defaultModel.currentSelection()
     const handle = await agents.resume({

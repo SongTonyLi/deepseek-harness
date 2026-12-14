@@ -1,5 +1,5 @@
 ---
-description: "Add experimental per-call Auto review to a Web or headless profile, using the current agent's model before tools execute with Full access."
+description: "Add experimental per-call Auto review to dsh profiles, using the current agent's model before tools execute; stock dsh tui defaults fresh sessions to Auto review."
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Add Auto review to a Web or headless profile. Web exposes it through the current-session permission pickers; headless selects it explicitly per invocation. Before each native or PTC inner tool call, the current agent's provider and model assess the pending action; an allowed call executes with Full access, and a denied call asks the user. The dsh installation ships this layer switched off; default Web keeps its three permission modes until it is switched on from the Web sidebar's Plugins page or installed explicitly. Auto review is experimental: it can allow unsafe actions, deny useful work, and spend additional tokens.
+Run Auto review on dsh profiles: stock `tui` enables it and starts fresh unconfigured sessions in `auto`, Web exposes it via session pickers once enabled, and headless selects it per run. Before each native or inner PTC call, the agent's model assesses the action; allowed calls run under Auto's sandbox policy (`workspace-write` when reads are confined, else `danger-full-access`), and denied calls ask the user. Default Web keeps it off until enabled. Auto review is experimental: it can misjudge risk and spend extra tokens.
 
 ## Table of Contents
 
@@ -35,7 +35,7 @@ From this source checkout, install the package into the Web profile through the 
 pnpm dsh plugin --profile web add ./packages/experimental/auto-review
 ```
 
-The CLI initializes the profile when needed and appends this package's declared patch after the base and Web layers. Reconciliation activates the patch as a profile layer; a package without `dsh.bundle.patch` is only an installed dependency. Select `Auto review` with its `EXP` badge in the composer menu or `/permission` picker and confirm the current-session risk dialog. An explicit `/permission auto` command switches directly. General settings and future-session defaults do not offer Auto.
+The CLI initializes the profile when needed and appends this package's declared patch after the base and Web layers. Reconciliation activates the patch as a profile layer; a package without `dsh.bundle.patch` is only an installed dependency. Select `Auto review` with its `EXP` badge in the composer menu or `/permission` picker and confirm the current-session risk dialog. An explicit `/permission auto` command switches directly. General settings and `permission.defaultPreset` still exclude `auto`, while stock `dsh tui` defaults unconfigured fresh sessions to `auto` automatically.
 
 Remove the layer through the same CLI:
 
@@ -130,7 +130,7 @@ The denial appends an ordinary tool result; it does not rewrite earlier context 
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Auto requires this layer explicitly enabled. Default Web and Headless, General settings, and new-session defaults do not select it.
+- Auto requires this layer enabled. Default Web and Headless keep it disabled until explicitly enabled or selected; stock `dsh tui` includes it enabled and defaults unconfigured fresh sessions to `auto`, while General settings and `permission.defaultPreset` still omit `auto`.
 - Mods can submit user-sourced text. The [Claude Code mods bridge](../claude-code-mods/README.md#model-experience) gives both `$.prompt.submit` and `prompt.submit` hook context user authority, including framed submissions without `asUser: true`; text framing does not reduce that authority.
 - Auto provides no file sandbox. The outer `run_code` transport and direct Node effects inside a PTC program do not pass through inner-tool review.
 - Model classification can be wrong. There are no deterministic tool exemptions, persistent grants, configurable policy, or retry layer.

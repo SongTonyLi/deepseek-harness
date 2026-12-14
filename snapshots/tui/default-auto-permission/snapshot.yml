@@ -1,0 +1,12 @@
+version: 1
+scenario: default-auto-permission
+profile: tui
+composition: tui-default-auto-permission
+recording: authored
+header:
+  class: tui-default-auto-permission
+  pin: true
+  changes: 1
+  systemPromptSource: tui/attempt-replay
+  toolSchemasSource: tui/auto-review-temperature
+platform: posix

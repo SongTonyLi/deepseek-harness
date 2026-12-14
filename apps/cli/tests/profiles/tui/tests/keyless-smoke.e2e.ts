@@ -11,7 +11,7 @@
  * symbol misses the tools instance; the shipped profile is a built artifact.
  */
 
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,6 +28,7 @@ const CTRL_P = '\u0010'
 const DOWN = '\u001b[B'
 const SHIFT_TAB = '\u001b[Z'
 const SHIFT_UP = '\u001b[1;2A'
+const SHIFT_DOWN = '\u001b[1;2B'
 const SHIFT_LEFT = '\u001b[1;2D'
 const SHIFT_RIGHT = '\u001b[1;2C'
 const ESCAPE = '\u001b'
@@ -188,6 +189,34 @@ describe('tui profile keyless smoke', () => {
       ])
       expect(run.exitCode, `stderr:\n${run.stderr}\nstdout:\n${run.stdout}`).toBe(0)
       expect(run.stdout).toContain('❯ auto-approved tool')
+      expect(run.stdout).toContain('CLI tool round trip complete: CLI_TOOL_ROUND_TRIP')
+      expect(await readFile(join(cwd, '.auto-review-requests'), 'utf8')).toBe('reviewed\n')
+    } finally {
+      await rm(cwd, { recursive: true, force: true })
+    }
+  }, TEST_TIMEOUT_MS)
+
+  it('defaults fresh sessions to auto without DSH_PERMISSION_MODE and reviews tool calls automatically', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'dsh-tui-default-auto-'))
+    try {
+      const localSandbox = join(cwd, 'local-sandbox.patch.yml')
+      await writeFile(localSandbox, [
+        '- id: sandbox-apple-container',
+        "  name: '@deepseek-ai/dsh-sandbox-apple-container'",
+        '  config:',
+        '    backend: local',
+        "    executable: './missing-e2e-container'",
+        '',
+      ].join('\n'))
+      const run = await runTuiScript(cwd, ['--patch', localSandbox], [
+        { marker: 'cli-mock/cli-mock', keys: SHIFT_DOWN },
+        { marker: 'permission auto', keys: ESCAPE },
+        { marker: 'Shift+↑ read · Shift+↓ status', keys: `default-auto tool${ENTER}` },
+        { marker: 'CLI tool round trip complete: CLI_TOOL_ROUND_TRIP', keys: '' },
+      ], configPath, { DSH_PERMISSION_MODE: undefined })
+      expect(run.exitCode, `stderr:\n${run.stderr}\nstdout:\n${run.stdout}`).toBe(0)
+      expect(run.stdout).toContain('permission auto')
+      expect(run.stdout).toContain('❯ default-auto tool')
       expect(run.stdout).toContain('CLI tool round trip complete: CLI_TOOL_ROUND_TRIP')
       expect(await readFile(join(cwd, '.auto-review-requests'), 'utf8')).toBe('reviewed\n')
     } finally {

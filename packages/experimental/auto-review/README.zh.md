@@ -1,5 +1,5 @@
 ---
-description: "为 Web 或 headless profile 添加实验性逐调用 Auto review，在工具以 Full access 执行前使用当前 agent 的模型审查。"
+description: "为 dsh profile 添加实验性逐调用 Auto review，在工具执行前使用当前 agent 的模型审查；原样 `dsh tui` 默认以 Auto review 启动全新会话。"
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-为 Web 或 headless profile 添加 Auto review。Web 通过当前会话权限选择器提供它；headless 在每次调用时显式选择。每次原生或 PTC inner 工具调用前，当前 agent 的 provider 与模型会评估待执行动作；获准调用以 Full access 执行，被拒绝调用会请求用户审批。dsh 安装随附此层但默认关闭；在 Web 侧栏插件页开启或显式安装之前，默认 Web 保持三种权限模式。Auto review 是实验功能：它可能误放行不安全动作、误拒绝有用操作，并消耗额外 token。
+在 dsh profile 上运行 Auto review：随附 `tui` 默认启用此层并在未配置覆盖时以 `auto` 启动全新会话，Web 启用后通过会话选择器提供它，headless 按次显式选择。每次原生或内部 PTC 工具调用前，当前 agent 模型会评估动作；获准调用按 Auto 沙箱策略执行（限制读取时为 `workspace-write`，否则为 `danger-full-access`），被拒绝调用会请求用户审批。默认 Web 保持关闭直到手动开启。Auto review 是实验功能：它可能误判风险并消耗额外 token。
 
 ## 目录
 
@@ -35,7 +35,7 @@ kind: "package-bundle"
 pnpm dsh plugin --profile web add ./packages/experimental/auto-review
 ```
 
-CLI 会在需要时初始化 profile，并将本包声明的 patch 追加到 base 与 Web 层之后。Reconciliation 将 patch 激活为 profile 层；没有 `dsh.bundle.patch` 的包只是已安装依赖。在 composer 菜单或 `/permission` 选择器中选择带 `EXP` 标记的「自动审查」，并确认当前会话风险对话框。显式 `/permission auto` 命令直接切换。通用设置与未来会话默认值不提供 Auto。
+CLI 会在需要时初始化 profile，并将本包声明的 patch 追加到 base 与 Web 层之后。Reconciliation 将 patch 激活为 profile 层；没有 `dsh.bundle.patch` 的包只是已安装依赖。在 composer 菜单或 `/permission` 选择器中选择带 `EXP` 标记的「自动审查」，并确认当前会话风险对话框。显式 `/permission auto` 命令直接切换。通用设置与 `permission.defaultPreset` 仍不提供 Auto，而原样 `dsh tui` 会在未配置覆盖时自动以 `auto` 启动全新会话。
 
 通过同一 CLI 移除此层：
 
@@ -130,7 +130,7 @@ Reviewer 使用最新 `request/header.config` 的 provider 与模型，并沿用
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Auto 需要显式启用此层。默认 Web 与 Headless、通用设置及新会话默认值都不选择它。
+- Auto 需要启用此层。默认 Web 与 Headless 保持未启用或未选用；原样 `dsh tui` 默认启用该层并在未配置覆盖时默认以 `auto` 启动全新会话，而通用设置与 `permission.defaultPreset` 仍排除 `auto`。
 - 模组可以提交 user-source 文本。[Claude Code 模组桥接](../claude-code-mods/README.zh.md#model-experience)赋予 `$.prompt.submit` 与 `prompt.submit` hook context 用户权威，包括未设置 `asUser: true` 的框架化提交；文本框架不会降低其权威。
 - Auto 不提供文件沙箱。外层 `run_code` transport 及PTC 程序内直接 Node 效果不经过 inner-tool review。
 - 模型分类可能出错。不提供确定性工具豁免、持久 grant、可配置策略或重试层。

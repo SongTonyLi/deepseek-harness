@@ -4,8 +4,14 @@
  * @module @deepseek-ai/dsh-tui-app/permission
  */
 
-import type { PresetOption } from '@deepseek-ai/dsh-permission-presets'
+import type { AUTO_PRESET, PresetOption } from '@deepseek-ai/dsh-permission-presets'
 import type { PickItem } from './prompts.ts'
+
+/**
+ * The Auto preset id. Its type comes from the permission owner's constant, so a
+ * rename fails to compile, while the optional service stays a type-only import.
+ */
+export const AUTO_PRESET_ID: typeof AUTO_PRESET = 'auto'
 
 /**
  * The display name of one preset.

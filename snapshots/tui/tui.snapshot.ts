@@ -16,6 +16,7 @@ import {
 import { runTuiScript } from '../../apps/cli/tests/profiles/tui/tests/run-tui-script.ts'
 
 const root = fileURLToPath(new URL('./auto-review-temperature/', import.meta.url))
+const defaultAutoRoot = fileURLToPath(new URL('./default-auto-permission/', import.meta.url))
 const externalRoot = fileURLToPath(new URL('./external-subagent/', import.meta.url))
 const presetRoot = fileURLToPath(new URL('./preset-chat/', import.meta.url))
 const importRoot = fileURLToPath(new URL('./import-chat/', import.meta.url))
@@ -170,6 +171,67 @@ describe('TUI recorded-session replay', () => {
         await writeFile(join(root, sessionFixtureName(0, version)), normalized!)
         await writeFile(join(root, 'system-prompt.expected.md'), prompt)
         await writeFile(join(root, 'tool-schemas.expected.json'), tools)
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true })
+    }
+  }, 75_000)
+
+  it.skipIf(process.platform === 'win32')('default-auto-permission starts new sessions in auto without DSH_PERMISSION_MODE', async () => {
+    const manifest = parseSnapshotManifest(await readFile(join(defaultAutoRoot, 'snapshot.yml'), 'utf8'))
+    expect(manifest).toMatchObject({ profile: 'tui', recording: 'authored', header: { pin: true } })
+    expect(manifest.permission).toBeUndefined()
+    const [name] = sessionFixtureNames(await readdir(defaultAutoRoot))
+    if (name === undefined) throw new Error('missing default-auto-permission Session fixture')
+    const fixture = await readFile(join(defaultAutoRoot, name), 'utf8')
+    assertSessionFixtureVersion(name, fixture)
+    const user = parseSessionLog(fixture).find(event => event.type === 'user/message' && event.data.source?.kind === 'user')
+    if (user?.type !== 'user/message') throw new Error('default-auto-permission Session fixture has no human task')
+    const task = user.data.content.filter(block => block.type === 'text').map(block => block.text).join('')
+    const cwd = await mkdtemp(join(tmpdir(), 'dsh-tui-default-auto-snapshot-'))
+    try {
+      const run = await runTuiScript(cwd, ['--patch', join(defaultAutoRoot, 'cordis.snapshot.yml')], [
+        { marker: 'cli-mock/cli-mock', keys: '\u001b[1;2B' },
+        { marker: 'permission auto', keys: '\u001b' },
+        { marker: 'Shift+↑ read · Shift+↓ status', keys: `${task}\r` },
+        { marker: 'CLI tool round trip complete: CLI_TOOL_ROUND_TRIP', keys: '' },
+      ], cliPatch, {
+        DSH_PERMISSION_MODE: undefined,
+        ...mode === 'record' ? {} : { DSH_TUI_SNAPSHOT_SESSION: join(defaultAutoRoot, name) },
+      })
+      expect(run.exitCode, `${run.stderr}\n${run.stdout}`).toBe(0)
+      expect(run.stdout).toContain('permission auto')
+      expect(run.stdout).toContain(`❯ ${task}`)
+      expect(run.stdout).toContain('CLI tool round trip complete: CLI_TOOL_ROUND_TRIP')
+      expect(await readFile(join(cwd, '.auto-review-requests'), 'utf8')).toBe('reviewed\n')
+      const storage = join(cwd, '.sessions')
+      const paths = latestPersistedSessionPaths(await readdir(storage, { recursive: true }))
+      expect(paths).toHaveLength(1)
+      const raw = await readFile(join(storage, paths[0]!), 'utf8')
+      const version = assertPersistedSessionVersion(basename(paths[0]!), raw)
+      const events = parseSessionLog(raw)
+      expect(events.filter(event => event.type === 'permission/preset').map(event => event.data.preset)).toEqual(['auto'])
+      const context = fixtureContext(raw)
+      const prompts = normalizedSystemPrompts(raw, context)
+      const schemas = normalizedToolSchemas(raw, context)
+      expect(prompts).toHaveLength(1)
+      const prompt = formatSystemPromptSnapshot(prompts[0]!)
+      const tools = formatToolSchemasSnapshot(schemas[0]!, schemas.slice(1))
+      if (mode === 'replay') {
+        expect(normalizeSessionSnapshots([raw], context, { nativeWriterOutput: true }))
+          .toEqual(normalizeSessionSnapshots([fixture], fixtureContext(fixture), { nativeWriterOutput: true }))
+        expect(schemas).toHaveLength(1 + (manifest.header?.changes ?? 0))
+        expect(prompt).toBe(await readFile(join(defaultAutoRoot, 'system-prompt.expected.md'), 'utf8'))
+        expect(tools).toBe(await readFile(join(defaultAutoRoot, 'tool-schemas.expected.json'), 'utf8'))
+      } else {
+        const [normalized] = redactSessionSnapshotIds([normalizeSessionSnapshot(raw, context, { identityMode: 'preserve' })])
+        await writeFile(join(defaultAutoRoot, sessionFixtureName(0, version)), normalized!)
+        if (manifest.header?.systemPromptSource === undefined) {
+          await writeFile(join(defaultAutoRoot, 'system-prompt.expected.md'), prompt)
+        }
+        if (manifest.header?.toolSchemasSource === undefined) {
+          await writeFile(join(defaultAutoRoot, 'tool-schemas.expected.json'), tools)
+        }
       }
     } finally {
       await rm(cwd, { recursive: true, force: true })

@@ -72,7 +72,7 @@ import { PartialArguments, assertNever } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-commands'
-import type { AUTO_PRESET } from '@deepseek-ai/dsh-permission-presets'
+import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type {} from '@deepseek-ai/dsh-shell'
@@ -173,7 +173,7 @@ import { BarCursorEditor, SET_BLINKING_BAR_CURSOR, SET_TERMINAL_DEFAULT_CURSOR }
 import { parseUserShellLine, userShellContextText, userShellTranscriptRows } from './shell-line.ts'
 import { PROVIDER_DEFAULT, effortHint, effortItems, effortLabel, matchEffort } from './effort.ts'
 import { SEARCH_ROUTE_ITEMS, applySearchRoute, currentSearchRoute, type SearchRoute } from './search-route.ts'
-import { matchPermission, permissionHint, permissionItems } from './permission.ts'
+import { AUTO_PRESET_ID, matchPermission, permissionHint, permissionItems } from './permission.ts'
 import { agentPresetItems, selectAgentPreset } from './preset.ts'
 import { SandboxPrompt } from './sandbox.ts'
 import { exportSessionZip } from './export.ts'
@@ -790,12 +790,6 @@ const SHELL_MISSING = '! needs a shell executor in this composition'
 
 /** Shown when a second `!` is submitted while one is still running. */
 const SHELL_BUSY = 'A shell command is already running. Press Esc to cancel it first.'
-
-/**
- * The Auto preset id. Its type comes from the permission owner's constant, so a
- * rename fails to compile, while the optional service stays a type-only import.
- */
-const AUTO: typeof AUTO_PRESET = 'auto'
 
 /** One cancellable asynchronous operation and its shared settlement. */
 interface CancellableOperation {
@@ -5322,7 +5316,7 @@ export class TuiApp {
     }
     const picked = await this.showModal(new SandboxPrompt(
       this.deps.palette, provider, this.agent.session, policy.resolve({ session: this.agent.session }),
-      this.deps.ctx.get('permissionPresets')?.current(this.agent.session) === AUTO,
+      this.deps.ctx.get('permissionPresets')?.current(this.agent.session) === AUTO_PRESET_ID,
     ))
     if (picked !== undefined) await this.runSharedCommand(`/sandbox ${picked.value}`, 'sandbox')
   }

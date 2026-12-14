@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.1/tui-default-permission-auto/guide.md
+/:
+  en: 30b5e96ba5ecc083
+  zh: 38095e2b2de5848e
+/dsh-tui-defaults-fresh-sessions-to-auto-permission:
+  en: b287cba528b43f4a
+  zh: 9977dc0726ccd307
+/dsh-tui-defaults-fresh-sessions-to-auto-permission/change:
+  en: c6c63226c3f62169
+  zh: e67180c752f2f15d
+/dsh-tui-defaults-fresh-sessions-to-auto-permission/migration:
+  en: 2ad661755039f4f3
+  zh: ec8f2d7d819ccaea
