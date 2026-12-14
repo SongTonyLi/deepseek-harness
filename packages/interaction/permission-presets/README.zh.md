@@ -61,7 +61,7 @@ kind: "package-reference"
 
 ### 会话默认值
 
-`permission` 设置命名空间为未来会话持有 `defaultPreset`，且只接受配置预设。创建 Agent 时读取它，将其应用于 Session 的沙箱模式与审批策略，并把应用的预设记录为一次 `permission/preset` 选择。之后的设置变更绝不会改变现有会话。日志中带有 `session/end-seed` 的 Session（包括从空的已存日志恢复的 Session）会保留其有效权限，并只接收缺失的持久事实，而不会接收最新用户默认值；持久化的 `auto` 身份在发布前必须存在 live Auto 注册并通过准入。
+`permission` 设置命名空间为未来会话持有 `defaultPreset`，且只接受配置预设；`configuredDefaultPreset` 返回显式配置的值（在依赖组合推断默认值时返回 `undefined`），使 [`dsh-tui-app`](../../bundle/tui-app/README.zh.md) 等 profile bundle 仅在未配置覆盖时应用各自的新会话默认值。创建 Agent 时读取 `defaultPreset`，将其应用于 Session 的沙箱模式与审批策略，并把应用的预设记录为一次 `permission/preset` 选择。之后的设置变更绝不会改变现有会话。日志中带有 `session/end-seed` 的 Session（包括从空的已存日志恢复的 Session）会保留其有效权限，并只接收缺失的持久事实，而不会接收最新用户默认值；持久化的 `auto` 身份在发布前必须存在 live Auto 注册并通过准入。
 
 -----
 

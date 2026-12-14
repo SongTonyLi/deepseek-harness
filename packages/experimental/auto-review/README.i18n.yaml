@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/auto-review/README.md
 /:
-  en: fdb9237f7c9ddfa6
-  zh: 3bb572e4a945183f
+  en: 9c961375869483be
+  zh: dc1ed2866ec11b95
 /deepseek-ai-dsh-experimental-auto-review:
   en: 566562e610f1b52b
   zh: 88796a19ab0b98b8
 /deepseek-ai-dsh-experimental-auto-review/summary:
-  en: 10e8e61034f7706a
-  zh: 439e21bcff62a12d
+  en: 40b29b98ca78a005
+  zh: 603c0d746f78492f
 /deepseek-ai-dsh-experimental-auto-review/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -18,8 +18,8 @@
   en: 8f9e85817f05aa4d
   zh: f60136fb39abcf29
 /deepseek-ai-dsh-experimental-auto-review/use-this-package/install-into-a-profile:
-  en: 6198fc176a1e77fc
-  zh: f486661a0658f313
+  en: 1a0fd7b8c1df0e18
+  zh: 94de5d1d91e26514
 /deepseek-ai-dsh-experimental-auto-review/use-this-package/headless-supervision:
   en: acaf416a2cac6edb
   zh: bd4bbac098799171
@@ -60,8 +60,8 @@
   en: 8da1089dee147f94
   zh: 87361347bfd10c6c
 /deepseek-ai-dsh-experimental-auto-review/known-limitations-and-deferred-work:
-  en: a48835d5113cbcfd
-  zh: 243ff731c27270b7
+  en: 87473ef1de1cd98e
+  zh: f81ba7a1e301d17b
 /deepseek-ai-dsh-experimental-auto-review/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

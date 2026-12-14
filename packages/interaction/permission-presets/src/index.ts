@@ -231,6 +231,7 @@ export class PermissionPresetService extends TypertRemoteService {
 
   private readonly presets: Record<string, PresetSpec>
   private autoAdmit: (() => void) | undefined
+  private configuredDefault: () => string | undefined
   private defaultSettings: () => PermissionSettings
 
   private permissionProjectionHandle: ProjectionHandle<PermissionProjectionState> | undefined
@@ -250,14 +251,15 @@ export class PermissionPresetService extends TypertRemoteService {
     if (ctx.shell.sandboxMode === undefined) {
       throw new Error('permission: the mounted bash executor does not confine (no sandboxMode) — presets bundle a sandbox mode, so composing this plugin over an unconfined executor is a misconfiguration')
     }
+    this.configuredDefault = () => config.defaultPreset.get()
     const inferredDefault = this.derive(EMPTY_KNOBS)
-    const defaultPreset = config.defaultPreset.get() ?? inferredDefault
+    const defaultPreset = this.configuredDefault() ?? inferredDefault
     if (defaultPreset === CUSTOM_PRESET) {
       throw new Error('permission: composed sandbox and approval defaults match no preset; configure defaultPreset explicitly')
     }
     this.resolve(defaultPreset)
     this.defaultSettings = () => {
-      const defaultPreset = config.defaultPreset.get() ?? inferredDefault
+      const defaultPreset = this.configuredDefault() ?? inferredDefault
       if (!Object.hasOwn(this.presets, defaultPreset)) throw new Error(`permission: unknown default preset "${defaultPreset}"`)
       return { defaultPreset }
     }
@@ -417,6 +419,15 @@ export class PermissionPresetService extends TypertRemoteService {
         this.emitCatalogChanged()
       }
     }, 'permissionPresets.registerAuto()')
+  }
+
+  /**
+   * The explicitly configured default preset, or `undefined` when the
+   * deployment relies on the composition-derived default.
+   * @returns the configured preset name, or `undefined`.
+   */
+  get configuredDefaultPreset(): string | undefined {
+    return this.configuredDefault()
   }
 
   /**

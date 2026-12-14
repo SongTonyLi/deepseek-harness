@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-13-tui-default-permission-auto.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-13-tui-default-permission-auto.md
+/agent-note-default-fresh-tui-sessions-to-auto-permission:
+  en: 786c8a6fff6f7f7f
+  zh: 4cf45ef32d8bb87d
+/agent-note-default-fresh-tui-sessions-to-auto-permission/problem:
+  en: 5d57de3b9a7a1ddc
+  zh: 069c22915586dcbc
+/agent-note-default-fresh-tui-sessions-to-auto-permission/decision:
+  en: 6c72ab2d351ba910
+  zh: c7239be77b46eda5
+/agent-note-default-fresh-tui-sessions-to-auto-permission/alternatives-considered:
+  en: 26fb8d7e3b50d6c8
+  zh: 78e4fc125dc8e612
+/agent-note-default-fresh-tui-sessions-to-auto-permission/consequences:
+  en: b40d46ee62c7c3ee
+  zh: ba85461ad7a2474a
+/agent-note-default-fresh-tui-sessions-to-auto-permission/related-decisions:
+  en: fc491d821fc6830c
+  zh: 73df9bb89733679d

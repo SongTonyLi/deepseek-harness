@@ -700,6 +700,23 @@ describe('new-session default', () => {
     await configurations.get(ctx)!.update({ defaultPreset: 'workspace-write' })
     expect(ctx.permissionPresets.defaultPreset).toBe('workspace-write')
   })
+
+  it('distinguishes an explicit defaultPreset from the composition-inferred default', async () => {
+    const inferred = await mounted()
+    expect(inferred.permissionPresets.defaultPreset).toBe('workspace-write')
+    expect(inferred.permissionPresets.configuredDefaultPreset).toBeUndefined()
+
+    const explicit = await mounted({ config: { defaultPreset: 'danger-full-access' } })
+    expect(explicit.permissionPresets.defaultPreset).toBe('danger-full-access')
+    expect(explicit.permissionPresets.configuredDefaultPreset).toBe('danger-full-access')
+
+    const live = await mountedStore()
+    expect(live.permissionPresets.configuredDefaultPreset).toBeUndefined()
+    await configurations.get(live)!.update({ defaultPreset: 'workspace-write' })
+    expect(live.permissionPresets.configuredDefaultPreset).toBe('workspace-write')
+    await configurations.get(live)!.replace({})
+    expect(live.permissionPresets.configuredDefaultPreset).toBeUndefined()
+  })
 })
 
 describe('PermissionPresetService.setPreset', () => {
