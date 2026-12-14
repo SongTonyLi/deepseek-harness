@@ -292,27 +292,7 @@ async function settled(): Promise<void> {
  * @returns the config `apply` is mounted with.
  */
 function config(overrides: Partial<Config> = {}): Config {
-  return {
-    toolPreviewLines: 8,
-    contextPreviewLines: 4,
-    focusPreviewLines: 12,
-    readerMinColumns: 60,
-    codeHighlight: true,
-    toastMs: 2000,
-    quitGraceMs: 10_000,
-    liveRefreshMs: 1000,
-    streamFadeSteps: 12,
-    streamFadeStepMs: 16,
-    streamPaceFrames: 8,
-    toolRevealFrames: 6,
-    spinnerMs: 100,
-    reducedMotion: false,
-    mouse: false,
-    openBrowser: true,
-    btwTools: [...BTW_TOOLS],
-    btwSandboxedTools: [...BTW_SANDBOXED_TOOLS],
-    ...overrides,
-  }
+  return { ...Config({}), ...overrides }
 }
 
 describe('tui runner', () => {
@@ -1167,13 +1147,15 @@ describe('tui runner', () => {
  * @param input - the fields the entry set.
  * @returns the validated config.
  */
-function validate(input: Partial<Config>): Config {
-  return Config(input as Config)
+function validate(input: Parameters<typeof Config>[0]): Config {
+  return Config(input)
 }
 
 describe('the presentation tunables', () => {
   it('default to the shipped terminal settings', () => {
-    expect(validate({})).toEqual({
+    const { theme, ...rest } = validate({})
+    expect(theme.get()).toEqual({ preset: 'tokyo-night', colors: {} })
+    expect(rest).toEqual({
       toolPreviewLines: 8,
       contextPreviewLines: 4,
       focusPreviewLines: 12,

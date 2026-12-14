@@ -11,7 +11,8 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionLogOffset, type SessionId } from '@deepseek-ai/dsh-session'
 import { applyChildComposition, childSessionMeta } from '@deepseek-ai/dsh-subagent'
 import { BTW_SANDBOXED_TOOLS, BTW_TOOLS, restrictBtwAgent } from '../src/btw.ts'
-import type { Config } from '../src/index.ts'
+import { Config } from '../src/index.ts'
+import type { ThemeSelection } from '../src/theme.ts'
 
 /** Runtime-context name of the narration entry. */
 export const NARRATION_CONTEXT = 'tui:subagent-narration'
@@ -20,28 +21,23 @@ export const NARRATION_CONTEXT = 'tui:subagent-narration'
 export const NARRATION_SENTENCE = 'Before each tool call, say in one short sentence what you are doing and why it serves the task, so your progress can be followed.'
 
 /**
+ * The terminal configuration as plain data: what the fixture entry's YAML
+ * writes, and what an entry mounted without a schema receives.
+ * @returns the same fields the plugin is mounted with, volatile ones read.
+ */
+export function terminalConfigData(): Omit<Config, 'theme'> & { theme: ThemeSelection } {
+  const { theme, ...rest } = terminalConfig()
+  return { ...rest, theme: theme.get() }
+}
+
+/**
  * The validated terminal configuration, with each field at the value the
  * runner's own spec bench uses.
  * @returns the config the plugin entry is mounted with.
  */
 export function terminalConfig(): Config {
   return {
-    toolPreviewLines: 8,
-    contextPreviewLines: 4,
-    focusPreviewLines: 12,
-    readerMinColumns: 60,
-    codeHighlight: true,
-    toastMs: 2000,
-    quitGraceMs: 10_000,
-    liveRefreshMs: 1000,
-    streamFadeSteps: 12,
-    streamFadeStepMs: 16,
-    streamPaceFrames: 8,
-    toolRevealFrames: 6,
-    spinnerMs: 100,
-    reducedMotion: false,
-    mouse: false,
-    openBrowser: true,
+    ...Config({}),
     btwTools: [...BTW_TOOLS],
     btwSandboxedTools: [...BTW_SANDBOXED_TOOLS],
   }

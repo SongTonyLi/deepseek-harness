@@ -221,6 +221,8 @@ import {
   type FooterSegmentId,
 } from './footer.ts'
 import { ApprovalPrompt, DetailPrompt, ModalQueue, PickPrompt, QuestionPrompt, type ModalPrompt, type PickItem } from './prompts.ts'
+import { THEME_PRESETS, type ThemeSelection } from './theme.ts'
+import { ThemePrompt } from './theme-prompt.ts'
 import {
   activityBoardView,
   activityNarration,
@@ -613,6 +615,13 @@ export interface TuiAppDeps {
    * the terminal's mouse reports on for as long as the application runs.
    */
   palette: Palette
+  /**
+   * Store the theme `/theme` settled on as the one later launches start with.
+   * The palette already draws it; a rejection is reported and the theme stays
+   * in force for this run.
+   * @param selection - the theme to keep.
+   */
+  saveTheme(selection: ThemeSelection): Promise<void>
   /** Collapsed tool-card body rows. */
   toolPreviewLines: number
   /** Collapsed body rows of a system prompt or an injected context block. */
@@ -742,6 +751,7 @@ const LOCAL_COMMANDS: readonly CompletableCommand[] = [
   { name: 'parent', description: 'Return from a subagent view or a /btw side agent to the session it was opened from' },
   { name: 'btw', description: 'Open a temporary side agent with this session\'s context to ask questions while the agent works (/btw <question>)', hint: '<question>' },
   { name: 'settings', description: 'Inspect or change settings (/settings, /settings <ns>, /settings <ns> <path> <value>, /settings reset <ns>)' },
+  { name: 'theme', description: 'Pick the color theme or recolor single roles; the screen previews each choice (Enter saves, Esc restores; /theme <preset>)', hint: '[preset]' },
   { name: 'search', description: 'Pick the web-search route (/search deepseek, /search openrouter [model])', hint: '<route>' },
   { name: 'plugins', description: 'List the composed plugins (/plugins bundles, /plugins enable|disable <id>, /plugins add <spec>, /plugins remove <name>)' },
   { name: 'tools', description: 'Expand or collapse every tool card and context row' },
@@ -4660,6 +4670,9 @@ export class TuiApp {
       case 'search':
         await this.chooseSearchRoute(argument)
         return
+      case 'theme':
+        await this.chooseTheme(argument)
+        return
       case 'sessions':
       case 'resume':
         await this.openSessionPicker()
@@ -5272,6 +5285,63 @@ export class TuiApp {
    * `openrouter` provider.
    * @param argument - a route id with an optional OpenRouter model, or empty for the picker.
    */
+  /**
+   * `/theme`: preview presets and role colors on the live screen, then keep or
+   * restore. `/theme <preset>` selects a preset without overrides directly.
+   * The chosen theme draws at once; saving it for later launches may fail,
+   * which is reported without undoing it.
+   * @param argument - a preset id, or empty to open the picker.
+   */
+  private async chooseTheme(argument: string): Promise<void> {
+    const before = this.deps.palette.theme()
+    let picked: ThemeSelection | undefined
+    if (argument === '') {
+      picked = await this.showModal(new ThemePrompt(this.deps.palette, before, (selection) => { this.applyTheme(selection) }))
+    } else {
+      const preset = THEME_PRESETS.find(candidate => candidate.id === argument)
+      if (preset === undefined) {
+        this.notice(`unknown theme "${argument}" (available: ${THEME_PRESETS.map(candidate => candidate.id).join(', ')})`, 'error')
+        return
+      }
+      picked = { preset: preset.id, colors: {} }
+    }
+    if (picked === undefined) {
+      this.applyTheme(before)
+      return
+    }
+    this.applyTheme(picked)
+    const label = THEME_PRESETS.find(candidate => candidate.id === picked.preset)?.label ?? picked.preset
+    const custom = Object.keys(picked.colors).length
+    const name = custom === 0 ? label : `${label} with ${String(custom)} custom color${custom === 1 ? '' : 's'}`
+    try {
+      await this.deps.saveTheme(picked)
+      this.notice(`theme: ${name}`)
+    } catch (error: unknown) {
+      this.notice(`theme: ${name} for this run; saving it failed: ${describeFailure(error)}`, 'error')
+    }
+  }
+
+  /**
+   * Draw everything on screen in `selection` from the next frame. Lines that
+   * have scrolled above the renderer's window keep their colors, because
+   * repainting them would discard the terminal's scrollback.
+   * @param selection - the theme to draw with.
+   */
+  private applyTheme(selection: ThemeSelection): void {
+    this.deps.palette.setTheme(selection)
+    this.tui.holdScrollbackColors()
+    this.tui.invalidate()
+    this.refreshHeader()
+    this.refreshFooter()
+    this.refreshQueue()
+    this.refreshJobs()
+    this.refreshSubagentPanel()
+    this.refreshTeamPanel()
+    if (this.activitySlot.children.length > 0) this.refreshActivityBoard()
+    this.syncEditorBorder()
+    this.tui.requestRender()
+  }
+
   private async chooseSearchRoute(argument: string): Promise<void> {
     try {
       const [typed, model, ...extra] = argument === '' ? [] : argument.split(/\s+/u)

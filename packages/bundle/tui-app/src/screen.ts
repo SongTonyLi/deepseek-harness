@@ -32,10 +32,14 @@
  * Every frame leaves here without its key marks: the screen takes them out
  * of the finished frame, overlays composited, and keeps where each marked
  * key was drawn ({@link GuardedMainScreen.keyFrame}).
+ *
+ * After {@link GuardedMainScreen.holdScrollbackColors}, a recolored line
+ * above the window is written as the terminal already holds it, so a theme
+ * change repaints the window and keeps the scrollback.
  * @module @deepseek-ai/dsh-tui-app/screen
  */
 
-import { TuiMainScreen, type Terminal } from '@earendil-works/pi-tui'
+import { stripTerminalSequences, TuiMainScreen, type Terminal } from '@earendil-works/pi-tui'
 import { EMPTY_KEY_FRAME, takeKeyFrame, type KeyFrame } from './key-chips.ts'
 
 /**
@@ -154,6 +158,12 @@ export class GuardedMainScreen extends TuiMainScreen {
    * above that frame's own viewport, which a frame written in full lowers.
    */
   private settledAboveViewport = false
+  /** Whether lines above the window keep the colors the terminal holds; see {@link GuardedMainScreen.holdScrollbackColors}. */
+  private holdingColors = false
+  /** The lines the terminal holds, read while holding colors. */
+  private heldLines: readonly string[] = []
+  /** The top of the window those lines were written with. */
+  private heldTop = 0
   /**
    * @param terminal - the terminal the tree renders into.
    * @param showHardwareCursor - whether the terminal's own cursor is the caret.
@@ -244,7 +254,36 @@ export class GuardedMainScreen extends TuiMainScreen {
   protected override applyLineResets(lines: string[]): string[] {
     const marked = takeKeyFrame(lines)
     this.keys = marked.keys
-    return super.applyLineResets(marked.lines)
+    const reset = super.applyLineResets(marked.lines)
+    return this.holdingColors ? this.keepHeldColors(reset) : reset
+  }
+
+  /**
+   * From now on, write a line above the window that differs from the line the
+   * terminal holds only in its escape sequences as the held line. The renderer
+   * cannot repaint above the window without discarding the scrollback, so a
+   * palette change leaves those lines in the colors they were written in and
+   * recolors everything the window shows. Text changes above the window still
+   * reach the renderer unchanged.
+   */
+  holdScrollbackColors(): void {
+    this.holdingColors = true
+  }
+
+  /**
+   * Replace each recolored line above the window with the line the terminal holds.
+   * @param lines - the finished frame, line resets applied.
+   * @returns the frame, with color-only changes above the window undone.
+   */
+  private keepHeldColors(lines: string[]): string[] {
+    const held = this.heldLines
+    const top = Math.min(this.heldTop, held.length, lines.length)
+    for (let index = 0; index < top; index += 1) {
+      const before = held[index] ?? ''
+      const line = lines[index] ?? ''
+      if (line !== before && stripTerminalSequences(line) === stripTerminalSequences(before)) lines[index] = before
+    }
+    return lines
   }
 
   /**
@@ -276,8 +315,14 @@ export class GuardedMainScreen extends TuiMainScreen {
     const content = pageContentWidth(width)
     const margin = pageMargin(width)
     // The renderer moves `previousViewportTop` only while it writes a frame, so
-    // one reading holds for every pass over this one.
-    const previousTop = this.captureRenderState().previousViewportTop
+    // one reading holds for every pass over this one. The same reading is what
+    // a held color is judged against, so no frame copies the lines twice.
+    const state = this.captureRenderState()
+    const previousTop = state.previousViewportTop
+    if (this.holdingColors) {
+      this.heldLines = state.previousLines
+      this.heldTop = previousTop
+    }
     let lines = indentFrame(super.render(content), margin)
     for (let pass = 0; pass < SETTLE_PASSES; pass += 1) {
       if (!this.guard(Math.max(previousTop, lines.length - this.terminal.rows), content, lines.length)) break

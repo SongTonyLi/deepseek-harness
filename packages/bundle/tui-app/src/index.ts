@@ -9,7 +9,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
@@ -35,7 +35,9 @@ import { FOCUS_PREVIEW_LINES } from './inspector.ts'
 import { AUTO_PRESET_ID } from './permission.ts'
 import { QUIT_NOTICE_MS, quitOutcome, runQuit, safeWork, type QuitWork } from './quit.ts'
 import { READER_MIN_COLUMNS } from './reader.ts'
+import { setSetting } from './catalog.ts'
 import { createPalette } from './style.ts'
+import { ThemeSelectionSchema, type ThemeSelection } from './theme.ts'
 import { internals, type TuiHost } from './internals.ts'
 import { TOAST_MS } from './toast.ts'
 import { describeFailure } from './transcript.ts'
@@ -212,6 +214,13 @@ export interface Config {
   /** Permit local default-browser handoff for authorization pages. */
   openBrowser: boolean
   /**
+   * The color theme the terminal starts with: a preset (`tokyo-night`,
+   * `tokyo-night-day`, `catppuccin-mocha`, or `gruvbox-dark`) and `#rrggbb`
+   * overrides for single roles. `/theme` previews choices on the running
+   * screen and writes the one it keeps here through the settings service.
+   */
+  theme: Volatile<ThemeSelection>
+  /**
    * Global tools a `/btw` side agent may call. Every other global tool is
    * hidden from it and refused if called. Name only tools that read: the side
    * agent shares the workspace with the working agent it was opened beside.
@@ -228,7 +237,7 @@ export interface Config {
   btwSandboxedTools: string[]
 }
 
-export const Config: z<Config> = z.object({
+export const Config = z.object({
   prompt: z.string(),
   resume: z.string(),
   toolPreviewLines: z.natural().min(1).default(8),
@@ -247,6 +256,7 @@ export const Config: z<Config> = z.object({
   reducedMotion: z.boolean().default(false),
   mouse: z.boolean().default(false),
   openBrowser: z.boolean().default(true),
+  theme: ThemeSelectionSchema.volatile(),
   btwTools: z.array(z.string()).default([...BTW_TOOLS]),
   btwSandboxedTools: z.array(z.string()).default([...BTW_SANDBOXED_TOOLS]),
 })
@@ -562,7 +572,10 @@ async function run(ctx: Context, config: Config, host: TuiHost): Promise<void> {
     host: sessions,
     initial,
     terminal: host.createTerminal(),
-    palette: createPalette(host.color, config.mouse, host.depth),
+    palette: createPalette(host.color, config.mouse, host.depth, config.theme.get()),
+    saveTheme: async (selection) => {
+      await setSetting(ctx, ctx.fiber.entry?.options.id ?? name, 'theme', JSON.stringify(selection))
+    },
     toolPreviewLines: config.toolPreviewLines,
     contextPreviewLines: config.contextPreviewLines,
     focusPreviewLines: config.focusPreviewLines,
