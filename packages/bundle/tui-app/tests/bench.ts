@@ -25,7 +25,8 @@ import { FOCUS_PREVIEW_LINES } from '../src/inspector.ts'
 import type { QuitRequest } from '../src/quit.ts'
 import { READER_MIN_COLUMNS } from '../src/reader.ts'
 import { ACTIVITY_SPINNERS, TOOL_SPINNERS, type ActivityStatus } from '../src/spinner.ts'
-import { createPalette } from '../src/style.ts'
+import { createPalette, type PaletteDepth } from '../src/style.ts'
+import type { ThemeSelection } from '../src/theme.ts'
 import { TOAST_MS } from '../src/toast.ts'
 
 /**
@@ -305,6 +306,8 @@ export interface Bench {
   app: TuiApp
   /** The sessions handed to `onQuit`. */
   quits: BoundSession[]
+  /** Themes `/theme` saved, in order. */
+  themeSaves: ThemeSelection[]
   /** The census and cause handed to `onQuit`, one per entry of {@link Bench.quits}. */
   requests: QuitRequest[]
   /** What the scripted host was asked for, e.g. `create`, `resume:session-x`, `fork:session-x`, `aside:session-x`. */
@@ -493,6 +496,10 @@ export async function bench(options: {
    * hand-built Context has.
    */
   saveDefaultModel?: (selection: ModelSelection) => Promise<void>
+  /** Store a theme `/theme` keeps; records into {@link Bench.themeSaves} by default. */
+  saveTheme?: (selection: ThemeSelection) => Promise<void>
+  /** The palette depth; `ansi256` by default. */
+  depth?: PaletteDepth
   before?(ctx: Context): Promise<void> | void
 } = {}): Promise<Bench> {
   const ctx = new Context()
@@ -571,6 +578,7 @@ export async function bench(options: {
   const terminal = new FakeTerminal()
   if (options.background !== false) terminal.backgroundReply = options.background ?? 'not-a-color'
   const quits: BoundSession[] = []
+  const themeSaves: ThemeSelection[] = []
   const requests: QuitRequest[] = []
   const hostCalls: string[] = []
   const opened: { bound: BoundSession; disposed: number }[] = []
@@ -650,7 +658,8 @@ export async function bench(options: {
     host,
     initial,
     terminal,
-    palette: createPalette(options.color ?? false, options.clickableKeys ?? false),
+    palette: createPalette(options.color ?? false, options.clickableKeys ?? false, options.depth ?? 'ansi256'),
+    saveTheme: options.saveTheme ?? ((selection) => { themeSaves.push(selection); return Promise.resolve() }),
     toolPreviewLines: options.toolPreviewLines ?? 3,
     contextPreviewLines: options.contextPreviewLines ?? CONTEXT_PREVIEW_LINES,
     focusPreviewLines: options.focusPreviewLines ?? FOCUS_PREVIEW_LINES,
@@ -699,6 +708,7 @@ export async function bench(options: {
     terminal,
     app,
     quits,
+    themeSaves,
     requests,
     hostCalls,
     opened,

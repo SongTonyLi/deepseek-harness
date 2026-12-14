@@ -48,10 +48,13 @@ import { renderContextSections, renderContextSnapshot, type PromptAssembly } fro
 import { afterEach, describe, expect, it } from 'vitest'
 import { apply, type Config } from '../src/index.ts'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import { NARRATION_CONTEXT, NARRATION_SENTENCE, terminalConfig } from './narration-fixtures.ts'
+import { NARRATION_CONTEXT, NARRATION_SENTENCE, terminalConfigData } from './narration-fixtures.ts'
 
 /** Global slot the fixture entry calls; the Loader imports the fixture through Node's resolver, which cannot load this spec's sources. */
 const ENTRY_GLOBAL = '__dshTuiNarrationEntry'
+
+/** The entry config this spec writes and expects the fixture entry to receive. */
+const ENTRY_CONFIG = terminalConfigData()
 
 const PARENT_ID = brandString<SessionId>('parent')
 const PARENT_PROMPT = 'narration parent task'
@@ -108,7 +111,7 @@ async function boot({ applyEntry = true }: { applyEntry?: boolean } = {}): Promi
   writeFileSync(join(dir, 'cordis.yml'), [
     '- id: tui-app',
     `  name: ${JSON.stringify(pathToFileURL(join(dir, 'tui-app-entry.mjs')).href)}`,
-    `  config: ${JSON.stringify(terminalConfig())}`,
+    `  config: ${JSON.stringify(ENTRY_CONFIG)}`,
     '',
   ].join('\n'))
   Object.assign(globalThis, {
@@ -179,7 +182,7 @@ async function delegate(tree: Booted): Promise<{ parent: Agent } & StartedChild>
 describe('subagent narration through the Loader and the subagent tool', () => {
   it('applies the terminal entry once, with the terminal configuration', async () => {
     const { applied } = await boot()
-    expect(applied).toEqual([terminalConfig()])
+    expect(applied).toEqual([ENTRY_CONFIG])
   })
 
   it('gives a tool-started child the narration directly after its delegation statement, with the exact sentence', async () => {

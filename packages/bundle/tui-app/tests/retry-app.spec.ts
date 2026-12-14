@@ -64,7 +64,7 @@ async function setup(options: { code?: BuiltinLlmFailureCode; service?: boolean;
     const terminal = new FakeTerminal()
     terminal.backgroundReply = 'not-a-color'
     const app = new TuiApp({
-      ctx, host, initial: bind(agent), terminal, palette: createPalette(false), toolPreviewLines: 3,
+      ctx, host, initial: bind(agent), terminal, palette: createPalette(false), saveTheme: () => Promise.resolve(), toolPreviewLines: 3,
       contextPreviewLines: 3, focusPreviewLines: 3, readerMinColumns: 80, codeHighlight: false,
       toastMs: 1000, liveRefreshMs: 1000, fadeSteps: 2, fadeStepMs: 50, streamPaceFrames: 0,
       toolRevealFrames: 0, spinnerMs: 100, reducedMotion: true, env: {}, now: Date.now,

@@ -404,10 +404,10 @@ export class NoticeBlock implements Component {
 
   constructor(
     private readonly theme: BlockTheme,
-    text: string,
+    private words: string,
     private readonly tone: 'dim' | 'error' | 'success' = 'dim',
   ) {
-    this.text = this.paint(text)
+    this.text = this.paint()
   }
 
   /**
@@ -415,16 +415,18 @@ export class NoticeBlock implements Component {
    * @param text - the new notice text.
    */
   setText(text: string): void {
-    this.text = this.paint(text)
+    this.words = text
+    this.text = this.paint()
   }
 
-  private paint(text: string): Text {
+  private paint(): Text {
     const palette = this.theme.palette
-    return new Text(paintKeys(palette, `· ${text}`, palette[this.tone], 'prose'), 0, 0)
+    return new Text(paintKeys(palette, `· ${this.words}`, palette[this.tone], 'prose'), 0, 0)
   }
 
+  /** Drop the drawing and style the words again, so a theme change recolors the notice. */
   invalidate(): void {
-    this.text.invalidate()
+    this.text = this.paint()
   }
 
   render(width: number): string[] {

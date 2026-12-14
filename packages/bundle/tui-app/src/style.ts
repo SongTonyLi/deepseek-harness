@@ -1,8 +1,9 @@
 /**
- * The terminal palette: one table of SGR open/close pairs behind named roles,
- * so components never emit raw escape codes. Colored roles draw from the
- * Tokyo Night (Night) hues, as 24-bit color on a terminal that declares
- * truecolor and as the nearest xterm-256 index otherwise. A disabled palette
+ * The terminal palette: SGR open/close pairs behind named roles, so
+ * components never emit raw escape codes. Colored roles draw from the theme
+ * in force ({@link ./theme.ts}), Tokyo Night by default, as 24-bit color on a
+ * terminal that declares truecolor and as the nearest xterm-256 index
+ * otherwise; `/theme` recolors a running palette in place. A disabled palette
  * returns text unchanged for dumb terminals and captured output. The palette
  * also says whether the keys a surface names are clickable, because it is what
  * every surface draws a key chip with.
@@ -11,19 +12,12 @@
 
 import { visibleWidth, wrapTextWithAnsi, type EditorTheme, type MarkdownTheme, type SelectListTheme } from '@earendil-works/pi-tui'
 import type { DiffMark } from './diff.ts'
+import { DEFAULT_THEME, resolveTheme, swatchOpen, type Hue, type PaletteDepth, type ThemeRole, type ThemeSelection } from './theme.ts'
 
 /** One styling function: wraps `text` in an SGR pair, or returns it verbatim. */
 export type Style = (text: string) => string
 
-/** The Tokyo Night (Night) hues the palette's colored roles draw from. */
-export type Hue = 'blue' | 'cyan' | 'teal' | 'green' | 'yellow' | 'orange' | 'red' | 'magenta' | 'purple'
-
-/** How the palette encodes a hue. */
-export type PaletteDepth =
-  /** `ESC[38;2;R;G;Bm`, the exact Tokyo Night color. */
-  | 'truecolor'
-  /** `ESC[38;5;Nm`, the nearest of the 256 indexed colors. */
-  | 'ansi256'
+export type { Hue, PaletteDepth }
 
 /** Semantic roles the terminal surface draws with. */
 export interface Palette {
@@ -34,34 +28,34 @@ export interface Palette {
   underline: Style
   /** Scratched-out text, used for completed todo content. */
   strikethrough: Style
-  /** Blue brand and focus color. */
+  /** Brand and focus color; blue in the default theme. */
   accent: Style
-  /** Orange heading and list-marker color. */
+  /** Heading and list-marker color; orange in the default theme. */
   heading: Style
-  /** Magenta links, inline code, and secondary status facts. */
+  /** Links, inline code, and secondary status facts; magenta in the default theme. */
   link: Style
-  /** Green. */
+  /** Green in the default theme. */
   success: Style
-  /** Yellow. */
+  /** Yellow in the default theme. */
   warning: Style
-  /** Red. */
+  /** Red in the default theme. */
   error: Style
-  /** Cyan name of a tool a call runs. */
+  /** Name of a tool a call runs; cyan in the default theme. */
   tool: Style
-  /** Teal subject of a tool call: the path, command, or query it acts on. */
+  /** Subject of a tool call: the path, command, or query it acts on; teal in the default theme. */
   subject: Style
-  /** Purple name of the model a session talks to. */
+  /** Name of the model a session talks to; purple in the default theme. */
   model: Style
   /** Inverted foreground/background, used for the selected row. */
   inverse: Style
   /**
-   * A dark-grey background tint behind the user's own prompt rows; only the
+   * A background tint behind the user's own prompt rows; only the
    * background changes, so every foreground role nests inside it.
    */
   band: Style
   /**
-   * A darker tint than {@link Palette.band}, closer to the terminal
-   * background, behind a prompt steered or injected into a running turn.
+   * A tint closer to the terminal background than {@link Palette.band},
+   * behind a prompt steered or injected into a running turn.
    */
   injectedBand: Style
   /** The background tint filling a row a diff adds; foreground roles nest inside it. */
@@ -87,69 +81,42 @@ export interface Palette {
    * so keys stay clickable without color.
    */
   readonly clickableKeys: boolean
+  /**
+   * The theme the colored roles draw with now.
+   * @returns the selection last passed to {@link Palette.setTheme}, or the one the palette was built with.
+   */
+  theme(): ThemeSelection
+  /**
+   * Recolor every role and hue. Each role keeps its function identity, so
+   * themes, components, and closures that captured a role draw the new color
+   * from their next call; text already styled keeps the codes it was given.
+   * @param selection - the theme to draw with.
+   */
+  setTheme(selection: ThemeSelection): void
+  /**
+   * A two-cell block in an arbitrary color, for showing a color before it is applied.
+   * @param hex - a `#rrggbb` color.
+   * @returns the painted block, or the block unstyled when the palette is disabled.
+   */
+  swatch(hex: string): string
 }
 
 const ESC = '\u001b['
 
-/** SGR that resets the foreground, closing every hue. */
+/** SGR that resets the foreground, closing every foreground role and hue. */
 const FOREGROUND_CLOSE = '39'
 
-/** Each hue's Tokyo Night (Night) color and its nearest xterm-256 index. */
-const HUES: Record<Hue, readonly [rgb: string, ansi256: number]> = {
-  blue: ['#7aa2f7', 111],
-  cyan: ['#7dcfff', 117],
-  teal: ['#73daca', 80],
-  green: ['#9ece6a', 149],
-  yellow: ['#e0af68', 179],
-  orange: ['#ff9e64', 215],
-  red: ['#f7768e', 210],
-  magenta: ['#bb9af7', 141],
-  purple: ['#9d7cd8', 140],
-}
+/** SGR that resets the background, closing every band. */
+const BACKGROUND_CLOSE = '49'
 
-/** Roles that are one hue as a foreground. */
-type HueRole = 'accent' | 'heading' | 'link' | 'success' | 'warning' | 'error' | 'tool' | 'subject' | 'model' | 'addedSign' | 'removedSign'
-
-/** The hue each colored role draws in. */
-const ROLE_HUES: Record<HueRole, Hue> = {
-  accent: 'blue',
-  heading: 'orange',
-  link: 'magenta',
-  success: 'green',
-  warning: 'yellow',
-  error: 'red',
-  tool: 'cyan',
-  subject: 'teal',
-  model: 'purple',
-  addedSign: 'green',
-  removedSign: 'red',
-}
-
-/** SGR open/close code pairs of the roles that are not a hue. */
-const SGR: Record<Exclude<keyof Palette, HueRole | 'hue' | 'enabled' | 'clickableKeys'>, readonly [open: string, close: string]> = {
+/** SGR open/close code pairs of the roles that are not a color. */
+const SGR: Record<'dim' | 'bold' | 'italic' | 'underline' | 'strikethrough' | 'inverse', readonly [open: string, close: string]> = {
   dim: ['2', '22'],
   bold: ['1', '22'],
   italic: ['3', '23'],
   underline: ['4', '24'],
   strikethrough: ['9', '29'],
   inverse: ['7', '27'],
-  band: ['48;5;236', '49'],
-  injectedBand: ['48;5;234', '49'],
-  addedBand: ['48;5;22', '49'],
-  removedBand: ['48;5;52', '49'],
-}
-
-/**
- * The SGR parameters that set one hue as the foreground.
- * @param hue - the hue.
- * @param depth - how the terminal encodes it.
- * @returns e.g. `38;2;122;162;247` or `38;5;111`.
- */
-function hueOpen(hue: Hue, depth: PaletteDepth): string {
-  const [rgb, ansi256] = HUES[hue]
-  if (depth === 'ansi256') return `38;5;${String(ansi256)}`
-  const value = Number.parseInt(rgb.slice(1), 16)
-  return `38;2;${String(value >> 16)};${String((value >> 8) & 0xff)};${String(value & 0xff)}`
 }
 
 /**
@@ -171,18 +138,27 @@ export function paletteDepth(env: NodeJS.ProcessEnv): PaletteDepth {
   return declaresTruecolor(env) ? 'truecolor' : 'ansi256'
 }
 
+/** The swatch glyphs: two full blocks, about one square cell pair. */
+const SWATCH = '██'
+
 /**
  * Build the palette.
  * @param enabled - whether escape sequences are emitted; false makes every role the identity.
  * @param clickableKeys - whether key chips carry click marks; false by default.
- * @param depth - how hues are encoded; `ansi256` by default.
+ * @param depth - how colors are encoded; `ansi256` by default.
+ * @param theme - the colors the roles start with; {@link DEFAULT_THEME} by default.
  * @returns the palette.
  */
-export function createPalette(enabled: boolean, clickableKeys = false, depth: PaletteDepth = 'ansi256'): Palette {
-  const wrap = (open: string, close: string): Style =>
-    enabled ? text => `${ESC}${open}m${text}${ESC}${close}m` : text => text
-  const role = (name: keyof typeof SGR): Style => wrap(...SGR[name])
-  const paint = (name: Hue): Style => wrap(hueOpen(name, depth), FOREGROUND_CLOSE)
+export function createPalette(enabled: boolean, clickableKeys = false, depth: PaletteDepth = 'ansi256', theme: ThemeSelection = DEFAULT_THEME): Palette {
+  let selection = theme
+  let resolved = resolveTheme(selection, depth)
+  const wrap = (open: () => string, close: string): Style =>
+    enabled ? text => `${ESC}${open()}m${text}${ESC}${close}m` : text => text
+  const role = (name: keyof typeof SGR): Style => wrap(() => SGR[name][0], SGR[name][1])
+  const colored = (name: ThemeRole, close: string): Style => wrap(() => resolved.roles[name], close)
+  const fg = (name: ThemeRole): Style => colored(name, FOREGROUND_CLOSE)
+  const bg = (name: ThemeRole): Style => colored(name, BACKGROUND_CLOSE)
+  const paint = (name: Hue): Style => wrap(() => resolved.hues[name], FOREGROUND_CLOSE)
   const hue: Record<Hue, Style> = {
     blue: paint('blue'),
     cyan: paint('cyan'),
@@ -194,32 +170,37 @@ export function createPalette(enabled: boolean, clickableKeys = false, depth: Pa
     magenta: paint('magenta'),
     purple: paint('purple'),
   }
-  const colored = (name: HueRole): Style => hue[ROLE_HUES[name]]
   return {
     dim: role('dim'),
     bold: role('bold'),
     italic: role('italic'),
     underline: role('underline'),
     strikethrough: role('strikethrough'),
-    accent: colored('accent'),
-    heading: colored('heading'),
-    link: colored('link'),
-    success: colored('success'),
-    warning: colored('warning'),
-    error: colored('error'),
-    tool: colored('tool'),
-    subject: colored('subject'),
-    model: colored('model'),
+    accent: fg('accent'),
+    heading: fg('heading'),
+    link: fg('link'),
+    success: fg('success'),
+    warning: fg('warning'),
+    error: fg('error'),
+    tool: fg('tool'),
+    subject: fg('subject'),
+    model: fg('model'),
     inverse: role('inverse'),
-    band: role('band'),
-    injectedBand: role('injectedBand'),
-    addedBand: role('addedBand'),
-    removedBand: role('removedBand'),
-    addedSign: colored('addedSign'),
-    removedSign: colored('removedSign'),
+    band: bg('band'),
+    injectedBand: bg('injectedBand'),
+    addedBand: bg('addedBand'),
+    removedBand: bg('removedBand'),
+    addedSign: fg('addedSign'),
+    removedSign: fg('removedSign'),
     hue,
     enabled,
     clickableKeys,
+    theme: () => selection,
+    setTheme: (next) => {
+      selection = next
+      resolved = resolveTheme(next, depth)
+    },
+    swatch: hex => enabled ? `${ESC}${swatchOpen(hex, depth)}m${SWATCH}${ESC}${FOREGROUND_CLOSE}m` : SWATCH,
   }
 }
 

@@ -6408,7 +6408,8 @@ export interface Config {
 ## `@deepseek-ai/dsh-tui-app`
 
 - `inject`: `agentDefaultModel` · `agents` · `sessions`
-- `source`: [`packages/bundle/tui-app/src/index.ts:51`](../packages/bundle/tui-app/src/index.ts)
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/bundle/tui-app/src/index.ts:53`](../packages/bundle/tui-app/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the invocation resolved from this app's injected provider service, plus presentation tunables. */
@@ -6576,6 +6577,13 @@ export interface Config {
   /** Permit local default-browser handoff for authorization pages. */
   openBrowser: boolean
   /**
+   * The color theme the terminal starts with: a preset (`tokyo-night`,
+   * `tokyo-night-day`, `catppuccin-mocha`, or `gruvbox-dark`) and `#rrggbb`
+   * overrides for single roles. `/theme` previews choices on the running
+   * screen and writes the one it keeps here through the settings service.
+   */
+  theme: Volatile<ThemeSelection>
+  /**
    * Global tools a `/btw` side agent may call. Every other global tool is
    * hidden from it and refused if called. Name only tools that read: the side
    * agent shares the workspace with the working agent it was opened beside.
@@ -6591,6 +6599,34 @@ export interface Config {
    */
   btwSandboxedTools: string[]
 }
+
+/**
+ * The theme in force: a preset, and the roles the user recolored on top of
+ * it. A role without an override draws in its preset's color.
+ */
+export interface ThemeSelection {
+  /** The preset the roles draw from. */
+  preset: ThemePreset
+  /** Roles drawn in another color than the preset's, as `#rrggbb`. */
+  colors: Partial<Record<ThemeRole, HexColor>>
+}
+
+/** A preset `/theme` offers. */
+export type ThemePreset = 'tokyo-night' | 'tokyo-night-day' | 'catppuccin-mocha' | 'gruvbox-dark'
+
+/** Every role a theme can recolor. */
+export type ThemeRole = ForegroundRole | BackgroundRole
+
+/** A `#rrggbb` color. */
+export type HexColor = string
+
+/** Roles drawn as one foreground color. */
+export type ForegroundRole =
+  | 'accent' | 'heading' | 'link' | 'success' | 'warning' | 'error'
+  | 'tool' | 'subject' | 'model' | 'addedSign' | 'removedSign'
+
+/** Roles drawn as one background tint. */
+export type BackgroundRole = 'band' | 'injectedBand' | 'addedBand' | 'removedBand'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tui-app -->
 
