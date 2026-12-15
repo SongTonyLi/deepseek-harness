@@ -214,7 +214,7 @@ follow-ups 面板持有键盘时：
 | `/jobs` | 浏览本会话的后台作业，即用 `Ctrl+B` 移走的调用与 agent 启动的作业，附带状态与耗时；`Enter` 显示一个作业的状态与输出末尾，`Ctrl+K` 停止高亮的作业 |
 | `/settings [ns [path value]]` | 列出命名空间、显示某一个或设置某个字段；`/settings reset <ns>` 恢复默认 |
 | `/theme [preset]` | 打开主题选择器：移动高亮即按每个预设重绘屏幕，`Customize colors…` 列出主题着色的 15 个角色（含提示与 diff 的背景带），为某个角色输入 `#rrggbb` 也会立即重绘屏幕；`Enter` 保留该选择并为后续启动保存，`Esc` 恢复原先生效的主题。`/theme <preset>` 直接选择 `tokyo-night`、`tokyo-night-day`、`catppuccin-mocha` 或 `gruvbox-dark`。保存会写入本插件设置命名空间的 `theme` 字段，终端在启动时读取 |
-| `/plugins` | 已组合的插件及其启用状态与生命周期阶段；`/plugins bundles` 列出 profile 的组合包，`/plugins enable <id>` 与 `/plugins disable <id>` 切换某个插件条目或组合包，`/plugins add <spec>` 安装组合包，`/plugins remove <name>` 移除组合包 |
+| `/plugins`（别名 `/plugin`） | 在 profile 的插件管理器之上打开可选择的选择器：组合包列表与插件列表（`Tab` 切换），每行带开关框，列表下方说明高亮行提供什么、切换它会做什么；`Space` 或 `Enter` 开启或关闭并保存该选择，被锁定的行会说明为何不能更改，关闭时打印每条确认。没有插件管理器时列出已组合的插件。`/plugins list` 打印该列表，`/plugins bundles` 列出 profile 的组合包，`/plugins enable <id>` 与 `/plugins disable <id>` 切换某个插件条目或组合包，`/plugins add <spec>` 安装组合包，`/plugins remove <name>` 移除组合包 |
 | `/tools` | 像 `Ctrl+O` 一样展开或折叠所有工具卡片与上下文行 |
 | `/turns` | 像 `Ctrl+G` 一样整屏读出对话记录，各轮次并排 |
 | `/btw <question>` | 打开一个带有本会话上下文的临时旁路 agent 并向它提问；它可以使用只读工具，本会话继续工作且看不到它，`Ctrl+P` 结束它。在旁路 agent 中，`/btw <question>` 向它再提一个问题 |
@@ -372,7 +372,8 @@ runner 等待完整应用就绪（`ctx.get('loader')?.await()`），并在核心
 | [`src/background.ts`](src/background.ts) | `Ctrl+B`：跟踪根调用的 `tools/execute` 包装器，把调用移为 `tool` 作业、识别 shell 调用自己的进程作业，并保持被停止轮次的作业 |
 | [`src/jobs-panel.ts`](src/jobs-panel.ts) | 编辑器上方的后台作业行、`/jobs` 的行与详情页，以及作业结束提示行 |
 | [`src/activity-board.ts`](src/activity-board.ts) | activity board：todo 状态符号、已完成内容划掉、行数上限、子 agent 行所示的自述，以及每个子 agent 一行的绘制 |
-| [`src/catalog.ts`](src/catalog.ts) | `/settings`、`/plugins`、`/subagents`、`/deliverables`、`/changes` 与 `/outline` 的行，以及 `/plugins` 的管理动作 |
+| [`src/catalog.ts`](src/catalog.ts) | `/settings`、`/plugins`、`/subagents`、`/deliverables`、`/changes` 与 `/outline` 的行，`/plugins` 选择器的行与切换，以及 `/plugins` 的管理动作 |
+| [`src/plugin-prompt.ts`](src/plugin-prompt.ts) | `/plugins` 选择器：组合包与插件列表、逐行说明与开关切换 |
 | [`src/view-banner.ts`](src/view-banner.ts) | 输入框上方标明已打开的子 agent 视图或 `/btw` 旁路 agent 及返回按键的一行 |
 | [`src/todos.ts`](src/todos.ts) | todo 状态符号、已完成内容所用的划线样式，以及按条目保存的轮次事实 |
 | [`src/screen-page.ts`](src/screen-page.ts) | 全屏页面为同时显示团队室与 todos 页面的唯一宿主所实现的接口，以及每个页面图例都以之结尾的关闭步骤 |

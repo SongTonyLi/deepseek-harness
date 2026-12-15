@@ -247,7 +247,96 @@ describe('catalog commands', () => {
       typeLine(test.terminal, incomplete)
       await test.settle()
     }
-    expect(test.terminal.text().split('usage: /plugins · /plugins bundles').length).toBe(6)
+    expect(test.terminal.text().split('usage: /plugins · /plugins list · /plugins bundles').length).toBe(6)
+  })
+
+  it('opens a selectable /plugins picker that explains each row and switches it on or off', async () => {
+    const state = { bundle: true, plugin: true, fail: false }
+    const calls: unknown[] = []
+    const test = await bench({
+      before: (ctx) => {
+        ctx.provide('pluginManager', {
+          listPlugins: () => Promise.resolve([
+            { entryId: 'llm', moduleName: '@deepseek-ai/dsh-llm', meta: { title: 'Models', description: 'Talks to model providers.' }, enabled: state.plugin, fiberPhase: 'active', patchId: 'llm' },
+            { entryId: 'boot', moduleName: '@deepseek-ai/dsh-boot', enabled: true, fiberPhase: 'active', readOnlyReason: 'management-required' },
+          ]),
+          listBundles: () => Promise.resolve([
+            { name: '@acme/bundle', version: '1.0.0', meta: { title: { en: 'Acme tools' }, description: 'Adds Acme tools.' }, enabled: state.bundle, installed: true, optional: false, removable: true, availability: 'profile', rows: [{ rowId: 'a', moduleName: '@acme/a' }], overrides: [] },
+            { name: '@acme/hidden', listedByDefault: false, enabled: false, installed: false, optional: false, removable: false, availability: 'installation', rows: [], overrides: [] },
+            { name: '@acme/later', version: '2.0.0', description: 'Not here yet.', enabled: false, installed: false, optional: true, removable: false, availability: 'missing', installTarget: { spec: '@acme/later@2.0.0', version: '2.0.0' }, rows: [], overrides: ['shell'] },
+          ]),
+          setBundleEnabled: (...args: unknown[]) => {
+            calls.push(['bundle', ...args])
+            if (state.fail) return Promise.resolve({ changed: false, application: 'failed', stage: 'enable', target: '@acme/bundle', error: { code: 'operation-error' } })
+            state.bundle = args[1] as boolean
+            return Promise.resolve({ changed: true, application: 'applied', stage: 'enable', target: '@acme/bundle', enabled: state.bundle })
+          },
+          setPluginEnabled: (...args: unknown[]) => {
+            calls.push(['plugin', ...args])
+            state.plugin = args[1] as boolean
+            return Promise.resolve({ changed: true, application: 'applied', stage: 'enable', target: 'llm', enabled: state.plugin })
+          },
+        } as never)
+      },
+    })
+    typeLine(test.terminal, '/plugin')
+    await test.settle()
+    let screen = test.terminal.text()
+    expect(screen).toContain('Bundles (2)')
+    expect(screen).toContain('Plugins (2)')
+    expect(screen).toContain('[✓] Acme tools')
+    expect(screen).toContain('About: Adds Acme tools.')
+    expect(screen).toContain('Usage: Switch its 1 plugin on or off together')
+    expect(screen).not.toContain('@acme/hidden')
+    // Space switches the highlighted bundle off and the list rereads its state.
+    test.terminal.type(KEY.space)
+    await test.settle()
+    expect(calls).toEqual([['bundle', '@acme/bundle', false]])
+    screen = test.terminal.text()
+    expect(screen).toContain('[ ] Acme tools')
+    expect(screen).toContain('enable @acme/bundle: applied')
+    // A bundle that is not installed explains how to get it instead of switching.
+    test.terminal.type(KEY.down)
+    test.terminal.type(KEY.enter)
+    await test.settle()
+    expect(test.terminal.text()).toContain('install it with /plugins add @acme/later@2.0.0')
+    expect(calls).toHaveLength(1)
+    // The Plugins list switches one entry; a locked one refuses.
+    test.terminal.type(KEY.tab)
+    await test.settle()
+    screen = test.terminal.text()
+    expect(screen).toContain('[✓] Models')
+    expect(screen).toContain('Usage: Switch this one plugin on or off')
+    test.terminal.type(KEY.enter)
+    await test.settle()
+    expect(calls[1]).toEqual(['plugin', 'llm', false])
+    expect(test.terminal.text()).toContain('[ ] Models')
+    test.terminal.type(KEY.down)
+    test.terminal.type(KEY.space)
+    await test.settle()
+    expect(test.terminal.text()).toContain('required to manage plugins, so it stays on')
+    expect(calls).toHaveLength(2)
+    // A failed change reports itself in the picker; closing prints the confirmations that succeeded.
+    state.fail = true
+    test.terminal.type(KEY.shiftTab)
+    test.terminal.type(KEY.up)
+    test.terminal.type(KEY.space)
+    await test.settle()
+    expect(test.terminal.text()).toContain('enable @acme/bundle: unchanged, failed · operation-error')
+    test.terminal.type(KEY.escape)
+    await test.settle()
+    screen = test.terminal.text()
+    // Closing prints each confirmation as transcript rows below the picker's last frame.
+    expect(screen.split('enable llm: applied').length).toBeGreaterThan(2)
+    typeLine(test.terminal, '/plugins list')
+    await test.settle()
+  })
+
+  it('falls back to the plugin listing when the profile has no plugin manager', async () => {
+    const test = await bench({ before: (ctx) => { ctx.provide('loader', { * entries() { /* nothing composed */ } } as never) } })
+    typeLine(test.terminal, '/plugins')
+    await test.settle()
+    expect(test.terminal.text()).toContain('no plugins are listed')
   })
 
   it('lists, shows, sets, and resets settings', async () => {

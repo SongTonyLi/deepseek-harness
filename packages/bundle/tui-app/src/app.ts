@@ -126,6 +126,8 @@ import {
   listBundles,
   listDeliverables,
   listPlugins,
+  loadPluginTabs,
+  switchPluginRow,
   listSettings,
   listTurnChanges,
   removeBundle,
@@ -222,6 +224,7 @@ import {
 } from './footer.ts'
 import { ApprovalPrompt, DetailPrompt, ModalQueue, PickPrompt, QuestionPrompt, type ModalPrompt, type PickItem } from './prompts.ts'
 import { THEME_PRESETS, type ThemeSelection } from './theme.ts'
+import { PluginPrompt } from './plugin-prompt.ts'
 import { ThemePrompt } from './theme-prompt.ts'
 import {
   activityBoardView,
@@ -753,7 +756,7 @@ const LOCAL_COMMANDS: readonly CompletableCommand[] = [
   { name: 'settings', description: 'Inspect or change settings (/settings, /settings <ns>, /settings <ns> <path> <value>, /settings reset <ns>)' },
   { name: 'theme', description: 'Pick the color theme or recolor single roles; the screen previews each choice (Enter saves, Esc restores; /theme <preset>)', hint: '[preset]' },
   { name: 'search', description: 'Pick the web-search route (/search deepseek, /search openrouter [model])', hint: '<route>' },
-  { name: 'plugins', description: 'List the composed plugins (/plugins bundles, /plugins enable|disable <id>, /plugins add <spec>, /plugins remove <name>)' },
+  { name: 'plugins', description: 'Browse bundles and plugins with what each does, and turn them on or off (Space toggles, Tab switches list; /plugins list, /plugins bundles, /plugins enable|disable <id>, /plugins add <spec>, /plugins remove <name>)' },
   { name: 'tools', description: 'Expand or collapse every tool card and context row' },
   { name: 'turns', description: 'Read the conversation full screen, turns side by side (Ctrl+G)' },
   { name: 'quit', description: 'Save the session and exit' },
@@ -3191,6 +3194,13 @@ export class TuiApp {
     const operand = rest.join(' ')
     switch (verb) {
       case '':
+        if (this.deps.ctx.get('pluginManager') === undefined) {
+          this.showRows(listPlugins(this.deps.ctx), 'no plugins are listed')
+          return
+        }
+        await this.pickPlugins()
+        return
+      case 'list':
         this.showRows(listPlugins(this.deps.ctx), 'no plugins are listed')
         return
       case 'bundles':
@@ -3213,7 +3223,21 @@ export class TuiApp {
       default:
         break
     }
-    this.notice('usage: /plugins · /plugins bundles · /plugins enable|disable <entry id or bundle> · /plugins add <spec> · /plugins remove <bundle>', 'error')
+    this.notice('usage: /plugins · /plugins list · /plugins bundles · /plugins enable|disable <entry id or bundle> · /plugins add <spec> · /plugins remove <bundle>', 'error')
+  }
+
+  /**
+   * Open the `/plugins` picker over the profile's plugin manager and print
+   * the confirmation of every change made in it once it closes.
+   */
+  private async pickPlugins(): Promise<void> {
+    const ctx = this.deps.ctx
+    const prompt = new PluginPrompt(this.deps.palette, await loadPluginTabs(ctx), {
+      load: () => loadPluginTabs(ctx),
+      switch: row => switchPluginRow(ctx, row),
+    })
+    const changes = await this.showModal(prompt)
+    if (changes.length > 0) this.showBlock(changes)
   }
 
   /**
@@ -4818,6 +4842,7 @@ export class TuiApp {
       case 'settings':
         await this.settings(argument)
         return
+      case 'plugin':
       case 'plugins':
         await this.plugins(argument)
         return

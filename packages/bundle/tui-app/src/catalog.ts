@@ -11,7 +11,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import { pluginFiberPhase } from './plugin-phase.ts'
-import type { BundleInfo, ChangeResult, PluginManager } from '@deepseek-ai/dsh-plugin-manager'
+import type { BundleInfo, ChangeResult, PluginInfo, PluginManager } from '@deepseek-ai/dsh-plugin-manager'
 import { SessionLogOffset, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-query'
@@ -564,4 +564,124 @@ function reportChange(result: ChangeResult): string {
   const text = facts.join(' · ')
   if (result.application === 'failed') throw new Error(text)
   return text
+}
+
+/** One switchable row of the `/plugins` picker: a bundle or a single plugin entry. */
+export interface PluginRow {
+  /** A bundle's package name or a plugin's entry id, which the switch addresses. */
+  readonly id: string
+  readonly kind: 'bundle' | 'plugin'
+  /** Display title, falling back to the technical name. */
+  readonly title: string
+  /** What the row provides, from the package's display metadata or its manifest. */
+  readonly description: string
+  /** What switching the row does and when it takes effect. */
+  readonly usage: string
+  /** Short state shown beside the title: version and holding for a bundle, lifecycle phase for a plugin. */
+  readonly state: string
+  /** Further facts, one per line: contained plugins, source, or a startup failure. */
+  readonly facts: readonly string[]
+  /** Whether the persistent composition currently has the row on. */
+  readonly enabled: boolean
+  /** Why the row cannot be switched here; absent when it can. */
+  readonly locked?: string
+}
+
+/** The rows of both `/plugins` picker lists. */
+export interface PluginTabs {
+  readonly bundles: readonly PluginRow[]
+  readonly plugins: readonly PluginRow[]
+}
+
+/** Display text in English, the language every localized text carries. */
+function englishText(text: string | { readonly en: string } | undefined): string | undefined {
+  if (text === undefined) return undefined
+  return typeof text === 'string' ? text : text.en
+}
+
+/** Why a row the profile does not let this surface switch is locked. */
+const LOCKED_REASONS = {
+  'management-required': 'required to manage plugins, so it stays on',
+  unaddressable: 'not declared by the profile patch, so it cannot be switched here',
+} as const
+
+/** How many contained plugins a bundle's facts name before the rest fold into a count. */
+const BUNDLE_ROWS_SHOWN = 6
+
+/** The picker row over one bundle. */
+function bundlePluginRow(bundle: BundleInfo): PluginRow {
+  const held = bundle.installed ? 'installed' : bundle.optional ? 'optional' : bundle.availability === 'missing' ? 'not installed' : 'shipped'
+  const names = bundle.rows.map(row => englishText(row.meta?.title) ?? row.moduleName)
+  const facts = [`package ${bundle.name}`]
+  if (names.length > 0) {
+    const shown = names.slice(0, BUNDLE_ROWS_SHOWN).join(', ')
+    facts.push(`plugins ${shown}${names.length > BUNDLE_ROWS_SHOWN ? ` … +${String(names.length - BUNDLE_ROWS_SHOWN)} more` : ''}`)
+  }
+  if (bundle.overrides.length > 0) facts.push(`configures built-in ${bundle.overrides.join(', ')}`)
+  if (bundle.error !== undefined) facts.push(`problem ${bundle.error.diagnostic === undefined ? bundle.error.code : `${bundle.error.code}: ${bundle.error.diagnostic}`}`)
+  const locked = bundle.availability === 'missing'
+    ? `not installed here; install it with /plugins add ${bundle.installTarget?.spec ?? bundle.name}`
+    : bundle.readOnlyReason === undefined ? undefined : LOCKED_REASONS[bundle.readOnlyReason]
+  const count = names.length === 0 ? 'its plugins' : `its ${String(names.length)} plugin${names.length === 1 ? '' : 's'}`
+  return {
+    id: bundle.name,
+    kind: 'bundle',
+    title: englishText(bundle.meta?.title) ?? bundle.name,
+    description: englishText(bundle.meta?.description) ?? bundle.description ?? 'no description',
+    usage: `Switch ${count} on or off together; the choice is saved in the profile${bundle.removable ? ' (remove it with /plugins remove)' : ''}.`,
+    state: `${bundle.version ?? '-'} · ${held}`,
+    facts,
+    enabled: bundle.enabled,
+    ...locked === undefined ? {} : { locked },
+  }
+}
+
+/** The picker row over one running plugin entry. */
+function pluginPluginRow(plugin: PluginInfo): PluginRow {
+  const facts = [`module ${plugin.moduleName}`, `entry ${plugin.entryId}`]
+  if (plugin.diagnostic !== undefined) facts.push(`startup failed: ${plugin.diagnostic}`)
+  const locked = plugin.readOnlyReason === undefined ? undefined : LOCKED_REASONS[plugin.readOnlyReason]
+  return {
+    id: plugin.entryId,
+    kind: 'plugin',
+    title: englishText(plugin.meta?.title) ?? plugin.moduleName,
+    description: englishText(plugin.meta?.description) ?? `Loader entry ${plugin.entryId} running ${plugin.moduleName}.`,
+    usage: 'Switch this one plugin on or off; the choice is saved in the profile and a profile without hot reload applies it at the next start.',
+    state: plugin.enabled ? plugin.fiberPhase ?? 'enabled' : 'disabled',
+    facts,
+    enabled: plugin.enabled,
+    ...locked === undefined ? {} : { locked },
+  }
+}
+
+/**
+ * The rows of the `/plugins` picker: the bundles the profile can manage that
+ * the picker lists by default or that are selected or installed, and every
+ * running plugin entry.
+ * @param ctx - plugin context carrying the optional plugin manager.
+ * @returns both lists in the manager's order.
+ * @throws {Error} when no plugin manager is mounted or its profile cannot be read.
+ */
+export async function loadPluginTabs(ctx: Context): Promise<PluginTabs> {
+  const manager = requirePluginManager(ctx)
+  const [bundles, plugins] = await Promise.all([manager.listBundles(), manager.listPlugins()])
+  return {
+    bundles: bundles.filter(bundle => bundle.listedByDefault !== false || bundle.enabled || bundle.installed).map(bundlePluginRow),
+    plugins: plugins.map(pluginPluginRow),
+  }
+}
+
+/**
+ * Flip one picker row in the profile's persistent composition.
+ * @param ctx - plugin context carrying the optional plugin manager.
+ * @param row - the row to switch; it goes to the state opposite its current one.
+ * @returns a confirmation row: the persisted change and how it applied.
+ * @throws {Error} when no plugin manager is mounted or the change failed.
+ */
+export async function switchPluginRow(ctx: Context, row: PluginRow): Promise<string> {
+  const manager = requirePluginManager(ctx)
+  const result = row.kind === 'bundle'
+    ? await manager.setBundleEnabled(row.id, !row.enabled)
+    : await manager.setPluginEnabled(row.id as PluginInfo['entryId'], !row.enabled)
+  return reportChange(result)
 }
