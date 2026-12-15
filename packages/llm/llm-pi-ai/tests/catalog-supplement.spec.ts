@@ -38,6 +38,20 @@ describe('catalog supplement', () => {
     expect(mocked.supplementalCatalogModels('openai-codex')).toEqual([entry])
   })
 
+  it('supplements the OpenRouter DeepSeek V4.1 Flash 1214 model with its listed pricing', () => {
+    const model = catalogModels('openrouter').get('deepseek/deepseek-v4.1-flash-1214')
+    expect(model).toMatchObject({
+      id: 'deepseek/deepseek-v4.1-flash-1214',
+      name: 'DeepSeek: DeepSeek V4.1 Flash 1214',
+      provider: 'openrouter',
+      api: 'openai-completions',
+      contextWindow: 1048576,
+      maxTokens: 393216,
+      cost: { input: 0.15, output: 0.6, cacheRead: 0.003 },
+      thinkingLevelMap: { off: 'none', low: 'low', high: 'high', max: 'max' },
+    })
+  })
+
   it('returns no supplemental models for a provider route the supplement does not extend', () => {
     expect(supplementModule.supplementalCatalogModels('deepseek')).toEqual([])
   })
