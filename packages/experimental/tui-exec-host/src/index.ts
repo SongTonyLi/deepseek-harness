@@ -15,9 +15,9 @@ const usage = 'Use /host to list hosts, /host <local alias> to return locally, o
 const openStages: Record<ExecHostOpenStage, string> = {
   connect: 'Connecting…',
   platform: 'Checking platform…',
-  node: 'Setting up Node.js…',
-  daemon: 'Setting up execution service…',
-  ripgrep: 'Setting up search…',
+  node: 'Preparing Node.js…',
+  daemon: 'Preparing execution service…',
+  ripgrep: 'Preparing ripgrep…',
   start: 'Starting execution service…',
 }
 

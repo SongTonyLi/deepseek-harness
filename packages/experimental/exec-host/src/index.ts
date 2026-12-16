@@ -110,7 +110,8 @@ export type ExecHostDefineOptions<T, H extends ExecHostHandlers = Record<never, 
  * arguments, in the registration that holds `handle` when the call starts.
  * @param handle - provider-owned identifier selecting the execution host of this run.
  * @param args - arguments, copied by structured clone.
- * @param options - cancellation, trust confirmation, optional connection-opening reports, and the sandbox policy of this run.
+ * @param options - cancellation, how a cancellation settles, trust confirmation, optional connection-opening reports,
+ * and the sandbox policy of this run.
  * @returns the validated result. Rejects with a {@link ExecHostError} whose code names the failure class,
  * a transport's own `HarnessError`, or, without `awaitStop`, the caller's abort reason.
  */

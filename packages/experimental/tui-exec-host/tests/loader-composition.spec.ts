@@ -170,9 +170,9 @@ it('selects an execution host for one Session through the human command without 
   expect(stages).toEqual([
     { owner: true, text: '/host: Connecting…', selected: 'build' },
     { owner: true, text: '/host: Checking platform…', selected: 'build' },
-    { owner: true, text: '/host: Setting up Node.js…', selected: 'build' },
-    { owner: true, text: '/host: Setting up execution service…', selected: 'build' },
-    { owner: true, text: '/host: Setting up search…', selected: 'build' },
+    { owner: true, text: '/host: Preparing Node.js…', selected: 'build' },
+    { owner: true, text: '/host: Preparing execution service…', selected: 'build' },
+    { owner: true, text: '/host: Preparing ripgrep…', selected: 'build' },
   ])
   expect(ctx.toolExecHosts.selectionOf(owner.session)).toEqual({ host: 'build', cwd: remote })
   expect(ctx.toolExecHosts.selectionOf(other.session)).toBeUndefined()
