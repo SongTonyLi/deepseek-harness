@@ -70,7 +70,7 @@ const shown = masker.mask(`use ${sample} for the call`)
 
 - [工具包地图](../README.zh.md) — 相邻的无状态辅助模块。
 - [客户端 secret 规则](../../client/ui-secret-mask/README.zh.md) — 包装本扫描器的浏览器 `secret` 用户文本规则。
-- [凭据匹配性能](../../../.agents/notes/implemented/testing/2026-10-11-user-text-credential-matching.zh.md) — 线性匹配器及其时间与分配门禁。
+- [凭据匹配性能](../../../.agents/notes/archived/testing/2026-10-11-user-text-credential-matching.md) — 线性匹配器及其时间与分配门禁。
 
 -----
 

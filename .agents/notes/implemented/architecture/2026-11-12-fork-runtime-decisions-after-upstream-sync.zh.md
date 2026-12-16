@@ -26,7 +26,7 @@ Status: implemented
 
 终端界面由一个所有者持有遮蔽器：[app.ts](../../../../packages/bundle/tui-app/src/app.ts) 用 `createCredentialMasker()` 创建一个遮蔽器，并把它传给 [blocks.ts](../../../../packages/bundle/tui-app/src/blocks.ts) 中的 `UserBlock`，以及 [queue-panel.ts](../../../../packages/bundle/tui-app/src/queue-panel.ts) 中的 `renderQueuePanel`。遮蔽器的类型 `CredentialMasker` 只有一个方法 `mask(text)`，它返回显示文本。Web 的 `secret` 规则在每次调用 `createSecretRule()` 时创建自己的 `CredentialScanner`（[secret-rule.ts](../../../../packages/client/ui-secret-mask/src/client/secret-rule.ts)），因为它需要 `mask(text)` 不返回的匹配范围（`start` 与 `end`）。
 
-客户端规则禁止功能插件在运行时导入另一个功能插件的值，并把共享运行时代码放在窄的静态归属方中，例如 `client/store`、`ui-primitives` 或浏览器安全的工具包（[导出规则](../../../../packages/client/AGENTS.md#export-discipline-client-plugin-packages)）。该工具包的 [清单](../../../../packages/util/credential-mask/package.json) 不声明 `dependencies`，只声明 harness 包通常声明的 `@deepseek-ai/cordis` 对等依赖与开发依赖。匹配算法及其预算记录于[用户文本的线性凭据匹配与性能门禁](../testing/2026-10-11-user-text-credential-matching.zh.md)。
+客户端规则禁止功能插件在运行时导入另一个功能插件的值，并把共享运行时代码放在窄的静态归属方中，例如 `client/store`、`ui-primitives` 或浏览器安全的工具包（[导出规则](../../../../packages/client/AGENTS.md#export-discipline-client-plugin-packages)）。该工具包的 [清单](../../../../packages/util/credential-mask/package.json) 不声明 `dependencies`，只声明 harness 包通常声明的 `@deepseek-ai/cordis` 对等依赖与开发依赖。匹配算法及其预算记录于[用户文本的线性凭据匹配与性能门禁](../../archived/testing/2026-10-11-user-text-credential-matching.md)。
 
 ### 终端 profile 保留 interrupt_agent 启用
 
@@ -36,7 +36,7 @@ Status: implemented
 
 ### 四个文件在 rescope 门禁下保留 cordis 预设 id
 
-上游的 `GENERIC_SKIPS`（位于 [rescope-vendor.ts](../../../../scripts/rescope-vendor.ts)）对裸 `cordis` 名共有四个条目：[creator-persona.e2e.ts](../../../../apps/web/tests/creator-persona.e2e.ts)、[agent-scopes.spec.ts](../../../../packages/experimental/cua/tests/agent-scopes.spec.ts)，以及 subagent-interrupt-default 指南的中文版（[guide.zh.md](../../../../docs/upgrade-guide/v0.2.2-rc.1/subagent-interrupt-default/guide.zh.md)）。英文版 `guide.md` 是第四个条目。产品标识符表 [rescope-vendor.spec.ts](../../../../scripts/rescope-vendor.spec.ts) 列出全部四个文件，并断言 rescope 不会改动其中任何一个。
+上游的 `GENERIC_SKIPS`（位于 [rescope-vendor.ts](../../../../scripts/rescope-vendor.ts)）对裸 `cordis` 名共有四个条目：[creator-persona.e2e.ts](../../../../apps/web/tests/creator-persona.e2e.ts)、[agent-scopes.spec.ts](../../../../packages/computer-use/cua/tests/agent-scopes.spec.ts)，以及 subagent-interrupt-default 指南的中文版（[guide.zh.md](../../../../docs/upgrade-guide/v0.2.2-rc.1/subagent-interrupt-default/guide.zh.md)）。英文版 `guide.md` 是第四个条目。产品标识符表 [rescope-vendor.spec.ts](../../../../scripts/rescope-vendor.spec.ts) 列出全部四个文件，并断言 rescope 不会改动其中任何一个。
 
 fork 在此列表中仅有的新增项是 [client-config-sync.e2e.ts](../../../../apps/web/tests/client-config-sync.e2e.ts) 与 [input-plugin-extensions.e2e.ts](../../../../apps/web/tests/input-plugin-extensions.e2e.ts) 中针对 `schemastery` 的 fork 独有豁免：`@deepseek-ai` 下的 `schemastery` 路径段是带作用域的包目录，而非上游包名。
 

@@ -33,6 +33,9 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
       '@deepseek-ai/dsh-experimental-auto-review',
     ],
   },
+  'cua-mcp': {
+    bundles: ['@deepseek-ai/dsh-cua-mcp'],
+  },
 }
 
 /**
@@ -73,12 +76,10 @@ export const DEFAULT_PROFILE_BUNDLES: readonly string[] = ['@deepseek-ai/dsh-bas
  * an `icon`, and `./locale/*.json` display metadata, and offered switched off
  * by the plugin manager when listed. The shipped TUI template selects Auto
  * review; no other template does
- * ([rationale](../../../../.agents/notes/implemented/process/2026-09-15-shipped-optional-bundles.md),
+ * ([rationale](../../../../.agents/notes/archived/process/2026-09-15-shipped-optional-bundles.md),
  * [admission](../../../../.agents/notes/implemented/architecture/2026-09-21-experimental-capabilities-as-optional-bundles.md)).
  */
 export const OPTIONAL_BUNDLES: readonly string[] = [
-  '@deepseek-ai/dsh-cua-bundle',
-  '@deepseek-ai/dsh-cua-mcp',
   '@deepseek-ai/dsh-timeline',
   '@deepseek-ai/dsh-office-frame-forwarding-bundle',
   '@deepseek-ai/dsh-experimental-session-search',

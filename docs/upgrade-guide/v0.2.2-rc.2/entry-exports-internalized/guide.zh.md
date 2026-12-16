@@ -11,7 +11,7 @@ description: "八个已发布的包入口停止导出使用者依赖的辅助值
 
 此前，下列每个包在插件或服务 API 之外还导出辅助值。现在其入口移除所列辅助值。Cursor 还将解析后的 `Config` 字段从普通值改为动态引用；普通输入使用新增的 `Options` 类型。YAML 键与订阅认证保持不变。
 
-受影响者：从包入口导入所列名称的代码。此类导入会在类型检查时报 `has no exported member`，或在模块链接时报 `does not provide an export named`。依据：[插件入口值导出](../../../../.agents/notes/implemented/process/2026-11-04-plugin-entry-value-exports.zh.md)。
+受影响者：从包入口导入所列名称的代码。此类导入会在类型检查时报 `has no exported member`，或在模块链接时报 `does not provide an export named`。依据：[插件入口值导出](../../../../.agents/notes/archived/process/2026-11-04-plugin-entry-value-exports.md)。
 
 - `@deepseek-ai/dsh-llm-cursor`：`CursorAdapter`、`resolveAdapterOptions`、`FALLBACK_MODELS`、`createCursorOauthClient`、`harvestInstalledCursorLogin`、`readInstalledCursorSources`、`windowsUsernameFromEnv`、`buildCursorRun`、`buildMcpToolDefinitions`、`conversationFromOptions`、`createConnectFrameParser`、`decodeUnaryBody`、`frameConnectMessage`、`parseConnectEndStream`、`CURSOR_RECORD_KEY`、`DEFAULT_API_KEY_ENV`、`NS`、`PROVIDER`。
 - `@deepseek-ai/dsh-sandbox-apple-container`：`isSandboxBackend`、`SANDBOX_BACKENDS`、`setSandboxBackend`、`containerSupported`、`executableResolves`、`resolveBackend`、`DEFAULT_ENV_DENYLIST`、`DEFAULT_HIDDEN_FILES`、`DEFAULT_HOST_BOUND_UNREADABLE_ROOTS`、`shimInvocation`。

@@ -30,6 +30,6 @@ The bundle disables `subagent`, `subagent_fork`, and the overlapping global chil
 
 ## Related decisions
 
-- [Agent Teams](2026-08-05-agent-teams.md) — roster, tasks, mailbox, and the composition outside this template.
+- [Agent Teams](../../archived/feature/2026-08-05-agent-teams.md) — roster, tasks, mailbox, and the composition outside this template.
 - [Auto review on the TUI profile](2026-09-24-tui-auto-review.md) — the preceding optional bundle on the same template, and the same predecessor lists.
-- [Shipped optional bundles](../process/2026-09-15-shipped-optional-bundles.md) — the installation list and the TUI selection exception.
+- [Shipped optional bundles](../../archived/process/2026-09-15-shipped-optional-bundles.md) — the installation list and the TUI selection exception.

@@ -12,7 +12,7 @@ Status: implemented
 
 用户接受方案 A：[初始化规格](../../../../packages/api/session-controller/tests/controller.host.spec.ts)拦截第一次 `sessionListMetadata` 注册。这保留了原断言：控制器列表初始化期间到达的助手流帧仍可被观察。该调整仅涉及测试：不改变生产组合，不增加由控制器拥有的回退挂载，也不改变共享 continuation 的接纳行为。
 
-[同步决策](2026-11-12-fork-runtime-decisions-after-upstream-sync.zh.md)引用此选择。[手动继续生成决策](../feature/2026-10-26-manual-generation-continuation.zh.md)保留接纳策略的依据。在 TUI 中挂载 `terminal-controller` 仍然推迟，不属于本决策。
+[同步决策](2026-11-12-fork-runtime-decisions-after-upstream-sync.zh.md)引用此选择。[手动继续生成决策](../../archived/feature/2026-10-26-manual-generation-continuation.md)保留接纳策略的依据。在 TUI 中挂载 `terminal-controller` 仍然推迟，不属于本决策。
 
 ## 事实
 

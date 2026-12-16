@@ -8,7 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Include, { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import { createDetachedSession, unsupportedInbox, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createDetachedSession, registerTestAgent, unsupportedInbox, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import ExecHostRegistry from '@deepseek-ai/dsh-exec-host'
@@ -96,7 +96,7 @@ it('selects an execution host for one Session through the human command without 
       followup: () => {}, steer: () => {}, inject: () => {}, send: () => {}, cancel() {},
       runMaintenance: task => task(new AbortController().signal), whenIdle: () => Promise.resolve(),
     }
-    await ctx.agents.register(agent)
+    await registerTestAgent(ctx, agent)
     return agent
   }
   const owner = await makeAgent('host-command-owner')

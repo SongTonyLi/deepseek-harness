@@ -12,7 +12,7 @@ The upstream sync keeps the fork's move of the continuation projection out of `S
 
 The user accepts option A: [the initialization spec](../../../../packages/api/session-controller/tests/controller.host.spec.ts) gates the first `sessionListMetadata` registration. This preserves its assertion that an assistant-stream frame arriving during the controller's list initialization remains observable. The adjustment is test-only: it adds no production composition change or controller-owned fallback mount and leaves the shared continuation admission behavior unchanged.
 
-The [sync decisions](2026-11-12-fork-runtime-decisions-after-upstream-sync.md) reference this choice. The [manual-continuation decision](../feature/2026-10-26-manual-generation-continuation.md) retains the admission-policy rationale. Mounting `terminal-controller` in the TUI remains deferred and is not part of this decision.
+The [sync decisions](2026-11-12-fork-runtime-decisions-after-upstream-sync.md) reference this choice. The [manual-continuation decision](../../archived/feature/2026-10-26-manual-generation-continuation.md) retains the admission-policy rationale. Mounting `terminal-controller` in the TUI remains deferred and is not part of this decision.
 
 ## Facts
 

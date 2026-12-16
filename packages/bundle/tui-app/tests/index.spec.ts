@@ -19,7 +19,7 @@ import AgentRegistry, {
 } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import AgentDefaultModelConfig from '@deepseek-ai/dsh-agent-default-model'
-import { createInboxStub, createLiveSession, MemorySessionDataService, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createInboxStub, createLiveSession, MemorySessionDataService, mountAgentLoopTestDependencies, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import PermissionPresetService, { AUTO_PRESET, CUSTOM_PRESET } from '@deepseek-ai/dsh-permission-presets'
@@ -182,7 +182,7 @@ async function bench(
     const scope = createScope(ownerCtx, agent)
     scoped.ctx = scope.ctx
     await setup?.(scope.ctx, agent)
-    ctx.agents.register(agent)
+    await registerTestAgent(ctx, agent)
     return { agent, dispose: async () => { observed.order.push('dispose'); await scope.dispose() } }
   }
   ctx.agents.setFactory({

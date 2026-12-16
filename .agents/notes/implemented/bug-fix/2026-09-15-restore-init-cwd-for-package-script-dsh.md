@@ -24,8 +24,8 @@ Before argument parsing and `loadLayeredEnv`, the `dsh` bin restores `INIT_CWD` 
 
 - `pnpm --dir <checkout> dsh tui` from project P uses P as the session cwd, `.env` layer, and sandbox root.
 - `pnpm dsh tui` from the checkout itself is unchanged: `INIT_CWD` equals the package directory.
-- [Configuration source ownership](../architecture/2026-08-04-configuration-source-ownership.md) still owns which `.env` names are refused; this note only owns which directory is the invoking directory after a package-script rewrite.
+- [Configuration source ownership](../../archived/architecture/2026-08-04-configuration-source-ownership.md) still owns which `.env` names are refused; this note only owns which directory is the invoking directory after a package-script rewrite.
 
 ## Related decisions
 
-The invoking-directory environment layer remains owned by [configuration source ownership](../architecture/2026-08-04-configuration-source-ownership.md).
+The invoking-directory environment layer remains owned by [configuration source ownership](../../archived/architecture/2026-08-04-configuration-source-ownership.md).

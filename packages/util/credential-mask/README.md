@@ -70,7 +70,7 @@ const shown = masker.mask(`use ${sample} for the call`)
 
 - [Utility package map](../README.md) — adjacent stateless helpers.
 - [Client secret rule](../../client/ui-secret-mask/README.md) — the browser `secret` user-text rule that wraps this scanner.
-- [Credential matching performance](../../../.agents/notes/implemented/testing/2026-10-11-user-text-credential-matching.md) — the linear matcher and its time and allocation gates.
+- [Credential matching performance](../../../.agents/notes/archived/testing/2026-10-11-user-text-credential-matching.md) — the linear matcher and its time and allocation gates.
 
 -----
 

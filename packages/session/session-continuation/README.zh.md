@@ -54,7 +54,7 @@ Agent 维护锁将条件检查、收件箱检查和接纳操作保护为一个�
 
 - [Session 投影注册表](../session-projection/README.zh.md) — 注册、恢复和检查点生命周期。
 - [Session Controller](../../api/session-controller/README.zh.md) — Remote 提示词接纳和请求去重。
-- [手动生成继续](../../../.agents/notes/implemented/feature/2026-10-26-manual-generation-continuation.zh.md) — 策略和持久输入的设计依据。
+- [手动生成继续](../../../.agents/notes/archived/feature/2026-10-26-manual-generation-continuation.md) — 策略和持久输入的设计依据。
 
 -----
 

@@ -30,7 +30,7 @@ Status: implemented
 
 - `packages/subagent/subagent/tests/activation-policy.spec.ts` 断言子级的运行时上下文带有委派声明，而它的 system prompt 不带；叙述句子改由[TUI 监听器测试](2026-11-18-terminal-subagent-narration.zh.md)覆盖。
 - `snapshots/` 下已录制的子 Session 与 `apps/cli/tests/profiles/headless/tests/expected/` 下的预期子日志都不含叙述句子，因此它们在 `test:snapshot` 与 `test:expected` 中的回放不包含该句。
-- 与[结束本轮指导](../bug-fix/2026-10-21-subagent-end-turn-guidance.zh.md)不同，没有受控探针测量模型遵循这句的频率。跳过它的子级只画出标签。
+- 与[结束本轮指导](../../archived/bug-fix/2026-10-21-subagent-end-turn-guidance.md)不同，没有受控探针测量模型遵循这句的频率。跳过它的子级只画出标签。
 
 ## 影响
 
