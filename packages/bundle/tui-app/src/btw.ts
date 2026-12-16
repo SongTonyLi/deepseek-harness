@@ -78,45 +78,27 @@ export function restrictBtwAgent(agentCtx: Context, agent: Agent, policy: BtwToo
   tools.restrict({ allow: allowed.filter(name => tools.get(name) !== undefined) }, { includeOwn: true })
 }
 
-/** The seed of one side agent: the working session's whole log, with its open tail closed. */
+/** The seed of one side agent: the working session's inherited log, with its open tail closed. */
 export interface BtwSeed {
   /** The copied events, then the fork marker and closers for an open turn; empty for an empty log. */
   readonly seed: readonly SessionEvent[]
   /** Copied source events, excluding the marker and closers. */
   readonly inheritedEventCount: SessionLogOffset
-  /** The parent prefix the side agent shares: the copied events the working session has stored. */
-  readonly sharedEndSeq: SessionLogOffset
-}
-
-/**
- * The end of the parent prefix a seeded child shares with its parent: the
- * copied cut, bounded by the parent's stored events. A live log reports no
- * stored count and shares the whole cut, because the storage backend drains
- * the live writer before it references the prefix.
- * @param cut - the copied prefix length of the child's seed.
- * @param persistedEventCount - the parent's stored prefix length; absent for a live log.
- * @returns the shared prefix length, at most `cut`.
- */
-export function sharedPrefixEnd(cut: SessionLogOffset, persistedEventCount: SessionLogOffset | undefined): SessionLogOffset {
-  return SessionLogOffset(Math.min(cut, persistedEventCount ?? cut))
 }
 
 /**
  * Seed a side agent from every event the working session has logged so far,
  * including an unfinished turn. Unanswered tool calls in the open step get
  * the fork's error results; the working session is only read.
- * @param events - the working session's log, contiguous from seq 0.
- * @param persistedEventCount - the stored prefix length of a cold read; absent for a live log.
+ * @param events - the working session's genuine log, contiguous from seq 0, excluding read-time closers.
  * @returns the seed, or an empty seed when the log is empty.
  */
-export function btwSeed(events: readonly SessionEvent[], persistedEventCount?: SessionLogOffset): BtwSeed {
+export function btwSeed(events: readonly SessionEvent[]): BtwSeed {
   const last = events.at(-1)
-  if (last === undefined) return { seed: [], inheritedEventCount: SessionLogOffset(0), sharedEndSeq: SessionLogOffset(0) }
-  const inheritedEventCount = SessionLogOffset(last.seq + 1)
+  if (last === undefined) return { seed: [], inheritedEventCount: SessionLogOffset(0) }
   return {
     seed: buildForkSeed(events, last.seq),
-    inheritedEventCount,
-    sharedEndSeq: sharedPrefixEnd(inheritedEventCount, persistedEventCount),
+    inheritedEventCount: SessionLogOffset(last.seq + 1),
   }
 }
 

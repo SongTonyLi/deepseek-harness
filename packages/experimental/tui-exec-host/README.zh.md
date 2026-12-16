@@ -23,7 +23,7 @@ kind: "package-bundle"
 
 将 `@deepseek-ai/dsh-tui-exec-host` 添加到 TUI profile 的 `package.json` 中的 `dsh.profile.bundles`，然后启动该 profile。这是显式启用；随附的 TUI profile 不包含它。此 bundle 发现 `~/.ssh/config` 中的具体别名；连接和主机密钥要求见 [SSH provider](../exec-host-ssh/README.zh.md)。
 
-输入 `/host` 查看当前选择和已注册的句柄。输入 `/host ssh-dev /absolute/directory`，使用列表中的句柄和该机器上现有的绝对目录；目录内部允许空格。输入 `/host local` 返回本机；如果配置了不同的本地别名，请改用 `/host` 列出的别名。选择按会话保存，并在恢复和 fork 后保留。
+输入 `/host` 查看当前选择和已注册的句柄。输入 `/host ssh-dev /absolute/directory`，使用列表中的句柄和该机器上现有的绝对目录；目录内部允许空格。命令建立连接时会显示简短的进度，不输出提供方日志，并且只在主机确认目录后才会改变选择。输入 `/host local` 返回本机；如果配置了不同的本地别名，请改用 `/host` 列出的别名。选择按会话保存，并在恢复和 fork 后保留。
 
 此 bundle 保持 `allowHostSwitch` 禁用。只有输入命令的人选择主机；它不向模型提供 `list_host` 或 `change_host`。受支持的工具使用所选主机；其他依赖机器的工具会在那里失败。路由、沙箱和会话限制见[工具执行主机](../tool-exec-host/README.zh.md)。
 

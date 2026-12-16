@@ -27,6 +27,17 @@ import type {
 export { CommandDefinitionId, CommandId } from './brand.ts'
 export type * from './types.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * User-facing progress from an in-flight command. Not persisted or sent to the model.
+     * @mode emit
+     * @param progress - The receiving Agent and display-ready text; not raw diagnostic output.
+     */
+    'commands/progress'(progress: { readonly agent: Agent; readonly text: string }): void
+  }
+}
+
 export const name = 'commands'
 
 const COMMAND_NAME = /^[a-z][a-z0-9_-]*$/u

@@ -5,7 +5,7 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import { createUnpublishedSession, MemorySessionDataService, unsupportedInbox, unsupportedModel, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -177,10 +177,17 @@ describe('toolExecHosts service', () => {
   it('refuses a Session that used the worktree plugin, and fails loud on a conflicting host name', async () => {
     const ctx = await boot()
     const owner = await agent(ctx)
+    const open = vi.fn(() => Promise.reject(new Error('refused host was contacted')))
+    const unregister = ctx.execHosts.register({ handle: ctx.execHosts.handle('refused'), displayName: 'Refused host' }, { open })
     appendPluginRecord(owner.session, 'plugin:worktree/created', { path: '/checkouts/a', branch: 'a', baseCommit: 'b', repositoryRoot: LOCAL })
-    await expect(ctx.toolExecHosts.set(owner.session, { host: 'build', cwd: directory! })).rejects.toEqual(expect.objectContaining({
-      name: 'WorktreeSessionError', code: 'HOST_SWITCH_AFTER_WORKTREE',
-    }))
+    try {
+      await expect(ctx.toolExecHosts.set(owner.session, { host: 'refused', cwd: LOCAL })).rejects.toEqual(expect.objectContaining({
+        name: 'WorktreeSessionError', code: 'HOST_SWITCH_AFTER_WORKTREE',
+      }))
+      expect(open).not.toHaveBeenCalled()
+    } finally {
+      unregister()
+    }
     expect(selections(owner)).toEqual([])
     // A registered handle equal to the local alias leaves that execution host out of the host list.
     registerInProcessExecHost(ctx, 'local')

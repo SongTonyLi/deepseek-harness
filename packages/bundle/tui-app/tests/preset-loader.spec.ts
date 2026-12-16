@@ -31,6 +31,8 @@ import { observedCut } from './observation-stub.ts'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import * as Persona from '@deepseek-ai/dsh-persona'
 import * as LatestReminder from '@deepseek-ai/dsh-latest-reminder'
+import * as ProgressUpdates from '@deepseek-ai/dsh-progress-updates'
+import * as WorkingDirectoryContext from '@deepseek-ai/dsh-working-directory-context'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
 import * as CompactionBasic from '@deepseek-ai/dsh-compaction-basic'
 import * as CommandCompact from '@deepseek-ai/dsh-command-compact'
@@ -60,7 +62,10 @@ async function boot(persistenceRoot?: string) {
   const ctx = new Context()
   contexts.push(ctx)
   ctx.baseUrl = pathToFileURL(process.cwd()).href + '/'
-  await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: 'You are a coding agent powered by the {{model}} model.' } })
+  await mountAgentLoopTestDependencies(ctx, {
+    workingDirectory: true,
+    systemPrompt: { personaPrefix: 'You are a coding agent powered by the {{model}} model.' },
+  })
   if (persistenceRoot !== undefined) await ctx.plugin(JsonlSessionPersistence, { root: persistenceRoot })
   await ctx.plugin(AgentDefaultModelConfig, { provider: 'mock', model: 'mock' })
   await ctx.plugin(TokenMeter, {})
@@ -76,6 +81,8 @@ async function boot(persistenceRoot?: string) {
     ['@deepseek-ai/dsh-agent-preset', AgentPreset],
     ['@deepseek-ai/dsh-persona', Persona],
     ['@deepseek-ai/dsh-latest-reminder', LatestReminder],
+    ['@deepseek-ai/dsh-progress-updates', ProgressUpdates],
+    ['@deepseek-ai/dsh-working-directory-context', WorkingDirectoryContext],
     ['@deepseek-ai/dsh-tool-web', ToolWeb],
     ['@deepseek-ai/dsh-compaction-basic', CompactionBasic],
     ['@deepseek-ai/dsh-command-compact', CommandCompact],
@@ -141,6 +148,7 @@ describe('TUI agent presets through the Loader', () => {
     expect(request?.messages.filter(message => message.role === 'system').map(message => message.content)).toEqual([
       [{ type: 'text', text: '该助手为DeepSeek，由深度求索公司创造。' }],
     ])
+    expect(JSON.stringify(request?.messages)).not.toContain('Current working directory:')
     expect(agent.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.source.kind === 'latest-reminder')).toBe(true)
   })
 
@@ -153,7 +161,11 @@ describe('TUI agent presets through the Loader', () => {
     }))
     const agent = await create(ctx)
     expect(ctx.tools.getAll(agent).map(tool => tool.name)).toContain('read')
-    expect(renderPrompt(await ctx.systemPrompt.assemble({ agent, scope: agent }))).toContain('You are a coding agent powered by the mock model')
+    const assembly = await ctx.systemPrompt.assemble({ agent, scope: agent })
+    expect(assembly.contexts.map(context => context.name)).toContain('working-directory:current')
+    const prompt = renderPrompt(assembly)
+    expect(prompt).toContain('You are a coding agent powered by the mock model')
+    expect(prompt).toContain('Send the user a 1–2 sentence update before starting and at natural checkpoints')
   })
 
   it('refuses a direct non-web execution after chat is selected, including a later registration', async () => {

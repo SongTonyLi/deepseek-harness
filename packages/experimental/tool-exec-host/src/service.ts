@@ -6,7 +6,7 @@
 
 import { isAbsolute } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
-import type { ExecHostRegistry } from '@deepseek-ai/dsh-exec-host'
+import type { ExecHostOpenProgressReporter, ExecHostRegistry } from '@deepseek-ai/dsh-exec-host'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
@@ -113,14 +113,18 @@ export class ToolExecHostService extends Service {
    * afterwards, so a Host plugin can select a host for a new Session; the Session's local working directory is kept.
    * @param session - Session whose selection changes.
    * @param target - host and absolute directory in it, or undefined to select the local host.
+   * @param progress - optional open reports while a remote directory check waits for a connection; local selections and
+   * reused connections give no reports. A reporter failure does not affect selection.
    * @returns the committed selection, or undefined for the local host.
    * @throws WorktreeSessionError when the Session has used the worktree plugin, whose checkouts are local directories.
    * @throws ToolExecHostSelectionError when the host is the local one, the directory is not absolute, or the
    *   host reports no such directory.
    * @throws ExecHostAliasConflictError when a registered execution host handle equals the local alias.
-   * @throws the caller's abort reason.
+   * @throws the selection service's abort reason if disposed while waiting for a remote directory check.
    */
-  async set(session: Session, target: ToolExecHostSelection | undefined): Promise<ToolExecHostSelection | undefined> {
+  async set(
+    session: Session, target: ToolExecHostSelection | undefined, progress?: ExecHostOpenProgressReporter,
+  ): Promise<ToolExecHostSelection | undefined> {
     this.store.assertSelectable(session)
     if (target === undefined) {
       if (this.store.selected(session) !== undefined) this.store.select(session, this.workingDirectory.get(session), undefined)
@@ -137,7 +141,8 @@ export class ToolExecHostService extends Service {
       throw new ToolExecHostSelectionError(`host ${JSON.stringify(target.host)} is the local machine, which keeps the Session working directory; select undefined instead`)
     }
     const directory = await this.resolve(
-      this.execHosts.handle(found.host), { base: null, path: target.cwd }, { signal: this.lifetime.signal },
+      this.execHosts.handle(found.host), { base: null, path: target.cwd },
+      { signal: this.lifetime.signal, ...progress === undefined ? {} : { progress } },
     )
     if (directory.kind !== 'directory') {
       throw new ToolExecHostSelectionError(`${JSON.stringify(directory.path)} ${directory.kind === 'missing' ? 'does not exist' : 'is not a directory'} on host ${JSON.stringify(target.host)}`)

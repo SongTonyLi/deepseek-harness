@@ -1138,6 +1138,37 @@ describe('TuiApp', () => {
     expect(test.quits).toHaveLength(1)
   })
 
+  it('renders progress for the selected Agent before its shared command settles', async () => {
+    const finish = Promise.withResolvers<undefined>()
+    const progress = Promise.withResolvers<undefined>()
+    const test = await bench({
+      before: async (ctx) => {
+        await ctx.plugin(CommandRuntime)
+        ctx.commands.register({
+          name: 'probe', description: 'Probe progress',
+          handler: async ({ agent }) => {
+            ctx.emit('commands/progress', { agent: { ...agent }, text: 'Other Agent is connecting' })
+            ctx.emit('commands/progress', { agent, text: '/probe: Connecting…' })
+            progress.resolve(undefined)
+            await finish.promise
+            return { kind: 'success', text: 'Connection complete' }
+          },
+        })
+      },
+    })
+    typeLine(test.terminal, '/probe')
+    try {
+      await progress.promise
+      const screen = await test.screen()
+      expect(screen).toContain('/probe: Connecting…')
+      expect(screen).not.toContain('Other Agent is connecting')
+      expect(screen).not.toContain('Connection complete')
+    } finally {
+      finish.resolve(undefined)
+    }
+    expect(await test.screen()).toContain('Connection complete')
+  })
+
   it('answers /help, /quit, /model, and unknown commands locally', async () => {
     const test = await bench({
       before: async (ctx) => {

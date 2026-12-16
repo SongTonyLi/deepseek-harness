@@ -1312,6 +1312,9 @@ export class TuiApp {
         if (!this.claimPrompt(request.agent)) return next()
         return this.askQuestions(request.questions, request.signal)
       }),
+      ctx.on('commands/progress', ({ agent, text }) => {
+        if (!this.stopped && agent === this.agent) this.notice(text)
+      }),
       ctx.on('tools/execute', (exec, next) => this.backgrounder.around(exec, next)),
       this.tui.addInputListener(data => this.onKey(data)),
     )

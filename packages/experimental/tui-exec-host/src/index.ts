@@ -1,6 +1,7 @@
 /** Human selection of the execution host for the current Session. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
+import type { ExecHostOpenStage } from '@deepseek-ai/dsh-exec-host'
 import type {} from '@deepseek-ai/dsh-tool-exec-host'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 
@@ -10,6 +11,15 @@ export const name = 'tui-exec-host'
 export const inject = ['commands', 'toolExecHosts']
 
 const usage = 'Use /host to list hosts, /host <local alias> to return locally, or /host <handle> <absolute directory> to select a host.'
+
+const openStages: Record<ExecHostOpenStage, string> = {
+  connect: 'Connecting…',
+  platform: 'Checking platform…',
+  node: 'Preparing Node.js…',
+  daemon: 'Preparing execution service…',
+  ripgrep: 'Preparing ripgrep…',
+  start: 'Starting execution service…',
+}
 
 /** Quote provider-controlled text without emitting terminal control characters. */
 function display(value: string): string {
@@ -34,7 +44,14 @@ async function execute(ctx: Context, invocation: CommandInvocation): Promise<Com
   const cwd = match[2]
   if (handle === service.localAlias ? cwd !== undefined : cwd === undefined) return { kind: 'error', text: usage }
   try {
-    const selection = await service.set(invocation.agent.session, cwd === undefined ? undefined : { host: handle, cwd })
+    const selection = await service.set(invocation.agent.session, cwd === undefined ? undefined : { host: handle, cwd }, {
+      stage(stage) {
+        if (!invocation.signal.aborted) {
+          ctx.emit('commands/progress', { agent: invocation.agent, text: `/host: ${openStages[stage]}` })
+        }
+      },
+      log() {},
+    })
     return { kind: 'success', text: selection === undefined
       ? 'Tool calls will run on the local machine.'
       : `Tool calls will run on ${display(selection.host)} in ${display(selection.cwd)}.` }
