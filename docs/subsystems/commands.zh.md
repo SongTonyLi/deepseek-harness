@@ -234,4 +234,23 @@ A command was registered or unregistered. This is an unfiltered registry notific
 ```
 
 Source: [`packages/interaction/commands/src/types.ts`](../../packages/interaction/commands/src/types.ts)
+
+<a id="commandsprogress--emit"></a>
+
+#### `commands/progress` — emit
+
+User-facing progress from an in-flight command. Not persisted or sent to the model.
+
+```ts cordis-catalog
+/**
+ * User-facing progress from an in-flight command. Not persisted or sent to the model.
+ * @mode emit
+ * @param progress - The receiving Agent and display-ready text; not raw diagnostic output.
+ */
+'commands/progress'(progress: { readonly agent: Agent; readonly text: string }): void
+```
+
+Types: [Agent](core.zh.md)
+
+Source: [`packages/interaction/commands/src/index.ts`](../../packages/interaction/commands/src/index.ts)
 <!-- END GENERATED cordis-surface -->

@@ -14,13 +14,13 @@ import z from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type { AgentOptions, AgentSetup, ModelSelection } from '@deepseek-ai/dsh-agent'
-import { BTW_SANDBOXED_TOOLS, BTW_TOOLS, btwSeed, restrictBtwAgent, sharedPrefixEnd } from './btw.ts'
+import { BTW_SANDBOXED_TOOLS, BTW_TOOLS, btwSeed, restrictBtwAgent } from './btw.ts'
 import { installSubagentNarration } from './subagent-narration.ts'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { launchedThroughSsh, launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { SessionLogOffset, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-permission-presets'
-import type {} from '@deepseek-ai/dsh-session-query'
+import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 // Empty type imports carry the loader Context merge for the settlement await
@@ -296,25 +296,29 @@ function coreServices(ctx: Context): CoreServices | undefined {
   return { agents, defaultModel, sessions }
 }
 
+/** Read the captured prefix without the interrupted-turn closers synthesized for a cold observation. */
+function readForkPrefix(source: SessionObservation): Promise<readonly SessionEvent[]> {
+  return source.data.readEvents(SessionLogOffset(0), source.persistedEventCount ?? SessionLogOffset(source.cursor + 1))
+}
+
 /**
- * The fork prefix of a session: its events through a completed turn, up to
- * the next turn's start, the same cut the browser's fork command takes.
+ * The fork prefix of a session: its stored events through a completed turn,
+ * up to the next turn's start.
  * @param ctx - plugin context carrying the session query engine.
  * @param id - the session to fork.
  * @param turn - the completed turn to cut after; the last one when omitted.
- * @returns the seed events, and the parent prefix the child shares with the parent.
+ * @returns the inherited events and the source header's working directory.
  * @throws when no query engine is composed or the session has no such completed turn.
  */
 async function forkSeed(
   ctx: Context,
   id: SessionId,
   turn: number | undefined,
-): Promise<{ seed: SessionEvent[]; sharedEndSeq: SessionLogOffset; cwd: string | undefined }> {
+): Promise<{ seed: SessionEvent[]; cwd: string | undefined }> {
   const query = ctx.get('sessionQuery')
   if (query === undefined) throw new Error('forking a session needs a composed session query engine')
   using source = await query.observeSession(id)
-  // The observation cut is `[0, cursor]`, so the read must end after the captured cursor.
-  const events = await source.data.readEvents(SessionLogOffset(0), SessionLogOffset(source.cursor + 1))
+  const events = await readForkPrefix(source)
   const boundary = events.findLast(event => event.type === 'turn/end' && (turn === undefined || event.data.turn === turn))
   if (boundary === undefined) {
     throw new Error(turn === undefined
@@ -325,7 +329,6 @@ async function forkSeed(
   while (cut < events.length && events[cut]?.type !== 'turn/start') cut += 1
   return {
     seed: events.slice(0, cut),
-    sharedEndSeq: sharedPrefixEnd(SessionLogOffset(cut), source.persistedEventCount),
     cwd: source.header.cwd,
   }
 }
@@ -418,28 +421,29 @@ export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: 
     return { agent: handle.agent, history, dispose: () => handle.dispose() }
   }
   const create = (
-    seed: SessionEvent[] | undefined,
-    fork: { parent: SessionId; sharedEndSeq: SessionLogOffset } | undefined,
+    fork: { parent: SessionId; seed: SessionEvent[]; cwd: string | undefined } | undefined,
     initialSelection?: ModelSelection,
-    cwdOverride?: string,
   ): Promise<BoundSession> => bind((setup) => {
     const model = initialSelection ?? defaultModel.currentSelection()
-    const sessionCwd = cwdOverride ?? cwd
-    const source = fork === undefined ? undefined : agents.get(fork.parent)
-    const agentPreset = seed === undefined ? presets?.defaultId : seedPreset(seed, source?.session.header.agentPreset)
+    const parent = fork === undefined ? undefined : agents.get(fork.parent)
+    const agentPreset = fork === undefined ? presets?.defaultId : seedPreset(fork.seed, parent?.session.header.agentPreset)
+    const inheritedEventCount = SessionLogOffset(fork?.seed.length ?? 0)
     return agents.create({
       sessionId: brandString<SessionId>(`session-${randomUUID()}`),
-      ...seed === undefined ? {} : { seed, inheritedEventCount: SessionLogOffset(seed.length) },
-      ...fork === undefined ? {} : { parentSource: { sessionId: fork.parent, endSeq: fork.sharedEndSeq } },
+      ...fork === undefined ? {} : {
+        seed: fork.seed,
+        inheritedEventCount,
+        parentSource: { sessionId: fork.parent, endSeq: inheritedEventCount },
+      },
       meta: {
-        cwd: sessionCwd,
+        cwd: fork?.cwd ?? cwd,
         ...agentPreset === undefined ? {} : { agentPreset },
         ...fork === undefined ? {} : { parentSession: fork.parent, isSeeded: true },
       },
       agentOptions: agentOptionsFor(model),
       setup,
     })
-  }, seed ?? [], cwdOverride ?? cwd, seed === undefined ? freshSetup : agentSetup)
+  }, fork?.seed ?? [], fork?.cwd ?? cwd, fork === undefined ? freshSetup : agentSetup)
   const resume = async (id: SessionId): Promise<BoundSession> => {
     const launch = defaultModel.currentSelection()
     const handle = await agents.resume({
@@ -463,24 +467,22 @@ export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: 
     }
   }
   return {
-    create: selection => create(undefined, undefined, selection),
+    create: selection => create(undefined, selection),
     resume,
     fork: async (id, turn) => {
-      const { seed, sharedEndSeq, cwd: sourceCwd } = await forkSeed(ctx, id, turn)
-      return create(seed, { parent: id, sharedEndSeq }, undefined, sourceCwd)
+      const source = await forkSeed(ctx, id, turn)
+      return create({ ...source, parent: id })
     },
     aside: async (parent) => {
       const session = parent.agent.session
       const query = ctx.get('sessionQuery')
       if (query === undefined) throw new Error('btw needs a composed session query engine')
       let events: readonly SessionEvent[]
-      let persistedEventCount: SessionLogOffset | undefined
       {
         using observed = await query.observeSession(session.id, { projectionMode: 'none' })
-        events = await observed.data.readEvents(SessionLogOffset(0), SessionLogOffset(observed.cursor + 1))
-        persistedEventCount = observed.persistedEventCount
+        events = await readForkPrefix(observed)
       }
-      const { seed, inheritedEventCount, sharedEndSeq } = btwSeed(events, persistedEventCount)
+      const { seed, inheritedEventCount } = btwSeed(events)
       const model = parent.agent.model.current() ?? defaultModel.currentSelection()
       const agentPreset = presets?.composedPreset(parent.agent.ctx) ?? seedPreset(seed, session.header.agentPreset)
       // The side agent starts in the directory the working session works in now.
@@ -495,7 +497,7 @@ export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: 
           ...seed.length === 0 ? {} : {
             seed,
             inheritedEventCount,
-            parentSource: { sessionId: session.id, endSeq: sharedEndSeq },
+            parentSource: { sessionId: session.id, endSeq: inheritedEventCount },
           },
           meta: {
             cwd: workdir,

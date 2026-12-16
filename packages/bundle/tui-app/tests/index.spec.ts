@@ -24,9 +24,10 @@ import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environ
 import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import PermissionPresetService, { AUTO_PRESET, CUSTOM_PRESET } from '@deepseek-ai/dsh-permission-presets'
 import type { ToolWorkflowRunStartData } from '@deepseek-ai/dsh-tool-workflow/types'
-import { SessionLogOffset, type EpochHeader, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, SessionId, SessionLogOffset, SessionSeq, type EpochHeader, type SessionEvent } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import { readColdSessionLog } from '@deepseek-ai/dsh-session-query'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import AgentPresetRegistry from '@deepseek-ai/dsh-agent-preset-registry'
@@ -662,26 +663,6 @@ describe('tui runner', () => {
     expect(observed.exits).toEqual([0])
   })
 
-  it('shares a fork only with the stored prefix of its parent, copying the rest into the child', async () => {
-    const at = (type: string, seq: number, data: unknown): SessionEvent => ({ type, seq, time: 1, data }) as never
-    const events = [
-      at('turn/start', 0, { turn: 1 }),
-      at('turn/end', 1, { turn: 1, reason: { kind: 'completed' } }),
-      at('session/title', 2, { title: 'T', messageSeqs: [], source: { kind: 'user' } }),
-      at('turn/start', 3, { turn: 2 }),
-    ]
-    const { ctx, observed } = await bench({ observed: events, persistedEventCount: 2 })
-    apply(ctx, config())
-    await settled()
-    const first = observed.created[0]?.sessionId
-    typeLine(observed.terminal, '/fork')
-    await settled()
-    const fork = observed.created[1]
-    expect(fork?.seed).toEqual(events.slice(0, 3))
-    expect(fork?.inheritedEventCount).toBe(3)
-    expect(fork?.parentSource).toEqual({ sessionId: first, endSeq: 2 })
-  })
-
   it('clears into a fresh session on the active model and reasoning effort', async () => {
     const { ctx, observed } = await bench()
     ctx.provide('llm', {
@@ -896,23 +877,25 @@ describe('tui runner', () => {
     expect(sideAgent?.inbox.nextStep).toEqual([])
   })
 
-  it('shares a /btw side agent only with the stored prefix of a cold parent', async () => {
-    const logged: SessionEvent[] = []
+  it('closes a /btw side agent’s inherited open turn after the fork marker', async () => {
+    const logged: SessionEvent[] = [
+      { type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } },
+      { type: 'turn/end', seq: SessionSeq(1), time: 1, data: { turn: 1, reason: { kind: 'interrupted' } } },
+    ]
     const { ctx, observed } = await bench({ observed: logged, persistedEventCount: 1 })
     apply(ctx, config())
     await settled()
     const root = observed.created[0]?.sessionId
-    const agent = root === undefined ? undefined : ctx.agents.get(root)
-    if (agent === undefined) throw new Error('the runner published no agent')
-    agent.session.append('turn/start', { turn: 1 })
-    agent.session.append('request/header', { header: { config: { provider: 'logged', model: 'logged-model' } }, reason: 'initial' } as never)
-    agent.session.append('step/start', { turn: 1, step: 1 })
-    logged.push(...agent.session.ownEvents())
     typeLine(observed.terminal, '/btw what now')
     await settled()
     const side = observed.created[1]
-    expect(side?.inheritedEventCount).toBe(3)
+    expect(side?.inheritedEventCount).toBe(1)
     expect(side?.parentSource).toEqual({ sessionId: root, endSeq: 1 })
+    expect(side?.seed).toMatchObject([
+      { type: 'turn/start', seq: 0 },
+      { type: 'session/end-seed', seq: 1 },
+      { type: 'turn/end', seq: 2, data: { turn: 1, reason: { kind: 'forked' } } },
+    ])
   })
 
   it('starts a /btw side agent in the directory the working session has moved to', async () => {
@@ -1338,6 +1321,48 @@ describe('TUI default permission', () => {
       .filter(event => event.type === 'permission/preset' || event.type === 'sandbox/mode' || event.type === 'approval/policy')
       .map(event => [event.type, event.data])
   }
+
+  it('forks a crashed JSONL session at the last stored completed turn, not the read-time closer', async () => {
+    const persistenceRoot = mkdtempSync(join(tmpdir(), 'dsh-tui-fork-stored-prefix-'))
+    const { ctx, host } = await mountPermissionHost({ persistenceRoot })
+    try {
+      const parent = SessionId('crashed-parent')
+      const writer = await ctx.sessionPersistence.create(buildSessionHeader(parent, { cwd: process.cwd() }))
+      try {
+        await writer.append([
+          { type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } },
+          { type: 'turn/end', seq: SessionSeq(1), time: 1, data: { turn: 1, reason: { kind: 'completed' } } },
+          { type: 'turn/start', seq: SessionSeq(2), time: 1, data: { turn: 2 } },
+        ])
+      } finally {
+        await writer.close()
+      }
+      ctx.provide('sessionQuery', {
+        observeSession: async (target: SessionId) => {
+          const log = await readColdSessionLog(ctx.sessionPersistence, target)
+          return { ...observedCut(log.events, log), [Symbol.dispose]: () => {} }
+        },
+      } as never)
+
+      const fork = await host.fork(parent)
+      try {
+        const log = await readColdSessionLog(ctx.sessionPersistence, fork.agent.id)
+        expect(log.inheritedEventCount).toBe(2)
+        expect(log.events.slice(0, 3)).toMatchObject([
+          { type: 'turn/start', seq: 0 },
+          { type: 'turn/end', seq: 1, data: { turn: 1, reason: { kind: 'completed' } } },
+          { type: 'session/end-seed', seq: 2, data: { inherited: true } },
+        ])
+      } finally {
+        await fork.dispose()
+      }
+      await expect(host.fork(parent, 2)).rejects.toThrow('has no completed turn 2')
+      expect(await ctx.sessionPersistence.list()).toHaveLength(2)
+    } finally {
+      await ctx.fiber.dispose()
+      rmSync(persistenceRoot, { recursive: true, force: true })
+    }
+  })
 
   it('defaults fresh TUI sessions to auto when Auto review is live and un-overridden', async () => {
     vi.stubEnv('DSH_PERMISSION_MODE', undefined)

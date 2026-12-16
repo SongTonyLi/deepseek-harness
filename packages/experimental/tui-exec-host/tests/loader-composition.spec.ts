@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Include, { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
@@ -11,7 +11,7 @@ import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import { createDetachedSession, registerTestAgent, unsupportedInbox, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
-import ExecHostRegistry from '@deepseek-ai/dsh-exec-host'
+import ExecHostRegistry, { type ExecHostOpenContext } from '@deepseek-ai/dsh-exec-host'
 import * as LocalExecHost from '@deepseek-ai/dsh-exec-host-local'
 import * as SshConfigExecHost from '@deepseek-ai/dsh-exec-host-ssh-config'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
@@ -45,6 +45,7 @@ it('selects an execution host for one Session through the human command without 
   await mkdir(remote)
   const sshConfig = join(root, 'ssh_config')
   await writeFile(sshConfig, '')
+  const daemon = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-exec-host/src/daemon-entry.ts'))
   const file = join(root, 'cordis.yml')
   await writeFile(file, [
     '- name: cordis:session-data', '- name: cordis:session-projection',
@@ -53,7 +54,7 @@ it('selects an execution host for one Session through the human command without 
     '- name: cordis:fs-local', '  config:', `    cwd: ${JSON.stringify(local)}`,
     '- name: cordis:working-directory', '  config:', `    defaultDirectory: ${JSON.stringify(local)}`,
     '- name: cordis:subprocess',
-    '- name: cordis:exec-host-local', '  config:', `    ${JSON.stringify({ handle: 'build', displayName: 'Build box', cwd: remote })}`,
+    '- name: cordis:exec-host-local', '  config:', `    ${JSON.stringify({ handle: 'build', displayName: 'Build box', cwd: remote, daemon })}`,
     '- name: cordis:tool-registry-native',
     '',
   ].join('\n'))
@@ -102,6 +103,21 @@ it('selects an execution host for one Session through the human command without 
   const owner = await makeAgent('host-command-owner')
   const other = await makeAgent('host-command-other')
   const run = (line: string) => ctx.commands.execute(owner, line, [], new AbortController().signal)
+  const stages: { owner: boolean; text: string; selected: string | undefined }[] = []
+  ctx.on('commands/progress', ({ agent, text }) => {
+    stages.push({ owner: agent === owner, text, selected: ctx.toolExecHosts.selectionOf(agent.session)?.host })
+  })
+  const broken = ctx.execHosts.handle('broken')
+  const brokenOpen = vi.fn(async ({ progress }: ExecHostOpenContext) => {
+    progress.stage('connect')
+    progress.stage('platform')
+    progress.log('info', 'private provider output')
+    progress.stage('node')
+    progress.stage('daemon')
+    progress.stage('ripgrep')
+    throw new Error('unreachable fixture host')
+  })
+  ctx.effect(() => ctx.execHosts.register({ handle: broken, displayName: 'Broken box' }, { open: brokenOpen }))
   const seen: (ToolHostTarget | undefined)[] = []
   ctx.tools.register(defineTool({
     name: 'host_probe', description: 'Record the selected target.', parameters: {}, host: 'bound',
@@ -120,7 +136,9 @@ it('selects an execution host for one Session through the human command without 
   expect(listing).not.toContain('\u009b')
   expect(listing).toContain('\\u009b')
   expect((await run('/host missing /tmp'))?.result.kind).toBe('error')
-  expect((await run('/host build relative'))?.result.kind).toBe('error')
+  expect((await run('/host broken relative'))?.result.kind).toBe('error')
+  expect(brokenOpen).not.toHaveBeenCalled()
+  expect(stages).toEqual([])
   expect(ctx.toolExecHosts.selectionOf(owner.session)).toBeUndefined()
   let release: (() => void) | undefined
   const gate = new Promise<void>((resolve) => { release = resolve })
@@ -133,20 +151,57 @@ it('selects an execution host for one Session through the human command without 
   let overlapping: Awaited<ReturnType<typeof run>>
   try {
     await vi.waitFor(() => { expect(delayed).toHaveBeenCalled() })
-    overlapping = await run('/host local')
+    overlapping = await run(`/host broken ${remote}`)
+    expect(brokenOpen).not.toHaveBeenCalled()
   } finally {
     release!()
   }
   expect((await pending)?.result.kind).toBe('success')
   delayed.mockRestore()
   expect(overlapping?.result.kind).toBe('error')
+  expect(stages.splice(0)).toEqual([{ owner: true, text: '/host: Starting execution service…', selected: undefined }])
   expect((await run(`/host build ${remote}`))?.result.kind).toBe('success')
+  expect(stages).toEqual([])
+  const brokenResult = (await run(`/host broken ${remote}`))?.result
+  expect(brokenResult?.kind).toBe('error')
+  expect(brokenResult?.text).not.toContain('unreachable fixture host')
+  expect(brokenOpen).toHaveBeenCalledOnce()
+  brokenOpen.mock.calls.at(0)?.[0].progress.stage('node')
+  expect(stages).toEqual([
+    { owner: true, text: '/host: Connecting…', selected: 'build' },
+    { owner: true, text: '/host: Checking platform…', selected: 'build' },
+    { owner: true, text: '/host: Setting up Node.js…', selected: 'build' },
+    { owner: true, text: '/host: Setting up execution service…', selected: 'build' },
+    { owner: true, text: '/host: Setting up search…', selected: 'build' },
+  ])
   expect(ctx.toolExecHosts.selectionOf(owner.session)).toEqual({ host: 'build', cwd: remote })
   expect(ctx.toolExecHosts.selectionOf(other.session)).toBeUndefined()
   await ctx.tools.execute({ calls: [{ type: 'tool-call', id: ToolCallId('host-probe'), name: 'host_probe', arguments: '{}' }], signal: new AbortController().signal, agent: owner })
   expect(seen).toEqual([{ id: 'build', cwd: remote }])
   expect((await run('/host local'))?.result.kind).toBe('success')
   expect(ctx.toolExecHosts.selectionOf(owner.session)).toBeUndefined()
+
+  const entering = Promise.withResolvers<ExecHostOpenContext>()
+  const finish = Promise.withResolvers<never>()
+  ctx.effect(() => ctx.execHosts.register({ handle: ctx.execHosts.handle('pending'), displayName: 'Pending host' }, {
+    open(connection) {
+      connection.progress.stage('connect')
+      entering.resolve(connection)
+      return finish.promise
+    },
+  }))
+  stages.length = 0
+  const cancel = new AbortController()
+  const cancelled = ctx.commands.execute(owner, `/host pending ${remote}`, [], cancel.signal)
+  try {
+    const connection = await entering.promise
+    cancel.abort(new Error('stop watching'))
+    await expect(cancelled).rejects.toThrow('stop watching')
+    connection.progress.stage('node')
+    expect(stages).toEqual([{ owner: true, text: '/host: Connecting…', selected: undefined }])
+  } finally {
+    finish.reject(new Error('fixture host stopped'))
+  }
   const fiber = ctx.loader.resolve(profile).fiber!
   ctx.loader.remove(profile)
   await fiber.await()
