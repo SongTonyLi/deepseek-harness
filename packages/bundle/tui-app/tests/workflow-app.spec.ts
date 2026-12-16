@@ -181,7 +181,7 @@ describe('workflow runs in the terminal', () => {
         childRow('session-grand', 2),
         childRow('session-idle'),
         childRow('session-foreign'),
-        childRow(LIVE),
+        { ...childRow(LIVE), path: 'reviewer' },
       ]),
     })
     const live = await test.createChild({ id: LIVE })

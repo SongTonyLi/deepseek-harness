@@ -50,6 +50,15 @@ function markerColumn(line: string): number {
 }
 
 describe('BarCursorEditor', () => {
+  it('colors only the slash command and keeps the draft intact', () => {
+    const palette = createPalette(true)
+    const editor = new BarCursorEditor(new TuiMainScreen(new FakeTerminal()), editorTheme(palette))
+    editor.commandColor = palette.accent
+    editor.setText('/model test')
+    expect(editor.render(WIDTH).join('\n')).toContain(`${palette.accent('/model')} test`)
+    expect(editor.getText()).toBe('/model test')
+  })
+
   it('moves across space-separated words with Shift+Left and Shift+Right', () => {
     const editor = new BarCursorEditor(
       new TuiMainScreen(new FakeTerminal()),

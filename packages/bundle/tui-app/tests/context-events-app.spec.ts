@@ -14,6 +14,10 @@ it('renders developer changes and empty continuation live and from history', asy
     ] },
   }).seq
   live.session.append('developer/message', {
+    turn: 1, step: 1,
+    message: createDeveloperMessage({ source: { kind: 'test' }, content: [] }),
+  }, { surfaceOp: 'append' })
+  live.session.append('developer/message', {
     turn: 1, step: 1, headerSeq,
     message: createDeveloperMessage({ source: { kind: 'test' }, content: [
       { type: 'text', text: 'Developer guidance' },
@@ -29,6 +33,7 @@ it('renders developer changes and empty continuation live and from history', asy
     for (const text of ['developer message', 'Developer guidance', 'Tool added: search', 'Tool removed: old_tool',
       'continuing failed turn', 'retry with text', 'future body']) expect(screen).toContain(text)
     expect(screen).not.toContain('secret schema description')
+    expect(screen.split('developer message')).toHaveLength(2)
     expect(screen.split('continuing failed turn')).toHaveLength(2)
   }
   try {

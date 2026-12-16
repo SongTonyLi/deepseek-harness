@@ -279,8 +279,9 @@ export class GuardedMainScreen extends TuiMainScreen {
     const held = this.heldLines
     const top = Math.min(this.heldTop, held.length, lines.length)
     for (let index = 0; index < top; index += 1) {
-      const before = held[index] ?? ''
-      const line = lines[index] ?? ''
+      // Both frames are dense and top bounds the loop by their lengths.
+      const before = held[index] as string
+      const line = lines[index] as string
       if (line !== before && stripTerminalSequences(line) === stripTerminalSequences(before)) lines[index] = before
     }
     return lines

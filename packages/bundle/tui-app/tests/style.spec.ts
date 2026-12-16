@@ -99,6 +99,12 @@ describe('palette', () => {
     expect(bandDiffRows(['+ ab'], ['+ ab'], ['added'], 12, createPalette(false))).toEqual(['+ ab'])
   })
 
+  it('leaves a changed row intact when the plain sign is missing or displaced', () => {
+    const on = createPalette(true)
+    expect(bandDiffRows(['copy', 'tail'], ['+ copy'], ['added', 'removed'], 4, on))
+      .toEqual([on.addedBand('copy'), on.removedBand('tail')])
+  })
+
   it('decides color from NO_COLOR, FORCE_COLOR, then the TTY', () => {
     expect(colorEnabled({ NO_COLOR: '1', FORCE_COLOR: '1' }, true)).toBe(false)
     expect(colorEnabled({ NO_COLOR: '' }, true)).toBe(true)

@@ -16,6 +16,7 @@ describe('developer and retry context', () => {
       'Follow this.', 'Next line.', 'Tool added: read', 'Tool removed: write', '[future-block]',
     ] }] })
     expect(developerContextView([])).toBeUndefined()
+    expect(developerContextView(text(''))).toBeUndefined()
   })
 
   it('recognizes only empty retry receipts', () => {

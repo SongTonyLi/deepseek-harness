@@ -107,6 +107,7 @@ async function bench(
     /** The directory the composed working-directory service reports for every session; none is mounted when omitted. */
     workingDirectory?: string
     resumeHeader?: EpochHeader
+    resumeCwd?: string
     /** Jobs the registry stub lists for every session; no registry is composed when omitted. */
     jobs?: readonly object[]
     /** Runs after each recorded exit request; a throw makes the launcher's exit request fail. */
@@ -206,7 +207,7 @@ async function bench(
         ownerCtx,
         resumeOptions.resumeSessionId,
         resumeOptions.setup,
-        undefined,
+        options.resumeCwd === undefined ? undefined : { cwd: options.resumeCwd },
         options.history,
         resumeOptions.agentOptions,
         // A resumed Session replays its stored log as its own events, not as
@@ -296,6 +297,41 @@ function config(overrides: Partial<Config> = {}): Config {
 }
 
 describe('tui runner', () => {
+  it.each(['create', 'resume'])('disposes the opened Agent when workspace attachment fails during %s', async (operation) => {
+    const { ctx, observed } = await bench({ resumeCwd: process.cwd(), history: [] })
+    ctx.provide('workspaceRegistry', {
+      list: () => [],
+      create: () => Promise.resolve({ attachSession: () => Promise.reject(new Error('workspace offline')) }),
+    } as never)
+    apply(ctx, config(operation === 'create' ? {} : { resume: 'session-old' }))
+    await vi.waitFor(() => { expect(observed.exits).toEqual([1]) })
+    expect(observed.order.slice(-2)).toEqual(['dispose', 'exit:1'])
+    expect(observed.err).toContain('workspace offline')
+    expect(observed.terminal.started).toBe(false)
+  })
+
+  it('mounts the default preset on legacy resume and persists the chosen theme', async () => {
+    const { ctx, observed } = await bench({ history: [] })
+    await mountPresetRoster(ctx)
+    const mutate = vi.fn().mockResolvedValue(undefined)
+    ctx.provide('settings', { describe: () => [{ ns: 'tui-app', revision: 3 }], mutate } as never)
+    apply(ctx, config({ resume: 'session-old' }))
+    await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+    try {
+      const agent = ctx.agents.get('session-old' as SessionId)!
+      expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe('standard')
+      typeLine(observed.terminal, '/theme gruvbox-dark')
+      await vi.waitFor(() => {
+        expect(mutate).toHaveBeenCalledWith('tui-app', [
+          { op: 'set', path: ['theme'], value: { preset: 'gruvbox-dark', colors: {} } },
+        ], 3)
+      })
+    } finally {
+      observed.terminal.type(KEY.ctrlD)
+      await vi.waitFor(() => { expect(observed.exits).toEqual([0]) })
+    }
+  })
+
   it('refuses to mount without the launcher exit request', () => {
     const ctx = new Context()
     expect(() => { apply(ctx, config()) }).toThrow('ctx.appExit')

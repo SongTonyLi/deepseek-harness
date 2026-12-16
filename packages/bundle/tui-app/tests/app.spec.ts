@@ -2258,6 +2258,18 @@ describe('the activity board', () => {
 })
 
 describe('working indicators', () => {
+  it('retires the spinner once the running card scrolls out of the repaint window', async () => {
+    const test = await bench()
+    test.terminal.resize(80, 10)
+    test.appendToolCall('offscreen', 'bash', { command: 'ls' })
+    await test.settle()
+    expect(test.tickArmed(BENCH_SPINNER_MS)).toBe(true)
+    typeLine(test.terminal, '/help')
+    await test.screen()
+    test.runTick(BENCH_SPINNER_MS)
+    expect(test.tickArmed(BENCH_SPINNER_MS)).toBe(false)
+  })
+
   it('spins a running tool card one frame per spinner tick and disarms the tick when the result lands', async () => {
     const test = await bench()
     await test.settle()
