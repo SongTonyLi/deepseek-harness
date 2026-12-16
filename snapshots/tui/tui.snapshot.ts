@@ -169,7 +169,9 @@ describe('TUI recorded-session replay', () => {
       } else {
         const [normalized] = redactSessionSnapshotIds([normalizeSessionSnapshot(raw, context, { identityMode: 'preserve' })])
         await writeFile(join(root, sessionFixtureName(0, version)), normalized!)
-        await writeFile(join(root, 'system-prompt.expected.md'), prompt)
+        if (manifest.header?.systemPromptSource === undefined) {
+          await writeFile(join(root, 'system-prompt.expected.md'), prompt)
+        }
         await writeFile(join(root, 'tool-schemas.expected.json'), tools)
       }
     } finally {
@@ -362,7 +364,9 @@ describe('TUI recorded-session replay', () => {
       } else {
         const [normalized] = redactSessionSnapshotIds([normalizeSessionSnapshot(raw, context, { identityMode: 'preserve' })])
         await writeFile(join(presetRoot, sessionFixtureName(0, version)), normalized!)
-        await writeFile(join(presetRoot, 'system-prompt.expected.md'), prompt)
+        if (manifest.header?.systemPromptSource === undefined) {
+          await writeFile(join(presetRoot, 'system-prompt.expected.md'), prompt)
+        }
         await writeFile(join(presetRoot, 'tool-schemas.expected.json'), tools)
       }
       // The resumed process has no replay script: the recorded preset mounts from the log
@@ -483,8 +487,12 @@ describe('TUI recorded-session replay', () => {
       } else {
         const [normalized] = redactSessionSnapshotIds([normalizeSessionSnapshot(main.raw, context, { identityMode: 'preserve' })])
         await writeFile(join(importRoot, sessionFixtureName(0, version)), normalized!)
-        await writeFile(join(importRoot, 'system-prompt.expected.md'), prompt)
-        await writeFile(join(importRoot, 'tool-schemas.expected.json'), tools)
+        if (manifest.header?.systemPromptSource === undefined) {
+          await writeFile(join(importRoot, 'system-prompt.expected.md'), prompt)
+        }
+        if (manifest.header?.toolSchemasSource === undefined) {
+          await writeFile(join(importRoot, 'tool-schemas.expected.json'), tools)
+        }
       }
     } finally {
       await rm(parent, { recursive: true, force: true })

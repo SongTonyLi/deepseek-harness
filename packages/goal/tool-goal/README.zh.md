@@ -99,7 +99,6 @@ kind: "package-reference"
 - [goal 服务](../goal/README.zh.md)——工具变更的 goal 状态与生命周期。
 - [goal 组地图](../README.zh.md)——goal 各包及其组合方式。
 - [生成的工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-goal)——模型接收的精确 schema。
-- [goal 工具 Agent Note](../../../.agents/notes/implemented/feature/2026-07-19-model-facing-goal-tools.zh.md)——权限拆分与 UX 决策。
 - [暂停 goal 的 resume](../../../.agents/notes/implemented/bug-fix/2026-11-12-agent-resume-paused-goal.zh.md)——人类直接轮次与 continue-intent 对 paused goal 的 resume。
 
 -----

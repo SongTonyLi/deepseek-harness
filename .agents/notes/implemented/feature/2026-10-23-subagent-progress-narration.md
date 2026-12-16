@@ -30,7 +30,7 @@ The sentence names no interface. It asks for task-relevant narration, and any ho
 
 - `packages/subagent/subagent/tests/activation-policy.spec.ts` asserts that the child's runtime context carries the delegation statement and its system prompt does not; the narration sentence is covered by the [TUI listener tests](2026-11-18-terminal-subagent-narration.md) instead.
 - Recorded child sessions under `snapshots/` and expected child logs under `apps/cli/tests/profiles/headless/tests/expected/` carry no narration sentence, so their replays through `test:snapshot` and `test:expected` do not include it.
-- No controlled probe measured how often the models follow the sentence, unlike the [end-turn guidance](../bug-fix/2026-10-21-subagent-end-turn-guidance.md). A child that skips it draws its label alone.
+- No controlled probe measured how often the models follow the sentence, unlike the [end-turn guidance](../../archived/bug-fix/2026-10-21-subagent-end-turn-guidance.md). A child that skips it draws its label alone.
 
 ## Consequences
 

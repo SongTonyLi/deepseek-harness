@@ -77,6 +77,7 @@ describe('stream pacing', () => {
     const test = await bench({ streamPaceFrames: 8, running: true })
     await test.settle()
     test.stream.start()
+    test.stream.chunk({ type: 'block-start', index: 0, blockType: 'reasoning' })
     test.stream.chunk({ type: 'reasoning-delta', index: 0, text: 'pondering the whole question carefully' })
     test.stream.chunk({ type: 'block-end', index: 0, block: { type: 'reasoning', text: 'pondering the whole question carefully' } })
     test.stream.chunk({ type: 'block-start', index: 1, blockType: 'text' })

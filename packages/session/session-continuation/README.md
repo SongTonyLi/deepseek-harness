@@ -54,7 +54,7 @@ The [service entry](src/index.ts) provides admission, the [projection](src/proje
 
 - [Session projection registry](../session-projection/README.md) — registration, recovery, and checkpoint lifecycle.
 - [Session Controller](../../api/session-controller/README.md) — Remote prompt admission and request deduplication.
-- [Manual generation continuation](../../../.agents/notes/implemented/feature/2026-10-26-manual-generation-continuation.md) — policy and durable input rationale.
+- [Manual generation continuation](../../../.agents/notes/archived/feature/2026-10-26-manual-generation-continuation.md) — policy and durable input rationale.
 
 -----
 

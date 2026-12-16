@@ -11,7 +11,7 @@ import { paintKeys } from './key-chips.ts'
 import { typedText } from './keys.ts'
 import type { ModalPrompt } from './prompts.ts'
 import { selectListTheme, type Palette } from './style.ts'
-import { isHexColor, THEME_PRESETS, THEME_ROLES, themeColor, type ThemePreset, type ThemeRole, type ThemeSelection } from './theme.ts'
+import { isHexColor, THEME_PRESETS, THEME_ROLES, themeColor, themePresetLabel, type ThemePreset, type ThemeRole, type ThemeSelection } from './theme.ts'
 
 /** Rows each list shows before scrolling. */
 const MAX_VISIBLE = 10
@@ -36,7 +36,7 @@ const CURRENT_MARK = ' ✓'
 type Step =
   | { readonly kind: 'presets' }
   | { readonly kind: 'roles' }
-  | { readonly kind: 'hex'; readonly role: ThemeRole; readonly before: ThemeSelection; buffer: string; invalid: boolean }
+  | { readonly kind: 'hex'; readonly role: ThemeRole; readonly label: string; readonly before: ThemeSelection; buffer: string; invalid: boolean }
 
 /**
  * The text typed into the hex field as a color, accepting the six digits
@@ -66,8 +66,6 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
   private step: Step = { kind: 'presets' }
   private draft: ThemeSelection
   private list: SelectList
-  /** The role row the role list last held, restored when the hex field closes. */
-  private roleIndex = 1
 
   /**
    * @param palette - the palette the picker draws with, which `preview` recolors.
@@ -134,11 +132,10 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
     return list
   }
 
-  private roleList(): SelectList {
-    const preset = THEME_PRESETS.find(candidate => candidate.id === this.draft.preset)
+  private roleList(index: number): SelectList {
     const custom = Object.keys(this.draft.colors).length
     const items: SelectItem[] = [
-      { value: SAVE, label: 'Save these colors', description: `${preset?.label ?? this.draft.preset}${custom === 0 ? '' : ` · ${String(custom)} custom`}` },
+      { value: SAVE, label: 'Save these colors', description: `${themePresetLabel(this.draft.preset)}${custom === 0 ? '' : ` · ${String(custom)} custom`}` },
       ...THEME_ROLES.map(({ role, label }) => {
         const color = themeColor(this.draft, role)
         const mark = this.draft.colors[role] === undefined ? '' : ' · custom'
@@ -146,13 +143,13 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
       }),
     ]
     const list = new SelectList(items, MAX_VISIBLE, selectListTheme(this.palette), { maxPrimaryColumnWidth: 40 })
-    list.setSelectedIndex(this.roleIndex)
+    list.setSelectedIndex(index)
     list.onSelect = (item) => {
       if (item.value === SAVE) {
         this.settle(this.draft)
         return
       }
-      this.step = { kind: 'hex', role: item.value as ThemeRole, before: this.draft, buffer: '', invalid: false }
+      this.step = { kind: 'hex', role: item.value as ThemeRole, label: item.label, before: this.draft, buffer: '', invalid: false }
     }
     list.onCancel = () => {
       this.step = { kind: 'presets' }
@@ -162,17 +159,8 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
   }
 
   private enterRoles(index: number): void {
-    this.roleIndex = index
     this.step = { kind: 'roles' }
-    this.list = this.roleList()
-  }
-
-  /** The row index the role list highlights, or the last remembered one. */
-  private heldRoleIndex(): number {
-    const held = this.list.getSelectedItem()
-    if (held === null) return this.roleIndex
-    const index = THEME_ROLES.findIndex(({ role }) => role === held.value)
-    return index === -1 ? 0 : index + 1
+    this.list = this.roleList(index)
   }
 
   private withColor(role: ThemeRole, color: string | undefined): ThemeSelection {
@@ -193,7 +181,7 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
       const held = this.list.getSelectedItem()
       if (held !== null && held.value !== SAVE && this.draft.colors[held.value as ThemeRole] !== undefined) {
         this.show(this.withColor(held.value as ThemeRole, undefined))
-        this.enterRoles(this.heldRoleIndex())
+        this.enterRoles(THEME_ROLES.findIndex(({ role }) => role === held.value) + 1)
       }
       return
     }
@@ -240,7 +228,7 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
     const { palette } = this
     const step = this.step
     const title = step.kind === 'hex'
-      ? `Color for ${THEME_ROLES.find(({ role }) => role === step.role)?.label ?? step.role}`
+      ? `Color for ${step.label}`
       : step.kind === 'roles' ? 'Theme colors' : 'Theme'
     const heading = `${palette.accent('?')} ${palette.bold(title)}`
     const hint = paintKeys(palette, HINTS[step.kind], palette.dim, 'prose')

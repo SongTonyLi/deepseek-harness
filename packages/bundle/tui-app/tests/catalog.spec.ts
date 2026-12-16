@@ -155,6 +155,14 @@ function descendantsStub(entries: unknown[]): { ctx: Context; asked: unknown[] }
 }
 
 describe('listSubagentChoices', () => {
+  it('uses the address alone for a named child without a task label', async () => {
+    const { ctx } = descendantsStub([
+      { kind: 'child', id: sessionId, activity: 'running', mode: 'continuable', hasChildren: false, parentId: 'root', depth: 1 },
+    ])
+    const rows = await listSubagentChoices(ctx, 'root' as SessionId, signal, new Map([[sessionId, 'reviewer']]))
+    expect(rows[0]).toMatchObject({ label: 'reviewer', description: `running · continuable · ${sessionId}` })
+  })
+
   it('names the missing runtime', async () => {
     await expect(listSubagentChoices(new Context(), sessionId, signal)).rejects.toThrow('subagents are not mounted in this profile')
   })

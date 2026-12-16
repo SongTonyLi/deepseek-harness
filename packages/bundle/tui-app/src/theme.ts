@@ -130,6 +130,15 @@ const PRESETS: Readonly<Record<ThemePreset, PresetDefinition>> = {
   },
 }
 
+/**
+ * Read the display name of a validated theme preset.
+ * @param preset - the selected preset id.
+ * @returns its name in the picker and save notice.
+ */
+export function themePresetLabel(preset: ThemePreset): string {
+  return PRESETS[preset].label
+}
+
 /** The presets in the order `/theme` lists them, with their labels. */
 export const THEME_PRESETS: readonly { readonly id: ThemePreset; readonly label: string; readonly description: string }[] =
   (Object.keys(PRESETS) as ThemePreset[]).map(id => ({ id, label: PRESETS[id].label, description: PRESETS[id].description }))

@@ -93,7 +93,6 @@ import { TodosPage, type TodosPageSource } from './todos-page.ts'
 import { taskRevisions, workTree, type WorkTree } from './work-tree.ts'
 import {
   TEAM_ABSENT_NOTICE,
-  TEAM_EMPTY_NOTICE,
   TEAM_NOT_MEMBER_NOTICE,
   TEAM_PANEL_USAGE,
   isTeamPanelEvent,
@@ -223,7 +222,7 @@ import {
   type FooterSegmentId,
 } from './footer.ts'
 import { ApprovalPrompt, DetailPrompt, ModalQueue, PickPrompt, QuestionPrompt, type ModalPrompt, type PickItem } from './prompts.ts'
-import { THEME_PRESETS, type ThemeSelection } from './theme.ts'
+import { THEME_PRESETS, themePresetLabel, type ThemeSelection } from './theme.ts'
 import { PluginPrompt } from './plugin-prompt.ts'
 import { ThemePrompt } from './theme-prompt.ts'
 import {
@@ -857,15 +856,11 @@ type EffortLookup =
 /**
  * Source for a prompt the person typed in this terminal.
  * A string `rpcId` is the admission mark Auto review treats as a human instruction.
- * An edited draft keeps a non-user source; a user draft is admitted again.
- * @param draft - the queue draft being revised, when this submission replaces one.
+ * The queue only offers human prompts for editing, and each revision is admitted again.
  * @returns the source stored on the submitted user message.
  */
-function terminalPromptSource(draft: UserMessage | undefined): UserMessage['source'] {
-  const preserved = draft?.source
-  if (preserved !== undefined && preserved.kind !== 'user') return preserved
-  const admitted = { kind: 'user' as const, rpcId: randomUUID() }
-  return admitted
+function terminalPromptSource(): { kind: 'user'; rpcId: string } {
+  return { kind: 'user', rpcId: randomUUID() }
 }
 
 /** The interactive terminal application; one instance per process. */
@@ -934,10 +929,8 @@ export class TuiApp {
   private readonly modals: ModalQueue
   private readonly theme: BlockTheme
   private readonly toolBlocks = new Map<ToolCallId, ToolBlock>()
-  /** Durable workflow blocks keyed by their run record. */
-  private readonly workflowBlocks = new Map<WorkflowRunState['runId'], WorkflowBlock>()
-  /** Reducer state behind {@link workflowBlocks}, replayed from durable events. */
-  private readonly workflowStates = new Map<WorkflowRunState['runId'], WorkflowRunState>()
+  /** Each projected workflow owns its reducer state and terminal block. */
+  private readonly workflowRuns = new Map<WorkflowRunState['runId'], { state: WorkflowRunState; block: WorkflowBlock }>()
   /** Workflow-shaped calls awaiting their durable run-start record. */
   private readonly workflowCalls = new Map<ToolCallId, WorkflowCallRecord>()
   /** Process-local ownership for unfinished-run interpretation after replay. */
@@ -1530,8 +1523,7 @@ export class TuiApp {
     this.cursor = undefined
     this.chat.clear()
     this.toolBlocks.clear()
-    this.workflowBlocks.clear()
-    this.workflowStates.clear()
+    this.workflowRuns.clear()
     this.workflowCalls.clear()
     this.workflowOwners.clear()
     this.workflowSpinners.clear()
@@ -1715,7 +1707,6 @@ export class TuiApp {
    * @param question - the text after `/btw`; empty opens the page without asking.
    */
   private async openAside(question: string): Promise<void> {
-    if (this.attachmentSubmissionPending()) return
     if (this.asides.has(this.bound)) {
       if (question === '') this.notice('this is already a btw side agent; type a question, or Ctrl+P to end it')
       else this.submit(question)
@@ -3040,7 +3031,7 @@ export class TuiApp {
    */
   private async browseWorkflows(name: string): Promise<void> {
     if (name !== '') {
-      const match = [...this.workflowBlocks].findLast(([, block]) => block.view.name === name)
+      const match = [...this.workflowRuns].findLast(([, { block }]) => block.view.name === name)
       if (match === undefined) {
         this.notice(`no workflow run named ${name} in this session`, 'error')
         return
@@ -3050,12 +3041,12 @@ export class TuiApp {
     }
     let visited: string | undefined
     for (;;) {
-      const runs = [...this.workflowBlocks]
+      const runs = [...this.workflowRuns]
       if (runs.length === 0) {
         this.notice('no workflow runs in this session')
         return
       }
-      const choices = runs.map(([runId, block], index) =>
+      const choices = runs.map(([runId, { block }], index) =>
         workflowRunChoice(String(index), block.view, this.workflowOwners.get(runId)?.jobId))
       const picked = await this.showModal(new PickPrompt(this.deps.palette, 'Workflow runs', choices, {
         body: [WORKFLOWS_PICKER_HINT],
@@ -3083,7 +3074,7 @@ export class TuiApp {
   private async browseWorkflowMembers(runId: WorkflowRunState['runId']): Promise<boolean> {
     let visited: string | undefined
     for (;;) {
-      const block = this.workflowBlocks.get(runId)
+      const block = this.workflowRuns.get(runId)?.block
       /* v8 ignore next -- a session switch closes the pickers before it clears the blocks */
       if (block === undefined) return false
       const view = block.view
@@ -3115,7 +3106,7 @@ export class TuiApp {
    * @param runId - the highlighted run.
    */
   private stopWorkflow(runId: WorkflowRunState['runId']): void {
-    const view = this.workflowBlocks.get(runId)?.view
+    const view = this.workflowRuns.get(runId)?.block.view
     /* v8 ignore next -- the picker lists only drawn runs */
     if (view === undefined) return
     if (view.status !== 'running') {
@@ -3560,15 +3551,18 @@ export class TuiApp {
       case 'steer':
         this.onSubmit(this.editor.getText(), 'steer')
         return { consume: true }
-      case 'queue':
-        this.actOnQueuedPrompt(action.action)
+      case 'queue': {
+        const rows = this.queueView
+        // Only the focused, nonempty queue handles these keys.
+        this.actOnQueuedPrompt(rows[this.queueSelectionIndex(rows)] as QueuePanelRow, action.action)
         return { consume: true }
+      }
       case 'edit-latest': {
         // A draft, or a revision already in the editor, keeps `Up` for the editor.
         const latest = this.queueView.at(-1)
         if (latest === undefined || this.queueDraft !== undefined || this.editor.getText() !== '') return undefined
         this.queueSelection = latest.message.id
-        this.actOnQueuedPrompt('edit')
+        this.actOnQueuedPrompt(latest, 'edit')
         return { consume: true }
       }
       case 'effort':
@@ -3953,9 +3947,7 @@ export class TuiApp {
   }
 
   /** Apply one focused queue-panel command to the selected pending prompt. */
-  private actOnQueuedPrompt(action: 'steer' | 'inject' | 'edit'): void {
-    const row = this.queueView[this.queueSelectionIndex(this.queueView)]
-    if (row === undefined) return
+  private actOnQueuedPrompt(row: QueuePanelRow, action: 'steer' | 'inject' | 'edit'): void {
     if (action === 'edit') {
       if (!this.agent.inbox.remove(row.message.id)) {
         this.notice('that queued prompt was already claimed', 'error')
@@ -4512,7 +4504,6 @@ export class TuiApp {
   }
 
   private submit(text: string, mode: SubmitMode = 'queue', draft?: UserMessage): void {
-    if (this.attachmentSubmissionPending()) return
     const submitted = this.pending.slice()
     if (submitted.length === 0) {
       this.deliverPrompt(text, mode, draft, [])
@@ -4540,7 +4531,7 @@ export class TuiApp {
     const store = this.deps.ctx.get('attachments')
     try {
       if (store === undefined) {
-        if (this.attachmentCurrent(bound, controller)) this.notice('no attachment store is composed', 'error')
+        this.notice('no attachment store is composed', 'error')
         return
       }
       const admitted = await store.admitPromptContent(storedAttachmentParts(submitted))
@@ -4549,7 +4540,8 @@ export class TuiApp {
         this.notice('prompt cancelled; attachments stayed pending', 'error')
         return
       }
-      this.deliverPrompt(text, mode, draft, admitted.flatMap(part => part.type === 'text' ? [] : [part]), submitted)
+      const attachments = admitted.filter((part): part is Exclude<typeof part, { readonly type: 'text' }> => part.type !== 'text')
+      this.deliverPrompt(text, mode, draft, attachments, submitted)
     } catch (error: unknown) {
       if (!this.attachmentCurrent(bound, controller)) return
       if (controller.signal.aborted) {
@@ -4562,7 +4554,7 @@ export class TuiApp {
       }
       this.notice(`prompt failed: ${describeFailure(error)}; the prompt was not sent; attachments stayed pending`, 'error')
     } finally {
-      this.finishAttachmentFlight(controller)
+      this.attachmentFlight = undefined
     }
   }
 
@@ -4578,7 +4570,7 @@ export class TuiApp {
     const retained = draft?.content.filter(block => block.type !== 'text') ?? []
     const message: UserMessage = createUserMessage({
       content: [...retained, ...attachments, { type: 'text', text }],
-      source: terminalPromptSource(draft),
+      source: terminalPromptSource(),
     })
     if (this.compacting !== undefined) {
       // The Agent reads as idle during compaction but holds the wake until it
@@ -4634,11 +4626,6 @@ export class TuiApp {
    */
   private attachmentCurrent(bound: BoundSession, controller: AbortController): boolean {
     return !this.stopped && this.bound === bound && this.attachmentFlight === controller
-  }
-
-  /** Drop the flight marker once its admission settles. */
-  private finishAttachmentFlight(controller: AbortController): void {
-    if (this.attachmentFlight === controller) this.attachmentFlight = undefined
   }
 
   /** Remove exactly the attachments one successful submission admitted. */
@@ -4791,12 +4778,7 @@ export class TuiApp {
         }
         const snapshot = this.loadedTeam()
         if (snapshot === undefined) return
-        const rows = teamBrowseRows(snapshot.members, snapshot.tasks)
-        if (rows.length === 0) {
-          this.notice(TEAM_EMPTY_NOTICE)
-          return
-        }
-        await this.browseTeam(rows)
+        await this.browseTeam(teamBrowseRows(snapshot.members, snapshot.tasks))
         return
       }
       case 'team-tools':
@@ -4862,7 +4844,6 @@ export class TuiApp {
   private async retryTurn(argument: string, original: string): Promise<void> {
     const bound = this.bound
     const restore = (): void => {
-      if (this.stopped || this.bound !== bound) return
       if (this.editor.getText() === '') {
         this.editor.setText(original)
         this.syncEditorBorder()
@@ -4938,7 +4919,6 @@ export class TuiApp {
       await this.runSharedCommand(line, name)
       return
     }
-    if (this.attachmentSubmissionPending()) return
     const bound = this.bound
     const controller = new AbortController()
     this.attachmentFlight = controller
@@ -4969,7 +4949,7 @@ export class TuiApp {
         ? `/${name} cancelled; attachments stayed pending and the command's use of them is unknown`
         : `/${name} failed: ${describeFailure(error)}; attachments stayed pending and the command's use of them is unknown`, 'error')
     } finally {
-      this.finishAttachmentFlight(controller)
+      this.attachmentFlight = undefined
       if (!this.stopped && this.bound === bound) this.refreshFooter()
     }
   }
@@ -5335,7 +5315,7 @@ export class TuiApp {
       return
     }
     this.applyTheme(picked)
-    const label = THEME_PRESETS.find(candidate => candidate.id === picked.preset)?.label ?? picked.preset
+    const label = themePresetLabel(picked.preset)
     const custom = Object.keys(picked.colors).length
     const name = custom === 0 ? label : `${label} with ${String(custom)} custom color${custom === 1 ? '' : 's'}`
     try {
@@ -5570,9 +5550,7 @@ export class TuiApp {
     const items = choices.map((choice): PickItem => ({ value: choice.id, ...describeSession(choice) }))
     const picked = await this.showModal(new PickPrompt(this.deps.palette, 'Switch to a session', items), signal)
     if (picked === undefined || this.operationAbandoned(bound, signal)) return
-    const target = choices.find(choice => choice.id === picked.value)
-    if (target === undefined) return
-    await this.switchSession(() => this.deps.host.resume(target.id), 'resumed')
+    await this.switchSession(() => this.deps.host.resume(SessionId(picked.value)), 'resumed')
   }
 
   private renameSession(title: string): void {
@@ -6573,12 +6551,11 @@ export class TuiApp {
    * @param data - the durable run-start payload.
    */
   private startWorkflowRun(data: ToolWorkflowRunStartData): void {
-    const current = this.workflowStates.get(data.runId)
+    const current = this.workflowRuns.get(data.runId)?.state
     const next = foldWorkflowRun(current, { type: 'tool-workflow/run-start', data })
     // A run-start always creates a state or returns the one already stored.
     /* v8 ignore next -- foldWorkflowRun never returns undefined for run-start */
     if (next === undefined) return
-    this.workflowStates.set(data.runId, next)
     if (current === undefined) {
       const call = this.claimWorkflowCall(data.name)
       if (call !== undefined) {
@@ -6589,7 +6566,7 @@ export class TuiApp {
         })
       }
     }
-    this.projectWorkflow(data.runId)
+    this.projectWorkflow(next)
   }
 
   /**
@@ -6597,36 +6574,32 @@ export class TuiApp {
    * @param event - an agent-start, agent-end, or run-end record.
    */
   private updateWorkflowRun(event: Exclude<WorkflowRunEvent, { type: 'tool-workflow/run-start' }>): void {
-    const current = this.workflowStates.get(event.data.runId)
+    const current = this.workflowRuns.get(event.data.runId)?.state
     const next = foldWorkflowRun(current, event)
     if (next === undefined || next === current) return
-    this.workflowStates.set(event.data.runId, next)
-    this.projectWorkflow(event.data.runId)
+    this.projectWorkflow(next)
   }
 
   /**
    * Draw one run from its durable state. Live events stay running until a
    * terminal record arrives; replay interruption is applied later.
-   * @param runId - the run to project.
+   * @param state - the folded state of the run to project.
    */
-  private projectWorkflow(runId: WorkflowRunState['runId']): void {
-    const state = this.workflowStates.get(runId)
-    // Callers store the state before projecting it.
-    /* v8 ignore next -- projectWorkflow is only called after the state is stored */
-    if (state === undefined) return
+  private projectWorkflow(state: WorkflowRunState): void {
     const view = projectWorkflowRun(state)
-    const existing = this.workflowBlocks.get(runId)
+    const existing = this.workflowRuns.get(state.runId)
     if (existing === undefined) {
       const block = new WorkflowBlock(this.theme, view, this.turn)
       if (this.workflowExpanded !== undefined) block.setExpanded(this.workflowExpanded)
       block.setOpenableChildren(this.liveDirectChildren())
-      this.workflowBlocks.set(runId, block)
+      this.workflowRuns.set(state.runId, { state, block })
       this.chat.addChild(block)
       if (!this.replaying) this.spinWorkflow(block)
       return
     }
-    existing.setOpenableChildren(this.liveDirectChildren())
-    existing.setData(view)
+    existing.state = state
+    existing.block.setOpenableChildren(this.liveDirectChildren())
+    existing.block.setData(view)
   }
 
   /**
@@ -6634,14 +6607,13 @@ export class TuiApp {
    * interrupted. A launch turn ending is not itself an interruption.
    */
   private finishWorkflowReplay(): void {
-    for (const [runId, state] of this.workflowStates) {
+    for (const [runId, { state, block }] of this.workflowRuns) {
       if (state.stopReason !== undefined) continue
-      const block = this.workflowBlocks.get(runId)
       if (this.workflowOwnedLive(runId)) {
-        if (block !== undefined) this.spinWorkflow(block)
+        this.spinWorkflow(block)
         continue
       }
-      block?.setData(projectWorkflowRun(state, { markUnfinishedInterrupted: true }))
+      block.setData(projectWorkflowRun(state, { markUnfinishedInterrupted: true }))
     }
   }
 
@@ -6718,9 +6690,9 @@ export class TuiApp {
 
   /** Give every workflow block the current set of openable member sessions. */
   private refreshWorkflowChildLinks(): void {
-    if (this.workflowBlocks.size === 0) return
+    if (this.workflowRuns.size === 0) return
     const ids = this.liveDirectChildren()
-    for (const block of this.workflowBlocks.values()) block.setOpenableChildren(ids)
+    for (const { block } of this.workflowRuns.values()) block.setOpenableChildren(ids)
   }
 
   /**

@@ -483,7 +483,7 @@ function numberDiffLines(lines: readonly DiffLine[], oldStart: number | undefine
  * @param diffs - the files in display order.
  * @returns one body for the whole card half.
  */
-function diffsBody(diffs: readonly FileDiff[]): ToolBody {
+function diffsBody(diffs: readonly FileDiff[]): ReturnType<typeof diffBody> {
   const lines: string[] = []
   const code: (CodeSpan | undefined)[] = []
   const marks: (DiffMark | undefined)[] = []
@@ -614,8 +614,8 @@ export function toolResultBody(view: ToolResultView | undefined, content: readon
       const text = contentText(content)
       if (text === '') return body
       const lines = text.split('\n')
-      return { lines: [...lines, ...body.lines], code: [...lines.map(() => undefined), ...body.code ?? []],
-        diff: [...lines.map(() => undefined), ...body.diff ?? []] }
+      const prefix = lines.map(() => undefined)
+      return { lines: [...lines, ...body.lines], code: [...prefix, ...body.code], diff: [...prefix, ...body.diff] }
     }
     case 'search': {
       const lines = view.shape === 'matches'

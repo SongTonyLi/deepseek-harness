@@ -14,7 +14,7 @@ paused goal 以前只能从 goal 栏或 `/goal resume` 恢复。即使当前轮�
 
 精确的 continue-intent——`@deepseek-ai/dsh-goal-round-driver` 已经识别的封闭短语——会 resume 仍有 Round 额度的 paused goal，将其启用，并追加现有的已 resume 通知。没有剩余 Round 的 paused goal 保持暂停且不产生通知，与已耗尽额度的 active-disarmed goal 相同。该短语不会重新启用 blocked 或 complete 的 goal。
 
-goal 系统提示词保持不变。它仍然告诉模型：当人类要求继续时，重新启用 disarmed goal，并且不点名 paused goal。本决策只取代[面向模型的 goal 工具决策](../feature/2026-07-19-model-facing-goal-tools.zh.md)中对 paused resume 的拒绝。自主 Round 仍然不能 edit、pause 或 resume 一个 goal。
+goal 系统提示词保持不变。它仍然告诉模型：当人类要求继续时，重新启用 disarmed goal，并且不点名 paused goal。本决策只取代[面向模型的 goal 工具决策](../../archived/feature/2026-07-19-model-facing-goal-tools.md)中对 paused resume 的拒绝。自主 Round 仍然不能 edit、pause 或 resume 一个 goal。
 
 ## 考虑过的替代方案
 

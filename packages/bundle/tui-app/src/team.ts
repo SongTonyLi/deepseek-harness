@@ -27,9 +27,6 @@ export const TEAM_ABSENT_NOTICE = 'Agent Teams are not enabled in this compositi
 /** Shown when the service is mounted and this session is not a team member. */
 export const TEAM_NOT_MEMBER_NOTICE = 'this session is not on a team'
 
-/** Shown when `/team` has no member and no shared task to list. */
-export const TEAM_EMPTY_NOTICE = 'no teammates or shared tasks yet'
-
 /** Shown when `/team-panel` is given an argument other than `on` or `off`. */
 export const TEAM_PANEL_USAGE = 'usage: /team-panel · /team-panel on · /team-panel off'
 

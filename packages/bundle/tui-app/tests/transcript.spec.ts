@@ -289,6 +289,7 @@ describe('transcript', () => {
     const content = [{ type: 'text' as const, text: 'Patch stopped\nFailed: denied' }]
     const view = { card: 'diff' as const, diffs: [{ path: 'file', oldText: 'old', newText: 'new' }] }
     const ordinary = toolResultBody(view, content)
+    expect(toolResultBody(view, [], true)).toEqual(ordinary)
     const patch = toolResultBody(view, content, true)
     expect(patch.lines).toEqual(['Patch stopped', 'Failed: denied', ...ordinary.lines])
     expect(patch.diff).toEqual([undefined, undefined, ...ordinary.diff!])

@@ -11,7 +11,7 @@ English | [中文](guide.zh.md)
 
 Before, each package below exported helper values beside its plugin or service API. Now its entry drops the listed helpers. Cursor also changes its parsed `Config` fields from ordinary values to live references; plain input uses the new `Options` type. YAML keys and subscription authentication stay unchanged.
 
-Affected: code that imports a listed name from the package entry. Such an import fails to typecheck (`has no exported member`) or fails at module link time (`does not provide an export named`). Rationale: [plugin entry value exports](../../../../.agents/notes/implemented/process/2026-11-04-plugin-entry-value-exports.md).
+Affected: code that imports a listed name from the package entry. Such an import fails to typecheck (`has no exported member`) or fails at module link time (`does not provide an export named`). Rationale: [plugin entry value exports](../../../../.agents/notes/archived/process/2026-11-04-plugin-entry-value-exports.md).
 
 - `@deepseek-ai/dsh-llm-cursor`: `CursorAdapter`, `resolveAdapterOptions`, `FALLBACK_MODELS`, `createCursorOauthClient`, `harvestInstalledCursorLogin`, `readInstalledCursorSources`, `windowsUsernameFromEnv`, `buildCursorRun`, `buildMcpToolDefinitions`, `conversationFromOptions`, `createConnectFrameParser`, `decodeUnaryBody`, `frameConnectMessage`, `parseConnectEndStream`, `CURSOR_RECORD_KEY`, `DEFAULT_API_KEY_ENV`, `NS`, `PROVIDER`.
 - `@deepseek-ai/dsh-sandbox-apple-container`: `isSandboxBackend`, `SANDBOX_BACKENDS`, `setSandboxBackend`, `containerSupported`, `executableResolves`, `resolveBackend`, `DEFAULT_ENV_DENYLIST`, `DEFAULT_HIDDEN_FILES`, `DEFAULT_HOST_BOUND_UNREADABLE_ROOTS`, `shimInvocation`.

@@ -2,19 +2,19 @@
 
 [English](testing.md) | 中文
 
-本文说明本仓库的分层测试方式，以及保持绿色测试套件有意义的规则。命令见根目录 [AGENTS.md](../AGENTS.md)；相关 Agent Note 承载设计动机。
+本文说明本仓库的分层测试方式，以及保持绿色测试套件有意义的规则。命令见根目录 [AGENTS.md](../AGENTS.md)。
 
 ## 层级
 
 - **单元测试**（`pnpm run test`）：vitest 运行包和示例各自的 `tests/**` 目录下的测试，以及匹配 `scripts/**/*.spec.ts` 的仓库脚本测试；测试文件与其所覆盖的代码区域放在一起。每个注册表都有一个 HMR（热模块替换）安全测试（对向该注册表贡献内容的 fiber 执行 dispose（资源释放），并断言清理完成）。优先覆盖边界情况、错误路径、事件顺序、并发竞态，以及针对约定回归的永久测试（见 `packages/core/agent-loop/tests/contract-regressions.spec.ts`）。
 - **覆盖率门禁**（`pnpm run test:coverage`）：门禁级运行，对 `packages/*/*/src` 按文件 100% 覆盖。未覆盖的行往往是门禁正确标记出的死代码（应删除），而非需要补写的测试。行覆盖率是必要条件，但永远不是充分条件：它证明行被执行过，不证明功能按交付预期工作。`packages/shell/pwsh-local/src` 的按文件 100% 覆盖需要真实的 `pwsh`：缺少它时其执行器套件会自动跳过，`vitest.config.ts` 会豁免该文件以使无 pwsh 的主机保持绿色，而 CI runner 自带 pwsh，仍按完整标准执行门禁。
-- **真实 API e2e**（`pnpm run test:e2e`）：带密钥测试调用真实提供方 API，包括 DeepSeek 模型以及各提供方特有的冒烟测试；这些测试各自由自己的密钥控制，缺少密钥时套件会自动跳过，使 keyless CI 保持绿色（[真实 API e2e Agent Note](../.agents/notes/implemented/testing/2026-06-19-real-api-e2e-ci.zh.md)）。
+- **真实 API e2e**（`pnpm run test:e2e`）：带密钥测试调用真实提供方 API，包括 DeepSeek 模型以及各提供方特有的冒烟测试；这些测试各自由自己的密钥控制，缺少密钥时套件会自动跳过，使 keyless CI 保持绿色（[e2e 工作流](../.github/workflows/e2e.yml)）。
 - **所属位置的预期输出**（`pnpm run test:expected`）：无录制会话往返的无密钥组装 CLI/进程预期。驱动使用 `*.expected.e2e.ts`，并与 `tests/expected/` 同属一处；CI 针对构建产物运行。包/脚本预期使用 `test`，浏览器预期使用 `test:web`。
-- **性能基准**（`pnpm run test:bench`；必需的 Linux PR gate `node 24 / benchmarks 1/2` 与 `2/2`）：`benchmarks/` 按用户路径组织门禁。它先构建 library 和 worker；被计时代码在纯 Node 下运行，不使用 TSX。合成输入执行耗时、堆和缩放预算；包内 `.perf.ts` 保留为诊断（[规则](../.agents/notes/implemented/testing/2026-09-04-session-open-performance-gate.zh.md)）。
-- **快照**（`pnpm run test:snapshot`）：每个 parent 或 child 的最高代际提供用户输入、回放和持久化结果预期。Profile 场景通过 `dsh` 启动；Headless、SDK、ACP、Web 与 TUI 适配器分别覆盖对应交互。`snapshot.yml` 声明 profile 和例外元数据；带类型的 token 关联父子场景。[存储规则](../packages/test-support/session-snapshot/README.zh.md)负责 fixture 命名、sidecar 与 workspace 检查。模型 transcript 变化时用 `test:snapshot:record`，用 `test:snapshot:refresh` 刷新回放输入；审查每份 diff。
-- **Web 浏览器快照**（`pnpm run test:web`；必需的 Linux PR（Pull Request）门禁）：命令先构建插件 CSS，再用 Chromium 比较 `snapshots/web/` 下全部会话驱动输出和 `apps/web/tests/expected/` 下全部纯 UI 输出；模型与推理强度选择场景还在 WebKit 中运行。CI 强制只读的 `DSH_SNAPSHOT=replay`；record/refresh 留在本地，每处 diff 都须评审（[web 车道](../.agents/notes/implemented/testing/2026-07-24-web-gui-browser-e2e-lane.zh.md)、[CI 说明](../scripts/run-web-snapshots.ts)）。
+- **性能基准**（`pnpm run test:bench`；必需的 Linux PR gate `node 24 / benchmarks 1/2` 与 `2/2`）：`benchmarks/` 按用户路径组织门禁。它先构建 library 和 worker；被计时代码在纯 Node 下运行，不使用 TSX。合成输入执行耗时、堆和缩放预算；包内 `.perf.ts` 保留为诊断（[基准规则](../benchmarks/AGENTS.md)）。
+- **快照**（`pnpm run test:snapshot`）：回放使用每个 parent 或 child 已录制的最高代际。Profile 场景通过 `dsh` 测试 Headless、SDK、ACP、Web 与 TUI 交互。`snapshot.yml` 声明 profile 和例外元数据；带类型的 token 关联父子场景。模型 transcript（文本记录）变化时使用 `test:snapshot:record`，回放输入仍有效时使用 `test:snapshot:refresh`；请审查每份 diff。
+- **Web 浏览器快照**（`pnpm run test:web`；必需的 Linux PR（Pull Request）门禁）：命令先构建插件 CSS，再用 Chromium 比较 `snapshots/web/` 下全部会话驱动输出和 `apps/web/tests/expected/` 下全部纯 UI 输出；模型与推理强度选择场景还在 WebKit 中运行。CI 强制只读的 `DSH_SNAPSHOT=replay`；record/refresh 留在本地，每处 diff 都须评审（[web 测试车道](../apps/web/tests/README.zh.md)、[CI 说明](../scripts/run-web-snapshots.ts)）。
 
-Snapshot 回放会合成省略的 seq/time envelope。代际选择、fixture 名称和父子所有权遵循[存储规则](../packages/test-support/session-snapshot/README.zh.md)。按[格式版本实操手册](cookbook/adding-a-session-format-version.zh.md#snapshot-successors)添加格式后继；不要改写已发布的前代。
+Snapshot 回放会合成省略的 seq/time envelope。fixture 名称、sidecar、workspace 检查和父子所有权遵循[存储规则](../packages/test-support/session-snapshot/README.zh.md)。按[格式版本实操手册](cookbook/adding-a-session-format-version.zh.md#snapshot-successors)添加格式后继；不要改写已发布的前代。
 
 ## spec 如何被执行
 

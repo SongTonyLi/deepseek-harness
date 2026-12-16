@@ -30,6 +30,6 @@ Status: implemented
 
 ## Related decisions
 
-- [Agent Teams](2026-08-05-agent-teams.zh.md) — roster、任务、mailbox，以及本模板之外的组合。
+- [Agent Teams](../../archived/feature/2026-08-05-agent-teams.md) — roster、任务、mailbox，以及本模板之外的组合。
 - [在 TUI profile 中随附 Auto review](2026-09-24-tui-auto-review.zh.md) — 同一模板上先选中的可选组合包，以及同一组前序列表。
-- [随安装提供可选组合包](../process/2026-09-15-shipped-optional-bundles.zh.md) — 安装名单与 TUI 选中例外。
+- [随安装提供可选组合包](../../archived/process/2026-09-15-shipped-optional-bundles.md) — 安装名单与 TUI 选中例外。

@@ -15,14 +15,14 @@
   en: 3e0dca5e5da5f539
   zh: 167897eacc76f386
 /agent-note-fork-decisions-that-differ-from-upstream-after-the-sync/decision/the-credential-matcher-lives-in-a-static-utility:
-  en: 2222c67c141d0b3b
-  zh: a9d2f8b92818c9d2
+  en: 2e31cb715b31d4ba
+  zh: 875cf83cc34d7274
 /agent-note-fork-decisions-that-differ-from-upstream-after-the-sync/decision/the-terminal-profile-keeps-interrupt-agent-on:
   en: ce61c69456d371fa
   zh: ce01a6ab40408e22
 /agent-note-fork-decisions-that-differ-from-upstream-after-the-sync/decision/four-files-keep-the-cordis-preset-id-under-the-rescope-gate:
-  en: a29f85d4988fddde
-  zh: 0c2ac2635b216f71
+  en: 1d58241f5a95f5e8
+  zh: 7dafba01d3e1cac3
 /agent-note-fork-decisions-that-differ-from-upstream-after-the-sync/alternatives-considered:
   en: 9fa228c85b212a3d
   zh: 0b7d82432f3bed54

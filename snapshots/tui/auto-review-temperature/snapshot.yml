@@ -7,5 +7,7 @@ header:
   class: tui-auto-review
   pin: true
   changes: 1
+  # The standard preset prompt is byte-identical to the attempt-replay TUI pin.
+  systemPromptSource: tui/attempt-replay
 platform: posix
 permission: danger-full-access

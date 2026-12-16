@@ -91,6 +91,7 @@ describe('the theme picker', () => {
     const opened = open()
     press(opened, KEY.down)
     press(opened, KEY.enter)
+    opened.prompt.withdraw()
     await expect(opened.prompt.settled).resolves.toEqual({ preset: 'tokyo-night-day', colors: {} })
   })
 
@@ -137,6 +138,24 @@ describe('the theme picker', () => {
     editRole(opened, 1)
     for (const char of '#ff00') press(opened, char)
     expect(opened.seen).toEqual([])
+  })
+
+  it('restores the previous color when editing a preview and keeps it on empty Enter', () => {
+    const opened = open()
+    editRole(opened, 1)
+    for (const char of '#112233') press(opened, char)
+    press(opened, '4')
+    press(opened, KEY.down)
+    expect(opened.seen).toEqual([{ preset: 'tokyo-night', colors: { accent: '#112233' } }])
+    press(opened, KEY.backspace)
+    expect(opened.seen.at(-1)).toEqual(DEFAULT_THEME)
+    press(opened, '\u0015')
+    press(opened, KEY.enter)
+    expect(opened.screen()).toContain('Save these colors')
+    press(opened, KEY.backspace)
+    press(opened, KEY.up)
+    press(opened, KEY.backspace)
+    expect(opened.seen).toHaveLength(2)
   })
 
   it('reports a malformed color and stays in the field', () => {

@@ -24,8 +24,8 @@ Status: implemented
 
 - 从项目 P 执行 `pnpm --dir <checkout> dsh tui` 会把 P 用作 session cwd、`.env` 层与沙箱根。
 - 在 checkout 自身执行 `pnpm dsh tui` 不变：`INIT_CWD` 等于该包目录。
-- [配置源所有权](../architecture/2026-08-04-configuration-source-ownership.zh.md) 仍拥有哪些 `.env` 名被拒绝；本记录只拥有包脚本改写之后哪一个目录是调用目录。
+- [配置源所有权](../../archived/architecture/2026-08-04-configuration-source-ownership.md) 仍拥有哪些 `.env` 名被拒绝；本记录只拥有包脚本改写之后哪一个目录是调用目录。
 
 ## Related decisions
 
-调用目录环境层仍由 [配置源所有权](../architecture/2026-08-04-configuration-source-ownership.zh.md) 持有。
+调用目录环境层仍由 [配置源所有权](../../archived/architecture/2026-08-04-configuration-source-ownership.md) 持有。

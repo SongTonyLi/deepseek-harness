@@ -14,7 +14,7 @@ A direct human turn may resume a paused goal through `update_goal` action `resum
 
 An exact continue-intent — the closed phrases already recognized by `@deepseek-ai/dsh-goal-round-driver` — resumes a paused goal that still has round capacity, arms it, and appends the existing resumed notice. A paused goal with no remaining rounds stays paused and gets no notice, the same as an active-disarmed goal that has exhausted its cap. Blocked and complete goals stay unrearmed by that phrase.
 
-The goal system prompt is unchanged. It still tells the model to rearm a disarmed goal when a human asks to continue, and it does not name paused goals. This decision supersedes only the paused-resume rejection in the [model-facing goal tools decision](../feature/2026-07-19-model-facing-goal-tools.md). Autonomous rounds still cannot edit, pause, or resume a goal.
+The goal system prompt is unchanged. It still tells the model to rearm a disarmed goal when a human asks to continue, and it does not name paused goals. This decision supersedes only the paused-resume rejection in the [model-facing goal tools decision](../../archived/feature/2026-07-19-model-facing-goal-tools.md). Autonomous rounds still cannot edit, pause, or resume a goal.
 
 ## Alternatives considered
 

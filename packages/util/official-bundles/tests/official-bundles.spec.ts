@@ -41,7 +41,7 @@ describe('Optional Office bundle', () => {
 })
 
 describe('Shipped profile templates', () => {
-  it('stack each mode bundle on base except the standalone minimal SDK, and the preset roster on the SDK app', () => {
+  it('stack each mode bundle on base except the standalone minimal SDK and Computer Use MCP trees, and the preset roster on the SDK app', () => {
     expect(PROFILE_TEMPLATES).toEqual({
       acp: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-acp-app'] },
       web: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] },
@@ -56,6 +56,17 @@ describe('Shipped profile templates', () => {
           '@deepseek-ai/dsh-experimental-auto-review',
         ],
       },
+      'cua-mcp': { bundles: ['@deepseek-ai/dsh-cua-mcp'] },
     })
+  })
+
+  it('keep only TUI Auto review visible and optional among template bundles', () => {
+    for (const [profile, template] of Object.entries(PROFILE_TEMPLATES)) {
+      for (const name of template.bundles) {
+        const autoReview = profile === 'tui' && name === '@deepseek-ai/dsh-experimental-auto-review'
+        expect(HIDDEN_BUNDLES.has(name)).toBe(!autoReview)
+        expect(OPTIONAL_BUNDLES.includes(name)).toBe(autoReview)
+      }
+    }
   })
 })
