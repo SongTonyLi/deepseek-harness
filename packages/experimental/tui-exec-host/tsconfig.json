@@ -6,6 +6,8 @@
     { "path": "../../../vendor/cordis" },
     { "path": "../../interaction/commands" },
     { "path": "../../util/error" },
-    { "path": "../tool-exec-host" }
+    { "path": "../exec-host-policy" },
+    { "path": "../exec-host" },
+    { "path": "../../fs/fs-exec-host" }
   ]
 }

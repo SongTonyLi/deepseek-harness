@@ -25,11 +25,11 @@ Add `@deepseek-ai/dsh-tui-exec-host` to `dsh.profile.bundles` in the TUI profile
 
 Enter `/host` to see the current selection and registered handles. Enter `/host ssh-dev /absolute/directory` to use a listed handle and an existing absolute directory on that machine; spaces inside the directory are accepted. The command shows brief progress updates when it opens a connection, without printing provider logs, and changes the selection only after the host confirms the directory. Enter `/host local` to return to this machine; if the local alias is configured differently, use the alias listed by `/host` instead. Selection is per Session and persists across resume and fork.
 
-The bundle leaves `allowHostSwitch` disabled. Only the person issuing the command selects the host; it does not expose `list_host` or `change_host` to the model. Supported tools use the selected host; other machine-dependent tools fail there. See [tool execution hosts](../tool-exec-host/README.md) for routing, sandbox, and Session limitations.
+A selection makes the chosen machine the Session's only allowed host, so the model is not offered `list_host` or `change_host`. Only the person issuing the command selects the host. Supported tools use the selected host; other machine-dependent tools fail there. See [execution host policy](../exec-host-policy/README.md) for routing, sandbox, and Session limitations.
 
 ## Understand the implementation
 
-The bundle mounts the execution-host registry, SSH discovery, tool routing, and a shared human command. The command uses the host-selection service, which validates the directory before recording the Session selection.
+The bundle mounts the execution-host registry, SSH discovery, the execution-host policy, and a shared human command. The command opens the host's connection and checks the directory itself, because the policy service contacts no host, then records the one-machine allowed hosts and the selection through that service.
 
 ## Model Experience
 
@@ -37,7 +37,7 @@ The bundle mounts the execution-host registry, SSH discovery, tool routing, and 
 
 #### What the model sees
 
-The `/host` command itself and its result are not model messages. A successful selection records `workspace-root/change`; host selection changes the execution target and the working-directory context described by [tool execution hosts](../tool-exec-host/README.md#model-experience).
+The `/host` command itself and its result are not model messages. A successful selection records `workspace-root/change`; host selection changes the execution target and the working-directory context described by [execution host policy](../exec-host-policy/README.md#model-experience).
 
 #### Token effect
 

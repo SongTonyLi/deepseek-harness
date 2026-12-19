@@ -206,24 +206,24 @@ describe('transcript', () => {
   })
 
   it('uses generic raw input when content is absent', () => {
-    const workflowScript = [
+    const scriptBody = [
       'const reports = await parallel([',
       "  () => agent('Inspect the transcript'),",
       '])',
       'return reports',
     ].join('\n')
     expect(toolCallText('{}', {
-      card: 'generic', title: 'workflow: audit', rawInput: workflowScript,
-    }, 'workflow')).toEqual({ title: 'workflow: audit', lines: workflowScript.split('\n') })
+      card: 'generic', title: 'script: audit', rawInput: scriptBody,
+    }, 'script')).toEqual({ title: 'script: audit', lines: scriptBody.split('\n') })
     expect(toolCallText('{}', {
       card: 'generic', title: 'Read x', rawInput: 'ignored', content: [{ type: 'text', text: 'a\nb' }],
     }, 'read')).toEqual({ title: 'x', lines: ['a', 'b'] })
     expect(toolCallText('{}', { card: 'generic', title: 'Read x', rawInput: undefined }, 'grep'))
       .toEqual({ title: 'Read x', lines: [] })
-    expect(toolCallText('{}', { card: 'generic', title: 'Workflow', rawInput: null }, 'workflow'))
+    expect(toolCallText('{}', { card: 'generic', title: 'Script', rawInput: null }, 'script'))
       .toEqual({ title: '', lines: ['null'] })
     // A string is the program itself, even when it happens to be JSON.
-    expect(toolCallText('{}', { card: 'generic', title: 'Workflow', rawInput: '{"a":1}' }, 'workflow'))
+    expect(toolCallText('{}', { card: 'generic', title: 'Script', rawInput: '{"a":1}' }, 'script'))
       .toEqual({ title: '', lines: ['{"a":1}'] })
   })
 

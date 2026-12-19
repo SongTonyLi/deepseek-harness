@@ -5,12 +5,7 @@
  * seams for that Agent, and switches between sessions through its host. Above
  * the editor it draws an activity board of the open turn's todos and the
  * latest descendant line, and a live line while background jobs run; `Ctrl+B`
- * moves the running tool calls to those jobs (`./background.ts`). A top-level
- * workflow call draws a run beside its tool card: the name, member count,
- * status, a member progress bar, phases, and started members, with running
- * glyphs stepping on the spinner tick (`./workflow-block.ts`); `/workflows`
- * walks the runs and their members and stops a background run
- * (`./workflow-panel.ts`). Under the
+ * moves the running tool calls to those jobs (`./background.ts`). Under the
  * editor it keeps two docked regions the keyboard can take over — the
  * subagent panel and the status bar. A team summary shares the subagent
  * panel's slot, ahead of it, while a teammate or a shared task exists, and
@@ -61,7 +56,6 @@ import { SessionId, type Session, type SessionEvent, type SessionSeq } from '@de
 import { formatSessionReferenceMention } from '@deepseek-ai/dsh-session-reference'
 import { AppleContainerSandboxProvider } from '@deepseek-ai/dsh-sandbox-apple-container'
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client'
-import type { ToolWorkflowRunStartData } from '@deepseek-ai/dsh-tool-workflow/types'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { JobId, type JobEvent, type JobRegistry, type JobView } from '@deepseek-ai/dsh-jobs'
@@ -140,19 +134,7 @@ import {
   type SubagentChoice,
 } from './catalog.ts'
 import { AssistantBlock, ContextBlock, NoticeBlock, ToolBlock, UserBlock, UserShellBlock, isFoldable, type BlockFade, type BlockTheme, type FadeRender } from './blocks.ts'
-import { WorkflowBlock } from './workflow-block.ts'
 import { contextUsage, ContextUsageBlock, type ContextUsage } from './context-usage.ts'
-import {
-  WORKFLOW_MEMBERS_HINT,
-  WORKFLOWS_PICKER_HINT,
-  findWorkflowMember,
-  memberOpenable,
-  workflowMemberChoices,
-  workflowMemberDetail,
-  workflowRunChoice,
-  workflowRunSummary,
-} from './workflow-panel.ts'
-import { foldWorkflowRun, projectWorkflowRun, type WorkflowRunEvent, type WorkflowRunState } from './workflow.ts'
 import {
   ACTIVITY_SPINNERS,
   COMPACTING_ACTIVITY,
@@ -508,48 +490,12 @@ interface FocusedSection {
   part: SectionPart
 }
 
-/** A workflow-shaped tool call waiting to be associated with its durable run-start record. */
-interface WorkflowCallRecord {
-  /** Workflow meta name, used because durable run records carry no call id. */
-  readonly name: string
-  /** Whether the tool asked the workflow runtime to create an owned job. */
-  readonly background: boolean
-  /** Durable run identity once its run-start record arrived. */
-  runId?: WorkflowRunState['runId']
-  /** Background job id once the tool result names one. */
-  jobId?: JobId
-}
-
-/** Process-local ownership used only to interpret unfinished replay safely. */
-interface WorkflowOwnership {
-  /** A background workflow must remain running past its launch turn. */
-  readonly background: boolean
-  /** Job that currently owns a background run when the local registry exposed one. */
-  readonly jobId?: JobId
-}
-
 /** What the activity board draws for one descendant: its state and the note beside its label. */
 interface SubagentActivity {
   /** Where the child stands in the open turn. */
   readonly state: ActivitySubagentState
   /** What the child last said it was doing, or the stop word once it settled. */
   readonly note?: string
-}
-
-/**
- * Read a workflow tool call's name and background flag.
- * @param value - parsed tool arguments.
- * @returns the association facts, or undefined when the arguments are not a workflow call.
- */
-function workflowCallArgs(value: unknown): { readonly name: string; readonly background: boolean } | undefined {
-  if (typeof value !== 'object' || value === null) return undefined
-  const meta = (value as { meta?: unknown }).meta
-  if (typeof meta !== 'object' || meta === null) return undefined
-  const name = (meta as { name?: unknown }).name
-  if (typeof name !== 'string') return undefined
-  const background = (value as { run_in_background?: unknown }).run_in_background
-  if (background !== undefined && typeof background !== 'boolean') return undefined
-  return { name, background: background === true }
 }
 
 /** One Agent the terminal drives, with the facts the host resolved for it. */
@@ -585,12 +531,9 @@ export interface SessionHost {
    * and its `dispose` releases nothing, and any other session is resumed and
    * released by `dispose`. The history is read at the call, so a session
    * returned to later is observed again rather than drawn from a stale copy.
-   * `liveOnly` refuses when no running Agent for `id` is resident, so a
-   * workflow member cannot resume a child that already finished.
    * @param id - the session to view.
-   * @param options - `liveOnly` views a resident running Agent and never resumes.
    */
-  observe(id: SessionId, options?: { readonly liveOnly?: boolean }): Promise<BoundSession>
+  observe(id: SessionId): Promise<BoundSession>
   /**
    * Open a temporary side agent for `/btw`, seeded with every event `parent`
    * has logged so far, an unfinished turn included. It starts with no pending
@@ -749,7 +692,6 @@ const LOCAL_COMMANDS: readonly CompletableCommand[] = [
   { name: 'team-tools', description: 'List the Agent Teams tools and whether this agent can call them' },
   { name: 'team-panel', description: 'Show or hide the team panel (/team-panel on, /team-panel off)' },
   { name: 'jobs', description: 'Browse this session\'s background jobs (Enter shows the output, Ctrl+K stops one; Ctrl+B moves running tool calls here)' },
-  { name: 'workflows', description: 'Browse this session\'s workflow runs (Enter lists a run\'s members and opens a running one, Ctrl+K stops a background run; /workflows <name> opens that run)', hint: '[name]' },
   { name: 'parent', description: 'Return from a subagent view or a /btw side agent to the session it was opened from' },
   { name: 'btw', description: 'Open a temporary side agent with this session\'s context to ask questions while the agent works (/btw <question>)', hint: '<question>' },
   { name: 'settings', description: 'Inspect or change settings (/settings, /settings <ns>, /settings <ns> <path> <value>, /settings reset <ns>)' },
@@ -929,16 +871,6 @@ export class TuiApp {
   private readonly modals: ModalQueue
   private readonly theme: BlockTheme
   private readonly toolBlocks = new Map<ToolCallId, ToolBlock>()
-  /** Each projected workflow owns its reducer state and terminal block. */
-  private readonly workflowRuns = new Map<WorkflowRunState['runId'], { state: WorkflowRunState; block: WorkflowBlock }>()
-  /** Workflow-shaped calls awaiting their durable run-start record. */
-  private readonly workflowCalls = new Map<ToolCallId, WorkflowCallRecord>()
-  /** Process-local ownership for unfinished-run interpretation after replay. */
-  private readonly workflowOwners = new Map<WorkflowRunState['runId'], WorkflowOwnership>()
-  /** Workflow blocks whose running glyphs step on the spinner tick. */
-  private readonly workflowSpinners = new Set<WorkflowBlock>()
-  /** The global fold action has not chosen a workflow default until the first `Ctrl+O`. */
-  private workflowExpanded: boolean | undefined
   private readonly toolArguments = new Map<ToolCallId, unknown>()
   /** The arguments each call streamed so far through `tool-call-delta` chunks, keyed by call id. */
   private readonly toolStreamArgs = new Map<ToolCallId, StreamedArguments>()
@@ -1278,7 +1210,6 @@ export class TuiApp {
           // Every Agent of this process reaches here, the subagent children
           // included; one of them changing state can add or drop a panel row.
           this.markSubagentsStale()
-          this.refreshWorkflowChildLinks()
           return
         }
         this.setWorking(status === 'running')
@@ -1288,12 +1219,10 @@ export class TuiApp {
       // fresh catalog can associate it with the bound session.
       ctx.on('subagent/start', (info) => {
         this.markSubagentsStale()
-        this.refreshWorkflowChildLinks()
         this.noteSubagentActivity(info.id, { state: 'running' })
       }),
       ctx.on('subagent/end', (info) => {
         this.markSubagentsStale()
-        this.refreshWorkflowChildLinks()
         this.noteSubagentActivity(info.id, {
           state: info.stopReason === 'completed' ? 'done' : 'stopped',
           note: info.stopReason === 'completed' ? 'done' : info.stopReason,
@@ -1526,10 +1455,6 @@ export class TuiApp {
     this.cursor = undefined
     this.chat.clear()
     this.toolBlocks.clear()
-    this.workflowRuns.clear()
-    this.workflowCalls.clear()
-    this.workflowOwners.clear()
-    this.workflowSpinners.clear()
     this.toolArguments.clear()
     this.toolStreamArgs.clear()
     this.unconfirmedTools.clear()
@@ -1573,8 +1498,6 @@ export class TuiApp {
     this.replaying = true
     for (const event of next.history) this.onSessionEvent(next.agent.session, event)
     this.replaying = false
-    this.finishWorkflowReplay()
-    this.refreshWorkflowChildLinks()
     if (reading) this.notice(READER_GONE)
     this.refreshHeader()
     this.banner.setViews(this.viewLabels, this.asides.has(next)
@@ -1653,9 +1576,8 @@ export class TuiApp {
    * follow the entry notice. Only a continuable child takes input in its view.
    * @param choice - the listing row of the subagent session.
    * @param row - the listing entry, for its label and detail rows.
-   * @param options - `liveOnly` refuses to resume a child that is not running here.
    */
-  private async enterSubagent(choice: SubagentChoice, row: BrowseRow, options?: { readonly liveOnly?: boolean }): Promise<void> {
+  private async enterSubagent(choice: SubagentChoice, row: BrowseRow): Promise<void> {
     if (this.switching) {
       this.notice('wait for the session switch to finish', 'error')
       return
@@ -1664,7 +1586,7 @@ export class TuiApp {
     this.switching = true
     let next: BoundSession
     try {
-      next = await this.deps.host.observe(choice.id, options)
+      next = await this.deps.host.observe(choice.id)
     } catch (error: unknown) {
       this.switching = false
       this.notice(`opening subagent ${choice.id} failed: ${describeFailure(error)}`, 'error')
@@ -2690,7 +2612,6 @@ export class TuiApp {
       this.listing = false
       if (!this.stopped) {
         this.refreshTeamSurfaces()
-        this.refreshWorkflowChildLinks()
       }
     }
   }
@@ -3023,113 +2944,6 @@ export class TuiApp {
     // A listed job is owned and never removed, so the kill cannot be refused.
     const outcome = jobs.kill(view.id, this.agent.session.id, USER_STOP_REASON)
     this.showToast(outcome === 'requested' ? `stopping ${view.id}` : `${view.id} already finished`)
-  }
-
-  /**
-   * Walk the bound session's workflow runs, newest last: `Enter` lists a
-   * run's members and `Ctrl+K` stops a background run. The rows are read
-   * again each time the list opens, so a return from the members shows the
-   * statuses as they are now.
-   * @param name - a run name to open directly; empty opens the run list.
-   */
-  private async browseWorkflows(name: string): Promise<void> {
-    if (name !== '') {
-      const match = [...this.workflowRuns].findLast(([, { block }]) => block.view.name === name)
-      if (match === undefined) {
-        this.notice(`no workflow run named ${name} in this session`, 'error')
-        return
-      }
-      await this.browseWorkflowMembers(match[0])
-      return
-    }
-    let visited: string | undefined
-    for (;;) {
-      const runs = [...this.workflowRuns]
-      if (runs.length === 0) {
-        this.notice('no workflow runs in this session')
-        return
-      }
-      const choices = runs.map(([runId, { block }], index) =>
-        workflowRunChoice(String(index), block.view, this.workflowOwners.get(runId)?.jobId))
-      const picked = await this.showModal(new PickPrompt(this.deps.palette, 'Workflow runs', choices, {
-        body: [WORKFLOWS_PICKER_HINT],
-        ...visited === undefined ? {} : { current: visited },
-        onStop: (item) => {
-          const run = runs[Number(item.value)]
-          /* v8 ignore next -- the picker answers with one of the rows it was handed */
-          if (run !== undefined) this.stopWorkflow(run[0])
-        },
-      }))
-      const run = picked === undefined ? undefined : runs[Number(picked.value)]
-      if (picked === undefined || run === undefined) return
-      visited = picked.value
-      if (await this.browseWorkflowMembers(run[0])) return
-    }
-  }
-
-  /**
-   * Walk one run's started members: `Enter` on a running member whose child
-   * runs here opens it as a live view, and on any other member shows its
-   * detail page.
-   * @param runId - the run to walk.
-   * @returns true when a member opened, which leaves every picker.
-   */
-  private async browseWorkflowMembers(runId: WorkflowRunState['runId']): Promise<boolean> {
-    let visited: string | undefined
-    for (;;) {
-      const block = this.workflowRuns.get(runId)?.block
-      /* v8 ignore next -- a session switch closes the pickers before it clears the blocks */
-      if (block === undefined) return false
-      const view = block.view
-      const heading = `Workflow ${view.name}`
-      const openable = this.liveDirectChildren()
-      const choices = workflowMemberChoices(view, openable)
-      if (choices.length === 0) {
-        await this.showModal(new DetailPrompt(this.deps.palette, heading, [workflowRunSummary(view), '', 'no member has started yet']))
-        return false
-      }
-      const picked = await this.showModal(new PickPrompt(this.deps.palette, heading, choices, {
-        body: [workflowRunSummary(view), WORKFLOW_MEMBERS_HINT],
-        ...visited === undefined ? {} : { current: visited },
-      }))
-      const found = picked === undefined ? undefined : findWorkflowMember(view, picked.value)
-      if (picked === undefined || found === undefined) return false
-      visited = picked.value
-      if (memberOpenable(found.member, openable)) {
-        await this.openWorkflowMember({ childId: found.member.childId, label: found.member.label })
-        return true
-      }
-      await this.showModal(new DetailPrompt(this.deps.palette, `Member ${found.member.label}`, workflowMemberDetail(view, found.member, found.phase)))
-    }
-  }
-
-  /**
-   * Stop one workflow run from `/workflows`: a background run stops through
-   * its job, and a run inside the turn names the key that stops the turn.
-   * @param runId - the highlighted run.
-   */
-  private stopWorkflow(runId: WorkflowRunState['runId']): void {
-    const view = this.workflowRuns.get(runId)?.block.view
-    /* v8 ignore next -- the picker lists only drawn runs */
-    if (view === undefined) return
-    if (view.status !== 'running') {
-      this.showToast(`workflow ${view.name} already finished`)
-      return
-    }
-    const owner = this.workflowOwners.get(runId)
-    const jobs = this.deps.ctx.get('jobs')
-    if (owner?.background !== true || owner.jobId === undefined || jobs === undefined) {
-      this.showToast(`workflow ${view.name} runs inside the turn · Esc twice stops the turn`)
-      return
-    }
-    let outcome: ReturnType<JobRegistry['kill']>
-    try {
-      outcome = jobs.kill(owner.jobId, this.agent.session.id, USER_STOP_REASON)
-    } catch (error: unknown) {
-      this.showToast(`could not stop workflow ${view.name}: ${describeFailure(error)}`)
-      return
-    }
-    this.showToast(outcome === 'requested' ? `stopping workflow ${view.name}` : `workflow ${view.name} already finished`)
   }
 
   /**
@@ -4023,17 +3837,6 @@ export class TuiApp {
     const section = this.focusedSection()
     /* v8 ignore next -- the transcript answers Enter only while it holds a section */
     if (section === undefined) return
-    if (section.block.blockKind === 'workflow') {
-      const target = section.block.memberTarget(section.cursor.part)
-      if (target !== undefined) {
-        this.navigate('workflow member', () => this.openWorkflowMember(target))
-        return
-      }
-      if (section.part.kind !== 'workflow-member') {
-        this.foldFocused()
-        return
-      }
-    }
     this.openReader(section.cursor)
   }
 
@@ -4304,7 +4107,6 @@ export class TuiApp {
    */
   private toggleFolding(): void {
     this.toolsExpanded = !this.toolsExpanded
-    this.workflowExpanded = this.toolsExpanded
     for (const child of this.chat.children) {
       if (isFoldable(child)) child.setExpanded(this.toolsExpanded)
     }
@@ -4335,11 +4137,6 @@ export class TuiApp {
       // reader gives the screen back.
       this.notice(ABOVE_WINDOW_NOTICE)
       this.openReader(section.cursor)
-      return
-    }
-    if (block instanceof WorkflowBlock) {
-      block.togglePart(section.cursor.part)
-      this.tui.requestRender()
       return
     }
     block.setExpanded(!block.isExpanded())
@@ -4820,9 +4617,6 @@ export class TuiApp {
         return
       case 'jobs':
         await this.browseJobs()
-        return
-      case 'workflows':
-        await this.browseWorkflows(argument)
         return
       case 'settings':
         await this.settings(argument)
@@ -5993,7 +5787,7 @@ export class TuiApp {
    */
   private updateSpinTicker(): void {
     const spinning = this.streaming?.spinning() === true
-      || this.spinners.size > 0 || this.boardSpinners.size > 0 || this.boardChildSpinners.size > 0 || this.workflowSpinners.size > 0
+      || this.spinners.size > 0 || this.boardSpinners.size > 0 || this.boardChildSpinners.size > 0
     const motion = this.screenPage?.animates() === true || this.teamLineSpins
     if (!this.stopped && (this.loaderAnimates() || spinning || motion)) {
       this.spinTicker ??= this.deps.tick(() => { this.onSpinTick() }, this.deps.spinnerMs)
@@ -6015,14 +5809,11 @@ export class TuiApp {
     for (const block of this.spinners.keys()) {
       if (!block.spinning()) this.spinners.delete(block)
     }
-    for (const block of this.workflowSpinners) {
-      if (!block.spinning()) this.workflowSpinners.delete(block)
-    }
     if (this.loaderAnimates()) this.refreshLoader()
     this.paintScreenPage()
     if (this.teamLineSpins) this.refreshTeamPanel()
     if (this.boardSpinners.size > 0 || this.boardChildSpinners.size > 0) this.refreshActivityBoard()
-    else if (this.streaming?.spinning() === true || this.spinners.size > 0 || this.workflowSpinners.size > 0) this.tui.requestRender()
+    else if (this.streaming?.spinning() === true || this.spinners.size > 0) this.tui.requestRender()
     this.updateSpinTicker()
   }
 
@@ -6193,9 +5984,6 @@ export class TuiApp {
     let changed = false
     for (const child of this.chat.children) {
       if (isSectionSource(child) && child === wanted?.block) wantedStart = start
-      if (child instanceof WorkflowBlock) {
-        if (child.setRepaintFloor(repaintFloor(start, viewportTop))) changed = true
-      }
       if (child instanceof ContextUsageBlock) child.setRepaintFloor(repaintFloor(start, viewportTop))
       if (fades && (child instanceof AssistantBlock || child instanceof ToolBlock)) {
         if (child.setRepaintFloor(repaintFloor(start, viewportTop))) changed = true
@@ -6418,7 +6206,6 @@ export class TuiApp {
         this.pendingToolNames.set(callId, name)
         this.setLoaderActivity(callingActivity(name))
         this.upsertToolCard(callId, name, argumentsJson)
-        this.rememberWorkflowCall(callId, this.toolArguments.get(callId))
         break
       }
       case 'tool/result': {
@@ -6429,7 +6216,6 @@ export class TuiApp {
           this.notePruned()
           break
         }
-        this.noteWorkflowJob(result.toolCallId, result.content, result.isError === true)
         const block = this.toolBlocks.get(result.toolCallId)
         if (block === undefined) break
         const isError = result.isError === true
@@ -6451,18 +6237,6 @@ export class TuiApp {
         this.syncLoaderFromPendingTools()
         break
       }
-      case 'tool-workflow/run-start':
-        this.startWorkflowRun(event.data)
-        break
-      case 'tool-workflow/agent-start':
-        this.updateWorkflowRun({ type: event.type, data: event.data })
-        break
-      case 'tool-workflow/agent-end':
-        this.updateWorkflowRun({ type: event.type, data: event.data })
-        break
-      case 'tool-workflow/run-end':
-        this.updateWorkflowRun({ type: event.type, data: event.data })
-        break
       case 'turn/end': {
         this.turnStartedAt = undefined
         this.updateTicker()
@@ -6522,203 +6296,6 @@ export class TuiApp {
     // Paint the running card before the loop continues into prepare/execute,
     // so a fast tool does not land its result in the same unread frame.
     if (event.type === 'tool/call' && !this.replaying) this.tui.renderNow()
-  }
-
-  /**
-   * Remember a logged workflow call until its durable run-start can claim it.
-   * Durable records carry the run name and no tool-call id.
-   * @param callId - the logged tool call.
-   * @param args - arguments stored for that call.
-   */
-  private rememberWorkflowCall(callId: ToolCallId, args: unknown): void {
-    if (this.pendingToolNames.get(callId) !== 'workflow') return
-    const parsed = workflowCallArgs(args)
-    if (parsed === undefined) return
-    this.workflowCalls.set(callId, parsed)
-  }
-
-  /**
-   * Claim the oldest unmatched workflow call with this run's name.
-   * @param name - the durable run name.
-   * @returns the call record, still stored so a later result can name its job.
-   */
-  private claimWorkflowCall(name: string): WorkflowCallRecord | undefined {
-    for (const record of this.workflowCalls.values()) {
-      if (record.runId === undefined && record.name === name) return record
-    }
-    return undefined
-  }
-
-  /**
-   * Fold a run-start into the session's workflow map and draw it.
-   * @param data - the durable run-start payload.
-   */
-  private startWorkflowRun(data: ToolWorkflowRunStartData): void {
-    const current = this.workflowRuns.get(data.runId)?.state
-    const next = foldWorkflowRun(current, { type: 'tool-workflow/run-start', data })
-    // A run-start always creates a state or returns the one already stored.
-    /* v8 ignore next -- foldWorkflowRun never returns undefined for run-start */
-    if (next === undefined) return
-    if (current === undefined) {
-      const call = this.claimWorkflowCall(data.name)
-      if (call !== undefined) {
-        call.runId = data.runId
-        this.workflowOwners.set(data.runId, {
-          background: call.background,
-          ...call.jobId === undefined ? {} : { jobId: call.jobId },
-        })
-      }
-    }
-    this.projectWorkflow(next)
-  }
-
-  /**
-   * Fold one durable workflow update and redraw that run when the record changed.
-   * @param event - an agent-start, agent-end, or run-end record.
-   */
-  private updateWorkflowRun(event: Exclude<WorkflowRunEvent, { type: 'tool-workflow/run-start' }>): void {
-    const current = this.workflowRuns.get(event.data.runId)?.state
-    const next = foldWorkflowRun(current, event)
-    if (next === undefined || next === current) return
-    this.projectWorkflow(next)
-  }
-
-  /**
-   * Draw one run from its durable state. Live events stay running until a
-   * terminal record arrives; replay interruption is applied later.
-   * @param state - the folded state of the run to project.
-   */
-  private projectWorkflow(state: WorkflowRunState): void {
-    const view = projectWorkflowRun(state)
-    const existing = this.workflowRuns.get(state.runId)
-    if (existing === undefined) {
-      const block = new WorkflowBlock(this.theme, view, this.turn)
-      if (this.workflowExpanded !== undefined) block.setExpanded(this.workflowExpanded)
-      block.setOpenableChildren(this.liveDirectChildren())
-      this.workflowRuns.set(state.runId, { state, block })
-      this.chat.addChild(block)
-      if (!this.replaying) this.spinWorkflow(block)
-      return
-    }
-    existing.state = state
-    existing.block.setOpenableChildren(this.liveDirectChildren())
-    existing.block.setData(view)
-  }
-
-  /**
-   * After history replay, unfinished runs with no live background job are
-   * interrupted. A launch turn ending is not itself an interruption.
-   */
-  private finishWorkflowReplay(): void {
-    for (const [runId, { state, block }] of this.workflowRuns) {
-      if (state.stopReason !== undefined) continue
-      if (this.workflowOwnedLive(runId)) {
-        this.spinWorkflow(block)
-        continue
-      }
-      block.setData(projectWorkflowRun(state, { markUnfinishedInterrupted: true }))
-    }
-  }
-
-  /**
-   * Step a running workflow block's glyphs on the spinner tick until its run
-   * settles. Every block under reduced motion draws the static glyphs.
-   * @param block - a block whose run is running.
-   */
-  private spinWorkflow(block: WorkflowBlock): void {
-    if (this.deps.reducedMotion || block.view.status !== 'running') return
-    block.setSpinner(() => Math.floor(this.deps.now() / this.deps.spinnerMs))
-    this.workflowSpinners.add(block)
-    this.updateSpinTicker()
-  }
-
-  /**
-   * Whether a background workflow is still owned by a live job in this process.
-   * @param runId - the durable run.
-   * @returns true while that job is running or stopping.
-   */
-  private workflowOwnedLive(runId: WorkflowRunState['runId']): boolean {
-    const owner = this.workflowOwners.get(runId)
-    if (owner?.background !== true || owner.jobId === undefined) return false
-    const jobs = this.deps.ctx.get('jobs')
-    if (jobs === undefined) return false
-    try {
-      return isLive(jobs.get(owner.jobId, this.agent.session.id))
-    } catch (error: unknown) {
-      // The registry throws when this session cannot see the job, so it is not a live owner.
-      void describeFailure(error)
-      return false
-    }
-  }
-
-  /**
-   * Attach a background job id from the workflow tool result, then drop the
-   * call record once its run is known. An error before run-start drops the
-   * record so a later run of the same name cannot claim it.
-   * @param callId - the tool result's call.
-   * @param content - the result body, which names the job when launch succeeded.
-   * @param isError - whether the tool result failed.
-   */
-  private noteWorkflowJob(callId: ToolCallId, content: ToolResultMessage['content'], isError: boolean): void {
-    const call = this.workflowCalls.get(callId)
-    if (call === undefined) return
-    if (call.background && !isError) {
-      const match = /started in the background as job (\S+?)\./u.exec(contentText(content))
-      const rawId = match?.[1]
-      if (rawId !== undefined) {
-        call.jobId = JobId(rawId)
-        if (call.runId !== undefined) {
-          this.workflowOwners.set(call.runId, {
-            background: call.background,
-            jobId: call.jobId,
-          })
-        }
-      }
-    }
-    if (call.runId !== undefined || isError) this.workflowCalls.delete(callId)
-  }
-
-  /** Direct children of the bound session that are running in this process. */
-  private liveDirectChildren(): ReadonlySet<SessionId> {
-    const ids = new Set<SessionId>()
-    const parentId = this.agent.session.id
-    const agents = this.deps.ctx.get('agents')
-    for (const entry of this.subagentEntries) {
-      if (entry.kind !== 'child' || entry.depth !== 1) continue
-      const child = agents?.get(entry.id)
-      if (child?.status === 'running' && child.session.header.parentSession === parentId) ids.add(entry.id)
-    }
-    return ids
-  }
-
-  /** Give every workflow block the current set of openable member sessions. */
-  private refreshWorkflowChildLinks(): void {
-    if (this.workflowRuns.size === 0) return
-    const ids = this.liveDirectChildren()
-    for (const { block } of this.workflowRuns.values()) block.setOpenableChildren(ids)
-  }
-
-  /**
-   * Open a running workflow member without resuming a child that has finished.
-   * @param target - the member row's child session and label.
-   */
-  private async openWorkflowMember(target: { readonly childId: SessionId; readonly label: string }): Promise<void> {
-    const entry = this.subagentEntries.find((candidate): candidate is Extract<SubagentDescendantListEntry, { kind: 'child' }> =>
-      candidate.kind === 'child' && candidate.id === target.childId)
-    const child = entry === undefined ? undefined : this.deps.ctx.get('agents')?.get(entry.id)
-    if (
-      entry === undefined
-      || entry.depth !== 1
-      || child?.status !== 'running'
-      || child.session.header.parentSession !== this.agent.session.id
-    ) {
-      this.notice('that workflow member is no longer running here')
-      this.refreshWorkflowChildLinks()
-      return
-    }
-    const address = this.subagentAddresses.get(entry.id)
-    const choice = subagentChoice(entry, address === undefined ? undefined : { address })
-    await this.enterSubagent(choice, this.subagentBrowseRow(choice), { liveOnly: true })
   }
 
   /**

@@ -520,19 +520,17 @@ export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: 
       aside.agent.inbox.clear()
       return aside
     },
-    observe: async (id, options) => {
+    observe: async (id) => {
       const resident = agents.get(id)
-      if (resident !== undefined && (options?.liveOnly !== true || resident.status === 'running')) {
+      if (resident !== undefined) {
         // A resident subagent is owned by the run that started it; the view
-        // reads it live and releases nothing. liveOnly never resumes a child
-        // that has already left this process.
+        // reads it live and releases nothing.
         return {
           agent: resident,
           history: await observeBoundHistory(ctx, id),
           dispose: () => Promise.resolve(),
         }
       }
-      if (options?.liveOnly === true) throw new Error('that session is not running in this process')
       return resume(id)
     },
   }

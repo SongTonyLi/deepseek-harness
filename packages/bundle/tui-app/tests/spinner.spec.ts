@@ -8,7 +8,6 @@ import {
   SPINNER_CYCLE,
   THINKING_SPINNER,
   TOOL_SPINNERS,
-  WORKFLOW_SPINNER,
   activityStatus,
   callingActivity,
   isCallingActivity,
@@ -203,8 +202,6 @@ describe('spinner mapping', () => {
       ['send_message', 'subagent'],
       ['interrupt_agent', 'subagent'],
       ['list_agents', 'subagent'],
-      ['ralph', 'subagent'],
-      ['workflow', 'subagent'],
       ['spawn_teammate', 'subagent'],
       ['wait_agent', 'subagent'],
       ['team_task_create', 'subagent'],
@@ -298,7 +295,7 @@ function emojiCapable(frames: readonly string[]): string[] {
 
 describe('THINKING_SPINNER', () => {
   it('shares no glyph with any other animation, the braille frames, or the static reasoning glyph', () => {
-    const taken = new Set<string>([...ALL_SPINNERS.flatMap(([_name, frames]) => frames), ...WORKFLOW_SPINNER, '✻'])
+    const taken = new Set<string>([...ALL_SPINNERS.flatMap(([_name, frames]) => frames), '✻'])
     for (const frame of THINKING_SPINNER) expect(taken.has(frame), frame).toBe(false)
     expect(new Set(THINKING_SPINNER).size).toBe(THINKING_SPINNER.length)
   })
@@ -316,7 +313,6 @@ describe('working animations', () => {
   it('draws no frame a terminal could take from a colour emoji font', () => {
     const animations: ReadonlyArray<readonly [string, SpinnerFrames]> = [
       ...ALL_SPINNERS,
-      ['workflow', WORKFLOW_SPINNER],
       ['thinking header', THINKING_SPINNER],
     ]
     for (const [name, frames] of animations) expect(emojiCapable(frames), name).toEqual([])

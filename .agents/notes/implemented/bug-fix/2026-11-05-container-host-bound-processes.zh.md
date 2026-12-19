@@ -45,4 +45,4 @@ worker 启动的工作保持各自的隔离：工作流子智能体的命令仍�
 ## 相关决策
 
 - [Apple container 沙箱后端](../feature/2026-10-01-apple-container-sandbox-backend.zh.md) — 该后端及其读取范围。
-- [为工作流复用 PTC Node 沙箱](../architecture/2026-09-13-workflow-ptc-sandbox-reuse.zh.md) — 工作流为何运行在 PTC 进程中。
+- [为工作流复用 PTC Node 沙箱](../../archived/architecture/2026-09-13-workflow-ptc-sandbox-reuse.md) — 工作流为何运行在 PTC 进程中。

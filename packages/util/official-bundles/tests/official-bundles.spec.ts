@@ -65,7 +65,7 @@ describe('Shipped profile templates', () => {
       for (const name of template.bundles) {
         const autoReview = profile === 'tui' && name === '@deepseek-ai/dsh-experimental-auto-review'
         expect(HIDDEN_BUNDLES.has(name)).toBe(!autoReview)
-        expect(OPTIONAL_BUNDLES.includes(name)).toBe(autoReview)
+        expect((OPTIONAL_BUNDLES as readonly string[]).includes(name)).toBe(autoReview)
       }
     }
   })

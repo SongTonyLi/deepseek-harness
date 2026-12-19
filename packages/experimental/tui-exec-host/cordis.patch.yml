@@ -3,7 +3,7 @@
       name: '@deepseek-ai/dsh-exec-host'
     - id: exec-host-ssh-config
       name: '@deepseek-ai/dsh-exec-host-ssh-config'
-    - id: tool-exec-host
-      name: '@deepseek-ai/dsh-tool-exec-host'
+    - id: exec-host-policy
+      name: '@deepseek-ai/dsh-exec-host-policy'
     - id: tui-exec-host
       name: '@deepseek-ai/dsh-tui-exec-host'
