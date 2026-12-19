@@ -1,18 +1,7 @@
 /**
- * The worker bundle's module proxy table: the ONLY platform fork of the host
- * tree. Entries replace Node builtins, external npm packages, and the native
- * flock subpath; other workspace and vendored modules are mounted as they ship.
- *
- * The build uses these bundler aliases, and the packer uses their keys for
- * reachability resolution. `node/builtins.ts` must serve the same replacements
- * through the running worker's static module table.
- *
- * The replacement path states the classification. `./node/builtin_modules/implemented/<module>.ts`
- * carries the module's real semantics over a worker-side data source (VFS, the
- * tunnel, a wasm codec, a browser primitive); `./node/builtin_modules/mock/<module>.ts` is a
- * structural placeholder that mounts silently and reports the missing capability
- * when a call finally reaches it. External npm replacements live in
- * `./externals/`, named after the package they stand in for.
+ * Supplies the same platform replacements to the worker bundler and module loader. Mock modules permit
+ * loading but must report unsupported operations on use.
+ * @see [Use this package](../README.md#use-this-package)
  * @module @deepseek-ai/dsh-experimental-webworker-runtime/src/module-proxies
  */
 

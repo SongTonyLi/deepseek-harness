@@ -25,11 +25,11 @@ kind: "package-bundle"
 
 输入 `/host` 查看当前选择和已注册的句柄。输入 `/host ssh-dev /absolute/directory`，使用列表中的句柄和该机器上现有的绝对目录；目录内部允许空格。命令建立连接时会显示简短的进度，不输出提供方日志，并且只在主机确认目录后才会改变选择。输入 `/host local` 返回本机；如果配置了不同的本地别名，请改用 `/host` 列出的别名。选择按会话保存，并在恢复和 fork 后保留。
 
-此 bundle 保持 `allowHostSwitch` 禁用。只有输入命令的人选择主机；它不向模型提供 `list_host` 或 `change_host`。受支持的工具使用所选主机；其他依赖机器的工具会在那里失败。路由、沙箱和会话限制见[工具执行主机](../tool-exec-host/README.zh.md)。
+选择会把所选机器设为会话唯一允许的主机，因此模型不会获得 `list_host` 或 `change_host`。只有输入命令的人选择主机。受支持的工具使用所选主机；其他依赖机器的工具会在那里失败。路由、沙箱和会话限制见[执行主机策略](../exec-host-policy/README.zh.md)。
 
 ## Understand the implementation
 
-此 bundle 加载执行主机注册表、SSH 发现、工具路由和共享的人类命令。命令使用主机选择服务，该服务在记录会话选择之前验证目录。
+此 bundle 加载执行主机注册表、SSH 发现、执行主机策略和共享的人类命令。策略服务不联系任何主机，因此命令自行打开主机连接并检查目录，再通过该服务记录只含一台机器的允许主机列表和选择。
 
 ## Model Experience
 
@@ -37,7 +37,7 @@ kind: "package-bundle"
 
 #### What the model sees
 
-`/host` 命令本身及其结果不是模型消息。成功选择会记录 `workspace-root/change`；选择主机会改变执行目标和[工具执行主机](../tool-exec-host/README.zh.md#model-experience)所述的工作目录上下文。
+`/host` 命令本身及其结果不是模型消息。成功选择会记录 `workspace-root/change`；选择主机会改变执行目标和[执行主机策略](../exec-host-policy/README.zh.md#model-experience)所述的工作目录上下文。
 
 #### Token effect
 

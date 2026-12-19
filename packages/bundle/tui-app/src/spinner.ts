@@ -1,8 +1,7 @@
 /**
  * Working indicators: a braille status glyph and a shimmer on the activity
  * line above the prompt, flower, bloom, and star glyphs on running tool
- * cards, folded subagent rows, running workflow members, and the activity
- * board's in-progress todo rows, and a pulsing diamond on running workflow runs.
+ * cards, folded subagent rows, and the activity board's in-progress todo rows.
  *
  * Pure. Every animation has {@link SPINNER_CYCLE} frames, and a frame lookup
  * reads a wall-clock instant and a frame period the caller passes in, so
@@ -75,15 +74,6 @@ export const TOOL_SPINNERS = {
 } as const satisfies Record<string, SpinnerFrames>
 
 /**
- * The animation a running workflow run's header draws in place of its static
- * `◇`: a diamond filling, blooming, and emptying again. Its running members
- * spin in the `subagent` family of {@link TOOL_SPINNERS}, each a phase ahead
- * of the member before it. A presentation choice of this terminal surface,
- * not a deployment setting.
- */
-export const WORKFLOW_SPINNER: SpinnerFrames = ['◇', '◈', '◆', '❖', '◆', '◈', '◇', '◊']
-
-/**
  * Bloom frames for the live Thinking header, disjoint from every tool
  * family; completed reasoning keeps its static `✻`. No frame has the Unicode
  * `Emoji` property, so a terminal never draws one from a colour emoji font.
@@ -122,8 +112,6 @@ const SUBAGENT_TOOLS: ReadonlySet<string> = new Set([
   'send_message',
   'interrupt_agent',
   'list_agents',
-  'ralph',
-  'workflow',
   'spawn_teammate',
   'wait_agent',
 ])

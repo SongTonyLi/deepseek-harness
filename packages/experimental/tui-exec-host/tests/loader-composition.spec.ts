@@ -8,10 +8,11 @@ import { Context } from '@deepseek-ai/cordis'
 import Include, { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import { createDetachedSession, registerTestAgent, unsupportedInbox, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createDetachedSession, registerScopedAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import ExecHostRegistry, { type ExecHostOpenContext } from '@deepseek-ai/dsh-exec-host'
+import * as ExecHostPolicy from '@deepseek-ai/dsh-exec-host-policy'
 import * as LocalExecHost from '@deepseek-ai/dsh-exec-host-local'
 import * as SshConfigExecHost from '@deepseek-ai/dsh-exec-host-ssh-config'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
@@ -21,7 +22,6 @@ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as ToolExecHost from '@deepseek-ai/dsh-tool-exec-host'
 import * as NativeRoot from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime, { defineTool, type ToolHostTarget } from '@deepseek-ai/dsh-tools'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
@@ -69,13 +69,13 @@ it('selects an execution host for one Session through the human command without 
     'fs-local': LocalFileSystem, 'working-directory': WorkingDirectory, subprocess: LocalSubprocess,
     'exec-host': ExecHostRegistry, 'exec-host-local': LocalExecHost,
     'exec-host-ssh-config': SshConfigExecHost, 'tool-registry-native': NativeRoot,
-    'tool-exec-host': ToolExecHost, 'tui-exec-host': HostCommand,
+    'exec-host-policy': ExecHostPolicy, 'tui-exec-host': HostCommand,
   })
   const patch = parseEntryYaml(readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')) as PatchOptions[]
   expect(patch.flatMap(entry => entry.insert ?? []).map(row => [row.id, row.name])).toEqual([
     ['exec-host', '@deepseek-ai/dsh-exec-host'],
     ['exec-host-ssh-config', '@deepseek-ai/dsh-exec-host-ssh-config'],
-    ['tool-exec-host', '@deepseek-ai/dsh-tool-exec-host'],
+    ['exec-host-policy', '@deepseek-ai/dsh-exec-host-policy'],
     ['tui-exec-host', '@deepseek-ai/dsh-tui-exec-host'],
   ])
   const layer = patch.map(entry => ({
@@ -90,22 +90,19 @@ it('selects an execution host for one Session through the human command without 
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()
 
   const makeAgent = async (key: string): Promise<Agent> => {
-    const id = brandString<SessionId>(key)
-    const agent: Agent = {
-      id, options: {}, session: await createDetachedSession(ctx, { id }), model: unsupportedModel(), inbox: unsupportedInbox(),
-      status: 'idle', ctx: ctx.plugin(() => {}).ctx,
-      followup: () => {}, steer: () => {}, inject: () => {}, send: () => {}, cancel() {},
-      runMaintenance: task => task(new AbortController().signal), whenIdle: () => Promise.resolve(),
-    }
-    await registerTestAgent(ctx, agent)
-    return agent
+    const session = await createDetachedSession(ctx, { id: brandString<SessionId>(key) })
+    return await registerScopedAgent(ctx, session)
   }
   const owner = await makeAgent('host-command-owner')
   const other = await makeAgent('host-command-other')
+  const selection = (session: Agent['session']): { host: string; cwd: string } | undefined => {
+    const current = ctx.execHostPolicy.currentHost(session)
+    return current.kind === 'local' ? undefined : { host: current.id, cwd: current.cwd }
+  }
   const run = (line: string) => ctx.commands.execute(owner, line, [], new AbortController().signal)
   const stages: { owner: boolean; text: string; selected: string | undefined }[] = []
   ctx.on('commands/progress', ({ agent, text }) => {
-    stages.push({ owner: agent === owner, text, selected: ctx.toolExecHosts.selectionOf(agent.session)?.host })
+    stages.push({ owner: agent === owner, text, selected: selection(agent.session)?.host })
   })
   const broken = ctx.execHosts.handle('broken')
   const brokenOpen = vi.fn(async ({ progress }: ExecHostOpenContext) => {
@@ -124,8 +121,8 @@ it('selects an execution host for one Session through the human command without 
     output: { schema: { type: 'null' }, render: () => [] },
     execute: (_args, exec) => { seen.push(exec.host); return Promise.resolve(null) },
   }))
-  expect(ctx.tools.get('change_host')).toBeUndefined()
-  expect(ctx.tools.get('list_host')).toBeUndefined()
+  expect(ctx.tools.get('change_host', owner)).toBeUndefined()
+  expect(ctx.tools.get('list_host', owner)).toBeUndefined()
   expect(ctx.commands.find(owner, 'host')).toBeDefined()
   expect((await run('/host'))?.result.text).toContain('build')
   const unregister = ctx.execHosts.register({ handle: ctx.execHosts.handle('untrusted'), displayName: 'bad\u009b31m' }, {
@@ -139,13 +136,13 @@ it('selects an execution host for one Session through the human command without 
   expect((await run('/host broken relative'))?.result.kind).toBe('error')
   expect(brokenOpen).not.toHaveBeenCalled()
   expect(stages).toEqual([])
-  expect(ctx.toolExecHosts.selectionOf(owner.session)).toBeUndefined()
+  expect(selection(owner.session)).toBeUndefined()
   let release: (() => void) | undefined
   const gate = new Promise<void>((resolve) => { release = resolve })
-  const set = ctx.toolExecHosts.set.bind(ctx.toolExecHosts)
-  const delayed = vi.spyOn(ctx.toolExecHosts, 'set').mockImplementationOnce(async (...args) => {
+  const setCurrentHost = ctx.execHostPolicy.setCurrentHost.bind(ctx.execHostPolicy)
+  const delayed = vi.spyOn(ctx.execHostPolicy, 'setCurrentHost').mockImplementationOnce(async (...args) => {
     await gate
-    return set(...args)
+    return setCurrentHost(...args)
   })
   const pending = run(`/host build ${remote}`)
   let overlapping: Awaited<ReturnType<typeof run>>
@@ -174,12 +171,12 @@ it('selects an execution host for one Session through the human command without 
     { owner: true, text: '/host: Preparing execution service…', selected: 'build' },
     { owner: true, text: '/host: Preparing ripgrep…', selected: 'build' },
   ])
-  expect(ctx.toolExecHosts.selectionOf(owner.session)).toEqual({ host: 'build', cwd: remote })
-  expect(ctx.toolExecHosts.selectionOf(other.session)).toBeUndefined()
+  expect(selection(owner.session)).toEqual({ host: 'build', cwd: remote })
+  expect(selection(other.session)).toBeUndefined()
   await ctx.tools.execute({ calls: [{ type: 'tool-call', id: ToolCallId('host-probe'), name: 'host_probe', arguments: '{}' }], signal: new AbortController().signal, agent: owner })
   expect(seen).toEqual([{ id: 'build', cwd: remote }])
   expect((await run('/host local'))?.result.kind).toBe('success')
-  expect(ctx.toolExecHosts.selectionOf(owner.session)).toBeUndefined()
+  expect(selection(owner.session)).toBeUndefined()
 
   const entering = Promise.withResolvers<ExecHostOpenContext>()
   const finish = Promise.withResolvers<never>()

@@ -16,7 +16,7 @@ import { describeFailure } from './transcript.ts'
 export interface QuitWork {
   /** Shell commands: the model's foreground calls of the quitting session tree plus the user's running `!` command. */
   readonly commands: number
-  /** Other live jobs of the session tree: `run_in_background` commands, moved calls, workflow runs. */
+  /** Other live jobs of the session tree: `run_in_background` commands, moved calls. */
   readonly jobs: number
   /** Descendant Agents of the root that are running a turn. */
   readonly subagents: number

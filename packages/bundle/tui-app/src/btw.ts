@@ -67,7 +67,7 @@ export interface BtwToolPolicy {
  * @param policy - the allowed tool names.
  */
 export function restrictBtwAgent(agentCtx: Context, agent: Agent, policy: BtwToolPolicy): void {
-  appendDelegatedPolicyOverrides(agent.session, { permissionPreset: undefined, sandboxMode: 'read-only', approvalPolicy: 'never' })
+  appendDelegatedPolicyOverrides(agentCtx, agent.session, { permissionPreset: undefined, sandboxMode: 'read-only', approvalPolicy: 'never', execHosts: undefined })
   const tools = agentCtx.get('tools')
   if (tools === undefined) return
   const confined = agentCtx.get('shell')?.sandboxMode !== undefined

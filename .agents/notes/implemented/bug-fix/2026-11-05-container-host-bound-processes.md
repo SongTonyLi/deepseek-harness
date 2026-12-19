@@ -45,4 +45,4 @@ Unit tests pin the Seatbelt fence text, the protected wrap's refusals, the provi
 ## Related decisions
 
 - [Apple container sandbox backend](../feature/2026-10-01-apple-container-sandbox-backend.md) — the backend and its read scope.
-- [Reuse the PTC Node sandbox for workflows](../architecture/2026-09-13-workflow-ptc-sandbox-reuse.md) — why workflows run in the PTC process.
+- [Reuse the PTC Node sandbox for workflows](../../archived/architecture/2026-09-13-workflow-ptc-sandbox-reuse.md) — why workflows run in the PTC process.
