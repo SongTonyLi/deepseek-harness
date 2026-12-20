@@ -5098,7 +5098,14 @@ export class TuiApp {
     const before = this.deps.palette.theme()
     let picked: ThemeSelection | undefined
     if (argument === '') {
-      picked = await this.showModal(new ThemePrompt(this.deps.palette, before, (selection) => { this.applyTheme(selection) }))
+      picked = await this.showModal(new ThemePrompt(
+        this.deps.palette, before, (selection) => { this.applyTheme(selection) },
+        (width) => {
+          const { children } = this.tui
+          const dock = children.slice(children.indexOf(this.modalSlot) + 1)
+          return this.deps.terminal.rows - dock.reduce((rows, child) => rows + child.render(width).length, 0)
+        },
+      ))
     } else {
       const preset = THEME_PRESETS.find(candidate => candidate.id === argument)
       if (preset === undefined) {

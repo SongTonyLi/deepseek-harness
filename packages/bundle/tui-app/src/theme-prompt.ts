@@ -24,7 +24,7 @@ const SAVE = 'save'
 
 /** The keys each step answers, drawn under its heading. */
 const HINTS = {
-  presets: '↑↓ previews · Enter saves · Esc cancels',
+  presets: '↑↓ previews · Enter saves · Ctrl+E customizes · Esc cancels',
   roles: 'Enter edits · Backspace restores the preset color · Esc back to presets',
   hex: 'type #rrggbb · Enter keeps · Esc discards',
 } as const
@@ -55,9 +55,9 @@ function typedColor(buffer: string): string | undefined {
  * meanwhile; the caller restores the theme in force on cancellation.
  *
  * Highlighting a preset previews it without overrides, except that the preset
- * the picker opened on keeps the overrides it had. `Customize colors` lists
- * the roles; `Enter` on one opens a hex field that previews each complete
- * color as it is typed, and `Backspace` on a role drops its override.
+ * the picker opened on keeps its overrides. `Ctrl+E` and `Customize colors…`
+ * list the roles for the current preview. `Enter` on a role opens a hex field
+ * that previews each complete color; `Backspace` on a role drops its override.
  */
 export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
   readonly settled: Promise<ThemeSelection | undefined>
@@ -66,16 +66,19 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
   private step: Step = { kind: 'presets' }
   private draft: ThemeSelection
   private list: SelectList
+  private listRows = MAX_VISIBLE
 
   /**
    * @param palette - the palette the picker draws with, which `preview` recolors.
    * @param initial - the theme in force when the picker opens.
    * @param preview - shows a selection on screen without saving it.
+   * @param availableRows - viewport rows available above the dock at the given content width.
    */
   constructor(
     private readonly palette: Palette,
     private readonly initial: ThemeSelection,
     private readonly preview: (selection: ThemeSelection) => void,
+    private readonly availableRows: (width: number) => number,
   ) {
     this.settled = new Promise((resolve) => { this.resolve = resolve })
     this.draft = initial
@@ -104,7 +107,7 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
     this.preview(selection)
   }
 
-  private presetList(): SelectList {
+  private presetList(selected: string = this.draft.preset): SelectList {
     const items: SelectItem[] = [
       ...THEME_PRESETS.map(preset => ({
         value: preset.id,
@@ -113,9 +116,8 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
       })),
       { value: CUSTOMIZE, label: 'Customize colors…', description: 'recolor one role at a time' },
     ]
-    const list = new SelectList(items, MAX_VISIBLE, selectListTheme(this.palette))
-    const held = items.findIndex(item => item.value === this.draft.preset)
-    if (held > 0) list.setSelectedIndex(held)
+    const list = new SelectList(items, this.listRows, selectListTheme(this.palette))
+    list.setSelectedIndex(items.findIndex(item => item.value === selected))
     list.onSelectionChange = (item) => {
       if (item.value === CUSTOMIZE) return
       const preset = item.value as ThemePreset
@@ -139,10 +141,10 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
       ...THEME_ROLES.map(({ role, label }) => {
         const color = themeColor(this.draft, role)
         const mark = this.draft.colors[role] === undefined ? '' : ' · custom'
-        return { value: role, label, description: `${this.palette.swatch(color)} ${color}${mark}` }
+        return { value: role, label, description: `${this.palette.roleSwatch(role)} ${color}${mark}` }
       }),
     ]
-    const list = new SelectList(items, MAX_VISIBLE, selectListTheme(this.palette), { maxPrimaryColumnWidth: 40 })
+    const list = new SelectList(items, this.listRows, selectListTheme(this.palette), { maxPrimaryColumnWidth: 40 })
     list.setSelectedIndex(index)
     list.onSelect = (item) => {
       if (item.value === SAVE) {
@@ -175,6 +177,10 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
     const step = this.step
     if (step.kind === 'hex') {
       this.hexInput(step, data)
+      return
+    }
+    if (step.kind === 'presets' && matchesKey(data, 'ctrl+e')) {
+      this.enterRoles(1)
       return
     }
     if (step.kind === 'roles' && matchesKey(data, 'backspace')) {
@@ -232,13 +238,27 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
       : step.kind === 'roles' ? 'Theme colors' : 'Theme'
     const heading = `${palette.accent('?')} ${palette.bold(title)}`
     const hint = paintKeys(palette, HINTS[step.kind], palette.dim, 'prose')
-    if (step.kind !== 'hex') return ['', heading, `  ${hint}`, ...this.list.render(width)]
+    const chrome = ['', heading, `  ${hint}`]
+    if (step.kind !== 'hex') {
+      const count = (step.kind === 'presets' ? THEME_PRESETS.length : THEME_ROLES.length) + 1
+      const budget = this.availableRows(width) - chrome.length
+      // SelectList adds a position indicator when its items do not all fit.
+      const listRows = Math.max(1, Math.min(MAX_VISIBLE, budget - Number(count > budget)))
+      if (listRows !== this.listRows) {
+        const selection = this.list.getSelectedItem()?.value
+        this.listRows = listRows
+        this.list = step.kind === 'presets'
+          ? this.presetList(selection)
+          : this.roleList(THEME_ROLES.findIndex(({ role }) => role === selection) + 1)
+      }
+      return [...chrome, ...this.list.render(width)]
+    }
     const current = themeColor(step.before, step.role)
     const typed = typedColor(step.buffer)
     const field = step.buffer === ''
-      ? `${palette.swatch(current)} ${palette.dim(`${current} (current)`)}`
+      ? `${palette.roleSwatch(step.role)} ${palette.dim(`${current} (current)`)}`
       : `${typed === undefined ? '  ' : palette.swatch(typed)} ${step.buffer}`
-    const rows = ['', heading, `  ${hint}`, `  ${field}${palette.accent('▏')}`]
+    const rows = [...chrome, `  ${field}${palette.accent('▏')}`]
     if (step.invalid) rows.push(`  ${palette.error('enter a color as #rrggbb')}`)
     return rows
   }

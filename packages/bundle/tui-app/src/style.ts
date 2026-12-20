@@ -99,6 +99,12 @@ export interface Palette {
    * @returns the painted block, or the block unstyled when the palette is disabled.
    */
   swatch(hex: string): string
+  /**
+   * Draw a role's resolved color as a swatch, including explicit indexed colors.
+   * @param role - the active theme role to sample.
+   * @returns the painted block, or the block unstyled when the palette is disabled.
+   */
+  roleSwatch(role: ThemeRole): string
 }
 
 const ESC = '\u001b['
@@ -201,6 +207,7 @@ export function createPalette(enabled: boolean, clickableKeys = false, depth: Pa
       resolved = resolveTheme(next, depth)
     },
     swatch: hex => enabled ? `${ESC}${swatchOpen(hex, depth)}m${SWATCH}${ESC}${FOREGROUND_CLOSE}m` : SWATCH,
+    roleSwatch: role => enabled ? `${ESC}38${resolved.roles[role].slice(2)}m${SWATCH}${ESC}${FOREGROUND_CLOSE}m` : SWATCH,
   }
 }
 
