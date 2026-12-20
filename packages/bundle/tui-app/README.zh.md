@@ -212,7 +212,7 @@ follow-ups 面板持有键盘时：
 | `/parent` | 从子 agent 视图返回进入它之前的会话，或结束 `/btw` 旁路 agent，与 `Ctrl+P` 相同 |
 | `/jobs` | 浏览本会话的后台作业，即用 `Ctrl+B` 移走的调用与 agent 启动的作业，附带状态与耗时；`Enter` 显示一个作业的状态与输出末尾，`Ctrl+K` 停止高亮的作业 |
 | `/settings [ns [path value]]` | 列出命名空间、显示某一个或设置某个字段；`/settings reset <ns>` 恢复默认 |
-| `/theme [preset]` | 打开主题选择器：移动高亮即按每个预设重绘屏幕，`Customize colors…` 列出主题着色的 15 个角色（含提示与 diff 的背景带），为某个角色输入 `#rrggbb` 也会立即重绘屏幕；`Enter` 保留该选择并为后续启动保存，`Esc` 恢复原先生效的主题。`/theme <preset>` 直接选择 `tokyo-night`、`tokyo-night-day`、`catppuccin-mocha` 或 `gruvbox-dark`。保存会写入本插件设置命名空间的 `theme` 字段，终端在启动时读取 |
+| `/theme [preset]` | 打开主题选择器，按 `↑` 或 `↓` 预览主题。请选择与终端背景明暗相符的预设。按 `Ctrl+E` 可为正在预览的预设输入 `#rrggbb` 覆盖值，包括提示与 diff 的背景色。按 `Enter` 保存到 `theme` 设置供下次启动使用，按 `Esc` 恢复原主题。也可输入预设 id 直接选择，例如 `/theme nord` 或 `/theme catppuccin-latte` |
 | `/plugins`（别名 `/plugin`） | 在 profile 的插件管理器之上打开可选择的选择器：组合包列表与插件列表（`Tab` 切换），每行带开关框，列表下方说明高亮行提供什么、切换它会做什么；`Space` 或 `Enter` 开启或关闭并保存该选择，被锁定的行会说明为何不能更改，关闭时打印每条确认。没有插件管理器时列出已组合的插件。`/plugins list` 打印该列表，`/plugins bundles` 列出 profile 的组合包，`/plugins enable <id>` 与 `/plugins disable <id>` 切换某个插件条目或组合包，`/plugins add <spec>` 安装组合包，`/plugins remove <name>` 移除组合包 |
 | `/tools` | 像 `Ctrl+O` 一样展开或折叠所有工具卡片与上下文行 |
 | `/turns` | 像 `Ctrl+G` 一样整屏读出对话记录，各轮次并排 |

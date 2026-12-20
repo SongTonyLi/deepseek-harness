@@ -1,7 +1,7 @@
 /** The `/theme` picker: preset preview, color entry, cancellation, and the selection it settles with. */
 
 import { describe, expect, it } from 'vitest'
-import { createPalette } from '../src/style.ts'
+import { createPalette, type PaletteDepth } from '../src/style.ts'
 import { DEFAULT_THEME, THEME_PRESETS, type ThemeSelection } from '../src/theme.ts'
 import { ThemePrompt } from '../src/theme-prompt.ts'
 
@@ -24,13 +24,13 @@ interface Opened {
   screen(): string
 }
 
-function open(initial: ThemeSelection = DEFAULT_THEME): Opened {
+function open(initial: ThemeSelection = DEFAULT_THEME, depth: PaletteDepth = 'truecolor'): Opened {
   const seen: ThemeSelection[] = []
-  const palette = createPalette(true, false, 'truecolor')
+  const palette = createPalette(true, false, depth, initial)
   const prompt = new ThemePrompt(palette, initial, (selection) => {
     seen.push(selection)
     palette.setTheme(selection)
-  })
+  }, () => 40)
   return { prompt, initial, seen, screen: () => prompt.render(80).join('\n') }
 }
 
@@ -113,6 +113,13 @@ describe('the theme picker', () => {
     expect(opened.screen()).toContain('Diff removed background')
   })
 
+  it('shows the displayed ANSI color for a role with an indexed fallback', () => {
+    const opened = open({ preset: 'gruvbox-light', colors: {} }, 'ansi256')
+    customize(opened)
+    press(opened, KEY.down, 14)
+    expect(opened.screen()).toContain('\u001b[38;5;224m██\u001b[39m #f3d8bc')
+  })
+
   it('previews a typed color as soon as it is complete and keeps it on Enter', async () => {
     const opened = open()
     editRole(opened, 1)
@@ -186,11 +193,12 @@ describe('the theme picker', () => {
   })
 
   it('settles with the edited colors from Save these colors', async () => {
-    const opened = open({ preset: 'gruvbox-dark', colors: { link: '#123456' } })
+    const selection: ThemeSelection = { preset: 'gruvbox-light', colors: { link: '#123456' } }
+    const opened = open(selection)
     customize(opened)
     press(opened, KEY.up)
     press(opened, KEY.enter)
-    await expect(opened.prompt.settled).resolves.toEqual({ preset: 'gruvbox-dark', colors: { link: '#123456' } })
+    await expect(opened.prompt.settled).resolves.toEqual(selection)
   })
 
   it('returns to the presets from the role list and withdraws with the prompt', async () => {

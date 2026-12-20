@@ -31,7 +31,9 @@ export type BackgroundRole = 'band' | 'injectedBand' | 'addedBand' | 'removedBan
 export type ThemeRole = ForegroundRole | BackgroundRole
 
 /** A preset `/theme` offers. */
-export type ThemePreset = 'tokyo-night' | 'tokyo-night-day' | 'catppuccin-mocha' | 'gruvbox-dark'
+export type ThemePreset =
+  | 'tokyo-night' | 'tokyo-night-day' | 'catppuccin-mocha' | 'gruvbox-dark'
+  | 'nord' | 'dracula' | 'everforest-dark' | 'catppuccin-latte' | 'gruvbox-light'
 
 /** A `#rrggbb` color. */
 export type HexColor = string
@@ -127,6 +129,66 @@ const PRESETS: Readonly<Record<ThemePreset, PresetDefinition>> = {
       orange: '#fe8019', red: '#fb4934', magenta: '#d3869b', purple: '#b16286',
     },
     backgrounds: { band: '#3c3836', injectedBand: '#1d2021', addedBand: '#32361a', removedBand: '#3c1f1e' },
+  },
+  nord: {
+    label: 'Nord',
+    description: 'dark, cool blues',
+    hues: {
+      blue: '#91b2d1', cyan: { hex: '#88c0d0', ansi256: 117 }, teal: '#93cabc',
+      green: { hex: '#a3be8c', ansi256: 150 }, yellow: '#ebcb8b',
+      orange: '#eab391', red: '#ef8d9a', magenta: { hex: '#c0a2bd', ansi256: 182 }, purple: '#c3abe2',
+    },
+    backgrounds: {
+      band: { hex: '#354256', ansi256: 238 }, injectedBand: '#323947',
+      addedBand: { hex: '#303f36', ansi256: 22 }, removedBand: { hex: '#412e37', ansi256: 52 },
+    },
+  },
+  dracula: {
+    label: 'Dracula',
+    description: 'dark, vivid violet and pink',
+    hues: {
+      blue: '#a6b4ff', cyan: '#8be9fd', teal: '#7de8c4', green: '#50fa7b', yellow: '#f1fa8c',
+      orange: '#ffb86c', red: '#ff8585', magenta: '#ff79c6', purple: '#bd93f9',
+    },
+    backgrounds: {
+      band: '#383a50', injectedBand: '#2d3040',
+      addedBand: { hex: '#253e38', ansi256: 22 }, removedBand: { hex: '#482b3b', ansi256: 52 },
+    },
+  },
+  'everforest-dark': {
+    label: 'Everforest Dark',
+    description: 'dark, sage and copper',
+    hues: {
+      blue: '#b0c98b', cyan: '#7fbbb3', teal: '#83caa0', green: '#c5db8b', yellow: '#dbbc7f',
+      orange: '#eaa873', red: '#ee9194', magenta: '#d699b6', purple: '#c3a4d6',
+    },
+    backgrounds: {
+      band: '#3d4845', injectedBand: '#323b3b',
+      addedBand: { hex: '#354435', ansi256: 22 }, removedBand: { hex: '#453236', ansi256: 52 },
+    },
+  },
+  'catppuccin-latte': {
+    label: 'Catppuccin Latte',
+    description: 'light, crisp jewel tones',
+    hues: {
+      blue: '#1a56c8', cyan: '#046183', teal: '#13685d',
+      green: { hex: '#34690f', ansi256: 22 }, yellow: { hex: '#80530b', ansi256: 58 },
+      orange: { hex: '#a0440a', ansi256: 94 }, red: '#ac2146', magenta: '#973177', purple: '#6e36b5',
+    },
+    backgrounds: { band: '#dce0ee', injectedBand: '#e6e9ef', addedBand: '#d9e9d4', removedBand: '#f3d8df' },
+  },
+  'gruvbox-light': {
+    label: 'Gruvbox Light',
+    description: 'light, warm parchment',
+    hues: {
+      blue: '#076678', cyan: '#00546e', teal: '#3f6153',
+      green: { hex: '#4e6000', ansi256: 22 }, yellow: { hex: '#805206', ansi256: 58 },
+      orange: { hex: '#a53e00', ansi256: 94 }, red: '#9d0006', magenta: '#8f3f71', purple: '#654089',
+    },
+    backgrounds: {
+      band: '#eee0b1', injectedBand: '#f7edc4', addedBand: '#e5e6bf',
+      removedBand: { hex: '#f3d8bc', ansi256: 224 },
+    },
   },
 }
 

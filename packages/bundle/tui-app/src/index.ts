@@ -214,10 +214,9 @@ export interface Config {
   /** Permit local default-browser handoff for authorization pages. */
   openBrowser: boolean
   /**
-   * The color theme the terminal starts with: a preset (`tokyo-night`,
-   * `tokyo-night-day`, `catppuccin-mocha`, or `gruvbox-dark`) and `#rrggbb`
-   * overrides for single roles. `/theme` previews choices on the running
-   * screen and writes the one it keeps here through the settings service.
+   * The color theme the terminal starts with: a {@link ThemeSelection} with a
+   * preset and optional `#rrggbb` role overrides. `/theme` previews the presets
+   * and saves the accepted selection through the settings service.
    */
   theme: Volatile<ThemeSelection>
   /**

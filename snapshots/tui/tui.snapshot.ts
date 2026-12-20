@@ -120,7 +120,8 @@ describe('TUI recorded-session replay', () => {
     const cwd = await mkdtemp(join(tmpdir(), 'dsh-tui-recorded-'))
     try {
       const run = await runTuiScript(cwd, ['--patch', join(root, 'cordis.snapshot.yml')], [
-        { marker: 'cli-mock/cli-mock', keys: '/permission auto\r' },
+        { marker: 'cli-mock/cli-mock', keys: '/theme nord\r' },
+        { marker: 'theme: Nord', keys: '/permission auto\r' },
         { marker: '/permission: preset auto', keys: `${task}\r` },
         { marker: 'CLI tool round trip complete: CLI_TOOL_ROUND_TRIP', keys: '\u0007\u001b[H\u001b[B' },
         { marker: 'row 2/', keys: '\u0007/sandbox\r' },
@@ -138,7 +139,7 @@ describe('TUI recorded-session replay', () => {
       expect(run.stdout).toContain('╰─ [1]: true')
       if (!malformedJson) {
         expect(run.raw).toContain('\u001b[38;5;117mstatus\u001b[39m')
-        expect(run.raw).toContain('\u001b[38;5;149m"CLI_TOOL_ROUND_TRIP"\u001b[39m')
+        expect(run.raw).toContain('\u001b[38;5;150m"CLI_TOOL_ROUND_TRIP"\u001b[39m')
       }
       expect(run.stdout).toMatch(/[⠁⠈⠐⠠⢀⡀⠄⠂] calling bash/u)
       expect(run.stdout).toContain(`❯ ${task}`)

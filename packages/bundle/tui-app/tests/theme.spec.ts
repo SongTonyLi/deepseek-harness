@@ -62,6 +62,7 @@ describe('a recolored palette', () => {
     expect(off.accent('x')).toBe('x')
     expect(off.band('x')).toBe('x')
     expect(off.swatch('#ff0000')).toBe('██')
+    expect(off.roleSwatch('band')).toBe('██')
   })
 })
 
@@ -81,6 +82,12 @@ describe('theme colors', () => {
         }
       }
     }
+  })
+
+  it.each(['nord', 'dracula', 'everforest-dark'] as const)('keeps green and red diff fills on a 256-color terminal in %s', (preset) => {
+    const { roles } = resolveTheme({ preset, colors: {} }, 'ansi256')
+    expect(roles.addedBand).toBe('48;5;22')
+    expect(roles.removedBand).toBe('48;5;52')
   })
 
   it('resolves the hues a preset names', () => {
@@ -107,6 +114,13 @@ describe('the stored theme selection', () => {
     expect(parse(undefined)).toEqual({ preset: 'tokyo-night', colors: {} })
     expect(parse({ preset: 'gruvbox-dark' })).toEqual({ preset: 'gruvbox-dark', colors: {} })
   })
+
+  it.each(['nord', 'dracula', 'everforest-dark', 'catppuccin-latte', 'gruvbox-light'])(
+    'loads a saved %s preset with a role override', (preset) => {
+      const stored = { preset, colors: { accent: '#AABBCC' } }
+      expect(parse(stored)).toEqual(stored)
+    },
+  )
 
   it('keeps an override either case', () => {
     expect(parse({ preset: 'tokyo-night', colors: { accent: '#AABBCC' } }).colors.accent).toBe('#AABBCC')

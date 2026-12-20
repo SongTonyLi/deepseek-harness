@@ -9,6 +9,8 @@ const ACCENT = {
   tokyoNightDay: '\u001b[38;2;46;125;233m',
   catppuccinMocha: '\u001b[38;2;137;180;250m',
   gruvboxDark: '\u001b[38;2;131;165;152m',
+  nord: '\u001b[38;2;145;178;209m',
+  gruvboxLight: '\u001b[38;2;7;102;120m',
 } as const
 
 /** Type one command line and press Enter. */
@@ -18,7 +20,10 @@ function typeLine(terminal: { type(data: string): void }, text: string): void {
 }
 
 /** The presets in the order `/theme` lists them. */
-const PRESET_IDS = ['tokyo-night', 'tokyo-night-day', 'catppuccin-mocha', 'gruvbox-dark'] as const
+const PRESET_IDS = [
+  'tokyo-night', 'tokyo-night-day', 'catppuccin-mocha', 'gruvbox-dark',
+  'nord', 'dracula', 'everforest-dark', 'catppuccin-latte', 'gruvbox-light',
+] as const
 
 describe('/theme on the terminal', () => {
   it('previews a highlighted preset on the screen and restores it on Escape', async () => {
@@ -30,16 +35,17 @@ describe('/theme on the terminal', () => {
       typeLine(test.terminal, '/theme')
       await test.settle()
       expect(test.terminal.text()).toContain('Tokyo Night ✓')
-      test.terminal.type(KEY.down)
+      expect(test.terminal.text()).toContain('Nord')
+      for (let n = 0; n < 4; n += 1) test.terminal.type(KEY.down)
       await test.settle()
-      expect(test.terminal.output).toContain(ACCENT.tokyoNightDay)
+      expect(test.terminal.output).toContain(ACCENT.nord)
       expect(test.themeSaves).toEqual([])
       test.terminal.output = ''
       test.terminal.type(KEY.escape)
       await test.settle()
       // The screen is back on the theme it opened with, and nothing was saved.
       expect(test.terminal.output).toContain(ACCENT.tokyoNight)
-      expect(test.terminal.output).not.toContain(ACCENT.tokyoNightDay)
+      expect(test.terminal.output).not.toContain(ACCENT.nord)
     } finally {
       test.app.stop()
       await test.ctx.fiber.dispose()
@@ -51,13 +57,14 @@ describe('/theme on the terminal', () => {
     try {
       typeLine(test.terminal, '/theme')
       await test.settle()
-      test.terminal.type(KEY.down)
+      test.terminal.type(KEY.up) // wrap to Customize colors…
+      test.terminal.type(KEY.up) // last preset
       await test.settle()
       test.terminal.type(KEY.enter)
       await test.settle()
-      expect(test.themeSaves).toEqual([{ preset: 'tokyo-night-day', colors: {} }])
-      expect(test.terminal.text()).toContain('theme: Tokyo Night Day')
-      expect(test.terminal.output).toContain(ACCENT.tokyoNightDay)
+      expect(test.themeSaves).toEqual([{ preset: 'gruvbox-light', colors: {} }])
+      expect(test.terminal.text()).toContain('theme: Gruvbox Light')
+      expect(test.terminal.output).toContain(ACCENT.gruvboxLight)
     } finally {
       test.app.stop()
       await test.ctx.fiber.dispose()
@@ -67,26 +74,26 @@ describe('/theme on the terminal', () => {
   it('selects a preset named on the command line and refuses an unknown one', async () => {
     const test = await bench({ color: true, depth: 'truecolor' })
     try {
-      typeLine(test.terminal, '/theme gruvbox-dark')
+      typeLine(test.terminal, '/theme nord')
       await test.settle()
-      expect(test.themeSaves).toEqual([{ preset: 'gruvbox-dark', colors: {} }])
-      expect(test.terminal.output).toContain(ACCENT.gruvboxDark)
+      expect(test.themeSaves).toEqual([{ preset: 'nord', colors: {} }])
+      expect(test.terminal.output).toContain(ACCENT.nord)
       typeLine(test.terminal, '/theme nope')
       await test.settle()
-      expect(test.terminal.text()).toContain(`unknown theme "nope" (available: ${PRESET_IDS.join(', ')})`)
+      expect(test.terminal.text().replace(/\s+/gu, ' ')).toContain(`unknown theme "nope" (available: ${PRESET_IDS.join(', ')})`)
     } finally {
       test.app.stop()
       await test.ctx.fiber.dispose()
     }
   })
 
-  it('recolors one role through Customize colors and saves it with the preset', async () => {
+  it('edits the highlighted preset without previewing other presets on the way to Customize colors', async () => {
     const test = await bench({ color: true, depth: 'truecolor' })
     try {
       typeLine(test.terminal, '/theme')
       await test.settle()
-      test.terminal.type(KEY.up) // wrap to Customize colors…
-      test.terminal.type(KEY.enter)
+      for (let n = 0; n < 4; n += 1) test.terminal.type(KEY.down)
+      test.terminal.type('\u0005') // Ctrl+E
       await test.settle()
       expect(test.terminal.text()).toContain('Save these colors')
       test.terminal.type(KEY.enter) // Accent, the row the list opens on
@@ -100,8 +107,31 @@ describe('/theme on the terminal', () => {
       test.terminal.type(KEY.up)
       test.terminal.type(KEY.enter)
       await test.settle()
-      expect(test.themeSaves).toEqual([{ preset: 'tokyo-night', colors: { accent: '#ff0000' } }])
-      expect(test.terminal.text()).toContain('theme: Tokyo Night with 1 custom color')
+      expect(test.themeSaves).toEqual([{ preset: 'nord', colors: { accent: '#ff0000' } }])
+      expect(test.terminal.text()).toContain('theme: Nord with 1 custom color')
+    } finally {
+      test.app.stop()
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps the selected preset and role visible in a 12-row terminal', async () => {
+    const test = await bench({ color: true, depth: 'truecolor' })
+    try {
+      test.terminal.resize(88, 12)
+      await test.settle()
+      test.terminal.output = ''
+      typeLine(test.terminal, '/theme')
+      await test.settle()
+      expect(test.terminal.text().split('\n').slice(-12).join('\n')).toContain('→ Tokyo Night ✓')
+
+      test.terminal.output = ''
+      test.terminal.type(KEY.up)
+      test.terminal.type(KEY.enter)
+      await test.settle()
+      const visible = test.terminal.text().split('\n').slice(-12).join('\n')
+      expect(visible).toContain('Save these colors')
+      expect(visible).toContain('→ Accent: focus, prompt glyph, selection')
     } finally {
       test.app.stop()
       await test.ctx.fiber.dispose()
