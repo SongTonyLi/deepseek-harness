@@ -38,6 +38,24 @@ describe('catalog supplement', () => {
     expect(mocked.supplementalCatalogModels('openai-codex')).toEqual([entry])
   })
 
+  it.each([
+    { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } },
+    { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
+  ])('lists $name under Anthropic with its request limits and pricing', ({ id, name, cost }) => {
+    expect(catalogModels('anthropic').get(id)).toMatchObject({
+      id,
+      name,
+      provider: 'anthropic',
+      api: 'anthropic-messages',
+      input: ['text', 'image'],
+      contextWindow: 1000000,
+      maxTokens: 128000,
+      cost,
+      thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
+      compat: { forceAdaptiveThinking: true, supportsTemperature: false },
+    })
+  })
+
   it('supplements the OpenRouter DeepSeek V4.1 Flash 1214 model with its listed pricing', () => {
     const model = catalogModels('openrouter').get('deepseek/deepseek-v4.1-flash-1214')
     expect(model).toMatchObject({
