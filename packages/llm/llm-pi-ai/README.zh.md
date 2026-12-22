@@ -145,7 +145,7 @@ profile 的 `models` 列表会替换而非扩展路由的已安装目录；每�
 
 对于自托管 Chat Completions 端点，`thinkingTokenBudgetField` 选择推理预算参数，`vllmPriority` 在服务端启用优先级调度时设置整数调度优先级。模板参数接受 `$var: thinking.budget`。`openai-responses` 网关可设置 `supportsMaxOutputTokens: false` 来省略 `max_output_tokens`；Azure 与 Codex 传输会忽略这个共享兼容字段。这些控制均需显式启用；目录拥有的 Anthropic effort 和回退能力不是可配置开关。
 
-端点接受时，`anthropic-messages` 路由可以声明 `supportsMidConvoSystemMessages` 和 `supportsMidConvoToolChanges`。两者同时声明后，对话期间添加或移除工具时，请求的 `tools` 列表保持不变：路由把每次变化作为 `tool_addition` 或 `tool_removal` 块放在后续 `system` 消息中发送，并携带 `inline-tools-2026-09-15` beta。已安装目录未收录的模型在任何路由上都需要这项声明，因为它没有可继承这些能力的目录条目。只声明 `supportsMidConvoToolChanges` 不产生效果。端点不接受这些请求形式的目录路由把该字段设为 `false`，随后在 `tools` 中发送当前工具。路由自行设置 `anthropic-beta` 请求头时，必须在其中写出该 beta，因为配置的请求头会替换 pi-ai 计算出的列表。
+端点接受时，`anthropic-messages` 路由可以声明 `supportsMidConvoSystemMessages` 和 `supportsMidConvoToolChanges`。两者同时声明后，对话期间添加或移除工具时，请求的 `tools` 列表保持不变：路由把每次变化作为 `tool_addition` 或 `tool_removal` 块放在后续 `system` 消息中发送，并携带 `inline-tools-2026-09-15` beta。路由可从已安装的目录或目录补充条目继承这些能力。只声明 `supportsMidConvoToolChanges` 不产生效果。端点不接受这些请求形式的目录路由把该字段设为 `false`，随后在 `tools` 中发送当前工具。路由自行设置 `anthropic-beta` 请求头时，必须在其中写出该 beta，因为配置的请求头会替换 pi-ai 计算出的列表。
 
 ### 运行时更改配置
 
@@ -312,7 +312,7 @@ pi-ai 事件变成 harness 的推理、文本、工具调用、用量与 finish 
 - **未认证路由取决于其协议**——不点名凭据的路由解析为已配置但无密钥，但 pi-ai 的 OpenAI 兼容实现仍要求 API 密钥或 `Authorization` 标头，因此无密钥本地服务器需要由 `apiKeyEnv` 引用或 `headers` 中的 `Authorization` 条目提供的占位凭据。pi-ai 的 Gemini 实现会拒绝没有 API 密钥的请求，因此 `google-generative-ai` 路由始终需要 `apiKeyEnv`，其值以 `x-goog-api-key` 发送。
 - **Gemini 只接受五个推理等级**——在 `google-generative-ai` 上，pi-ai 的 Gemini 实现只发送 `minimal`、`low`、`medium`、`high` 或 `xhigh`（不区分大小写），`reasoningEfforts` 的值为其他名称时请求失败；[模型页](../../client/ui-settings-models/README.zh.md)只为 `api` 指定该协议的路由提供这些档位。按 token 预算而非等级控制思考的模型，`xhigh` 使用 `high` 的预算。不带等级的请求（包括 `off`）会发送 pi-ai 的关闭思考配置，无法关闭思考的模型（例如 Gemini 2.5 Pro）可能拒绝该请求。
 - **不支持 `GenerateOptions.stop`**——pi-ai 的通用流式选项无法跨提供方保证停止序列行为。
-- **对话更新支持只来自已安装的 pi-ai 目录**——原生系统与工具更新需要目录模型的对话中 compat 标志，profile 不能设置这些标志。手工声明的路由与未标记的模型会以用户角色提醒接收后续系统文本，并在每次请求开头接收完整的当前工具列表。
+- **对话更新需要 compat 标志**——没有相应标志时，pi-ai 以用户角色提醒接收后续系统文本，并在每次请求开头接收完整的当前工具列表。
 - **图片只在 user 与工具结果消息中被接受**——system、developer 或 assistant 历史中的图片在两条转换路径上都会以 `UNSUPPORTED_CONTENT` 失败。
 - **失败信息取自 pi-ai 报告的最后一次响应**——适配器按 pi-ai 经 `onResponse` 为本次调用报告的最后一次响应的 HTTP 状态码对失败分类，并把该响应的状态码、`retry-after-ms` 或 `retry-after` 给出的等待时间，以及 `request-id`、`x-request-id` 或 `x-amzn-requestid` 响应头写入失败。pi-ai 的 Gemini 实现报告错误状态码时不带响应头，也不报告成功的响应，因此其失败不带等待时间与请求标识。没有被报告错误响应的失败（如连接被拒绝、超时、成功响应之后流被切断）按 pi-ai 的错误文本分类，只保留成功响应的请求标识。错误文本是传输或超时措辞且未提及已报告的状态码时同样按文本分类，因为 pi-ai 在一次调用内收到错误响应后可能重新发送请求。按文本分类时，信息以 4xx 或 5xx 状态码开头则状态码规则只读取该状态码，否则匹配信息中任意位置引用的状态码。两种情况下，配额、限流与无效请求的措辞规则都读取整条信息，因此网关在 5xx 响应体中转述上游的 `insufficient_quota` 或 `invalid_request_error` 时，会分类为不重试的 `QUOTA` 或 `INVALID_REQUEST`。分类前先查询 pi-ai 的上下文溢出检测，它把以 413 为响应自身状态码的错误文本视为溢出，这类失败为 `CONTEXT_WINDOW_EXCEEDED`。没有被报告错误响应时，有四种失败各有规则，对应的码都由默认重试策略重试：Gemini 原生的 `MALFORMED_RESPONSE` 停止原因为 `SERVER`；`returned an empty response` 措辞为 `EMPTY_RESPONSE`，OpenRouter 转发同一停止原因时 pi-ai 使用这一措辞；Bedrock 的 `Throttling error:` 前缀为 `RATE_LIMIT`；网关的 `upstream SSE stream failed` 措辞为 `TRANSPORT`。Gemini 的 `MALFORMED_FUNCTION_CALL` 停止原因仍为 `PI_AI_ERROR`。
 - **重试策略由提供方自有，而非 SDK 重试**——pi-ai SDK 重试保持禁用，因此持久 agent（智能体）步骤与 `llm/retry` 事件拥有每个可见尝试，直接 `ctx.llm.stream()` 调用仍是单次尝试。

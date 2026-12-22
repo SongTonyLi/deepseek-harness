@@ -3,6 +3,68 @@ import type { Api, Model } from '@earendil-works/pi-ai'
 
 /** Supplemental catalog models keyed by provider route, then model id. */
 export const CATALOG_SUPPLEMENT: Readonly<Record<string, Readonly<Record<string, Model<Api>>>>> = {
+  anthropic: {
+    'claude-opus-5-6': {
+      id: 'claude-opus-5-6',
+      name: 'Claude Opus 5.6',
+      api: 'anthropic-messages',
+      provider: 'anthropic',
+      baseUrl: 'https://api.anthropic.com',
+      reasoning: true,
+      input: ['text', 'image'],
+      cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+      contextWindow: 1000000,
+      maxTokens: 128000,
+      thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
+      compat: {
+        forceAdaptiveThinking: true,
+        supportsTemperature: false,
+        supportsMidConvoEffort: true,
+        supportsMidConvoSystemMessages: true,
+        supportsMidConvoToolChanges: true,
+        supportsStrictTools: true,
+      },
+      promptCache: { short: 300, long: 3600 },
+      inputLimits: {
+        maxRequestBytes: 33554432,
+        images: {
+          maxPerRequest: 600,
+          resize: { maxWidth: 2000, maxHeight: 2000, maxBytes: 4718592, jpegQuality: 80 },
+        },
+      },
+      type: 'chat',
+    },
+    'claude-sonnet-5-6': {
+      id: 'claude-sonnet-5-6',
+      name: 'Claude Sonnet 5.6',
+      api: 'anthropic-messages',
+      provider: 'anthropic',
+      baseUrl: 'https://api.anthropic.com',
+      reasoning: true,
+      input: ['text', 'image'],
+      cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+      contextWindow: 1000000,
+      maxTokens: 128000,
+      thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
+      compat: {
+        forceAdaptiveThinking: true,
+        supportsTemperature: false,
+        supportsMidConvoEffort: true,
+        supportsMidConvoSystemMessages: true,
+        supportsMidConvoToolChanges: true,
+        supportsStrictTools: true,
+      },
+      promptCache: { short: 300, long: 3600 },
+      inputLimits: {
+        maxRequestBytes: 33554432,
+        images: {
+          maxPerRequest: 600,
+          resize: { maxWidth: 2000, maxHeight: 2000, maxBytes: 4718592, jpegQuality: 80 },
+        },
+      },
+      type: 'chat',
+    },
+  },
   openrouter: {
     'deepseek/deepseek-v4.1-flash-1214': {
       id: 'deepseek/deepseek-v4.1-flash-1214',
