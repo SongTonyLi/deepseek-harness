@@ -4,8 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, FiberState } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { Container } from '@earendil-works/pi-tui'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import * as ChatPolicy from '../src/chat-policy.ts'
 import AgentRegistry, {
@@ -40,11 +41,28 @@ import { Config, apply, sessionHost } from '../src/index.ts'
 import { internals } from '../src/internals.ts'
 import { DISABLE_MOUSE, ENABLE_MOUSE } from '../src/pointer.ts'
 import { FakeTerminal, KEY } from './bench.ts'
+import { GuardedMainScreen } from '../src/screen.ts'
 import { observedCut } from './observation-stub.ts'
+
+let capturedHighlightChanged: (() => void) | undefined
+
+vi.mock('../src/highlight.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/highlight.ts')>()
+  return {
+    ...actual,
+    SyntaxHighlighter: class extends actual.SyntaxHighlighter {
+      constructor(options: ConstructorParameters<typeof actual.SyntaxHighlighter>[0]) {
+        capturedHighlightChanged = options.changed
+        super(options)
+      }
+    },
+  }
+})
 
 const originalInternals = { ...internals }
 afterEach(() => {
   Object.assign(internals, originalInternals)
+  capturedHighlightChanged = undefined
   vi.unstubAllEnvs()
   vi.useRealTimers()
 })
@@ -112,6 +130,10 @@ async function bench(
     jobs?: readonly object[]
     /** Runs after each recorded exit request; a throw makes the launcher's exit request fail. */
     onExit?: (code: number) => void
+    /** Optional hook invoked after makeAgent opens a handle, before returning it. */
+    afterOpen?: (operation: 'create' | 'resume', id: SessionId) => Promise<void>
+    /** Optional wrapper around each opened AgentHandle before returning it. */
+    wrapHandle?: (operation: 'create' | 'resume', handle: AgentHandle, meta?: CreateAgentOptions['meta']) => AgentHandle
   } = {},
 ): Promise<{ ctx: Context; observed: Observed }> {
   const ctx = new Context()
@@ -190,30 +212,40 @@ async function bench(
     createAgent(ownerCtx, createOptions) {
       observed.created.push(createOptions)
       if (options.failCreate === true) return Promise.reject(new Error('factory refused'))
-      return makeAgent(
-        ownerCtx,
-        createOptions.sessionId,
-        createOptions.setup,
-        createOptions.meta,
-        createOptions.seed,
-        createOptions.agentOptions,
-        createOptions.inheritedEventCount,
-      )
+      const open = async (): Promise<AgentHandle> => {
+        const handle = await makeAgent(
+          ownerCtx,
+          createOptions.sessionId,
+          createOptions.setup,
+          createOptions.meta,
+          createOptions.seed,
+          createOptions.agentOptions,
+          createOptions.inheritedEventCount,
+        )
+        await options.afterOpen?.('create', createOptions.sessionId)
+        return options.wrapHandle === undefined ? handle : options.wrapHandle('create', handle, createOptions.meta)
+      }
+      return open()
     },
     resume(ownerCtx, resumeOptions) {
       observed.resumed.push(resumeOptions)
       observed.order.push(`resume:${resumeOptions.resumeSessionId}`)
-      return makeAgent(
-        ownerCtx,
-        resumeOptions.resumeSessionId,
-        resumeOptions.setup,
-        options.resumeCwd === undefined ? undefined : { cwd: options.resumeCwd },
-        options.history,
-        resumeOptions.agentOptions,
-        // A resumed Session replays its stored log as its own events, not as
-        // an inherited fork prefix.
-        SessionLogOffset(0),
-      )
+      const open = async (): Promise<AgentHandle> => {
+        const handle = await makeAgent(
+          ownerCtx,
+          resumeOptions.resumeSessionId,
+          resumeOptions.setup,
+          options.resumeCwd === undefined ? undefined : { cwd: options.resumeCwd },
+          options.history,
+          resumeOptions.agentOptions,
+          // A resumed Session replays its stored log as its own events, not as
+          // an inherited fork prefix.
+          SessionLogOffset(0),
+        )
+        await options.afterOpen?.('resume', resumeOptions.resumeSessionId)
+        return options.wrapHandle === undefined ? handle : options.wrapHandle('resume', handle, options.resumeCwd === undefined ? undefined : { cwd: options.resumeCwd })
+      }
+      return open()
     },
     createFromData: () => Promise.reject(new Error('not used')),
   })
@@ -1063,6 +1095,292 @@ describe('tui runner', () => {
     apply(ctx, config())
     await settled()
     expect(exits).toBe(0)
+  })
+
+  it.each(['create', 'resume'] as const)('disposes the opened handle and skips startup when the fiber disposes mid-%s', async (operation) => {
+    const entered: PromiseWithResolvers<void> = Promise.withResolvers()
+    const releaseOpen: PromiseWithResolvers<void> = Promise.withResolvers()
+    const disposeEntered: PromiseWithResolvers<void> = Promise.withResolvers()
+    const releaseDispose: PromiseWithResolvers<void> = Promise.withResolvers()
+    const { ctx, observed } = await bench({
+      history: [],
+      afterOpen: async (op) => {
+        if (op === operation) {
+          entered.resolve()
+          await releaseOpen.promise
+        }
+      },
+      wrapHandle: (_op, handle) => ({
+        agent: handle.agent,
+        dispose: async () => {
+          disposeEntered.resolve()
+          await releaseDispose.promise
+          await handle.dispose()
+        },
+      }),
+    })
+    const plugin = { name: 'tui-app', inject: ['agentDefaultModel', 'agents', 'sessions'] as const, apply }
+    const fiber = await ctx.plugin(plugin, config(operation === 'create' ? {} : { resume: 'session-old' }))
+    await entered.promise
+    let disposeSettled = false
+    const disposing = fiber.dispose().then(() => { disposeSettled = true })
+    releaseOpen.resolve()
+    await disposeEntered.promise
+    expect(disposeSettled).toBe(false)
+    releaseDispose.resolve()
+    await disposing
+    expect(observed.terminal.started).toBe(false)
+    expect(observed.signals.get('SIGHUP')?.size ?? 0).toBe(0)
+    expect(observed.order).toContain('dispose')
+    expect(observed.exits).toEqual([])
+    expect(observed.err).toBe('')
+    await ctx.fiber.dispose()
+  })
+
+  it('stops TuiApp, releases terminal modes, and awaits held views and active root on fiber unload without calling exit', async () => {
+    const disposeGates = new Map<SessionId, { entered: PromiseWithResolvers<undefined>; release: PromiseWithResolvers<undefined> }>()
+    const { ctx, observed } = await bench({
+      observed: [],
+      wrapHandle: (_op, handle) => {
+        const gate = {
+          entered: Promise.withResolvers<undefined>(),
+          release: Promise.withResolvers<undefined>(),
+        }
+        disposeGates.set(handle.agent.id, gate)
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            gate.entered.resolve(undefined)
+            await gate.release.promise
+            await handle.dispose()
+          },
+        }
+      },
+    })
+    apply(ctx, config({ mouse: true }))
+    await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+    const rootId = observed.created[0]?.sessionId
+    if (rootId === undefined) throw new Error('expected root session id')
+    const rootAgent = ctx.agents.get(rootId)
+    if (rootAgent === undefined) throw new Error('expected root agent')
+    rootAgent.session.append('turn/start', { turn: 1 })
+    typeLine(observed.terminal, '/btw hold on')
+    await vi.waitFor(() => { expect(observed.created).toHaveLength(2) })
+    const asideId = observed.created[1]?.sessionId
+    if (asideId === undefined) throw new Error('expected aside session id')
+    expect(observed.signals.get('SIGHUP')?.size).toBe(1)
+    expect(observed.terminal.written).toContain(ENABLE_MOUSE)
+
+    let unloadSettled = false
+    const unloading = ctx.fiber.dispose().then(() => { unloadSettled = true })
+    await disposeGates.get(asideId)!.entered.promise
+    expect(observed.terminal.stopped).toBe(true)
+    expect(observed.terminal.written.indexOf(DISABLE_MOUSE)).toBeGreaterThan(observed.terminal.written.indexOf(ENABLE_MOUSE))
+    expect(observed.order).toContain('release')
+    expect(observed.signals.get('SIGHUP')?.size).toBe(0)
+    expect(unloadSettled).toBe(false)
+
+    disposeGates.get(asideId)!.release.resolve(undefined)
+    await disposeGates.get(rootId)!.entered.promise
+    expect(unloadSettled).toBe(false)
+
+    disposeGates.get(rootId)!.release.resolve(undefined)
+    await unloading
+    expect(observed.exits).toEqual([])
+    expect(observed.err).toBe('')
+  })
+
+  it('does not call ctx.effect from updateTicker when the fiber is unloading', async () => {
+    const { ctx, observed } = await bench()
+    const loggerErrors: unknown[] = []
+    const originalError = ctx.logger.error.bind(ctx.logger)
+    const errorSpy = vi.spyOn(ctx.logger, 'error').mockImplementation((...args: unknown[]) => {
+      loggerErrors.push(...args)
+      originalError(...args as Parameters<typeof originalError>)
+    })
+    const errors: unknown[] = []
+    const effectLabels: string[] = []
+    let sawUnloading = false
+    const plugin = { name: 'tui-app', inject: ['agentDefaultModel', 'agents', 'sessions'] as const, apply }
+    const fiber = await ctx.plugin(plugin, config())
+    ctx.on('internal/status', (target) => {
+      if (target !== fiber || target.state !== FiberState.UNLOADING) return
+      sawUnloading = true
+      const id = observed.created[0]?.sessionId
+      const session = id === undefined ? undefined : ctx.agents.get(id)?.session
+      if (session === undefined) return
+      try {
+        session.append('turn/start', { turn: 1 })
+      } catch (error: unknown) {
+        errors.push(error)
+      }
+      effectLabels.push(...fiber.getEffects().map(meta => meta.label))
+    })
+    try {
+      await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+      await fiber.dispose()
+      expect(sawUnloading).toBe(true)
+      expect(errors).toEqual([])
+      expect(loggerErrors).toEqual([])
+      expect(effectLabels).not.toContain('tui-app: repeating redraw')
+      expect(observed.err).toBe('')
+      expect(observed.exits).toEqual([])
+    } finally {
+      errorSpy.mockRestore()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('ignores SyntaxHighlighter changed callbacks after the app stops', async () => {
+    const { ctx, observed } = await bench()
+    apply(ctx, config())
+    await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+    expect(capturedHighlightChanged).toBeDefined()
+    const invalidateSpy = vi.spyOn(Container.prototype, 'invalidate')
+    const renderSpy = vi.spyOn(GuardedMainScreen.prototype, 'requestRender')
+    try {
+      capturedHighlightChanged!()
+      expect(invalidateSpy).toHaveBeenCalledTimes(1)
+      expect(renderSpy).toHaveBeenCalledTimes(1)
+
+      await ctx.fiber.dispose()
+      invalidateSpy.mockClear()
+      renderSpy.mockClear()
+      capturedHighlightChanged!()
+      expect(invalidateSpy).not.toHaveBeenCalled()
+      expect(renderSpy).not.toHaveBeenCalled()
+    } finally {
+      invalidateSpy.mockRestore()
+      renderSpy.mockRestore()
+    }
+  })
+
+  it('awaits a slow held view disposal and contains a failing held view disposal during quit', async () => {
+    const childDisposeEntered: PromiseWithResolvers<void> = Promise.withResolvers()
+    const releaseChildDispose: PromiseWithResolvers<void> = Promise.withResolvers()
+    const disposedIds: string[] = []
+    const { ctx, observed } = await bench({
+      history: [],
+      observed: [],
+      wrapHandle: (op, handle, meta) => {
+        if (op === 'resume') {
+          return {
+            agent: handle.agent,
+            dispose: async () => {
+              disposedIds.push(String(handle.agent.id))
+              childDisposeEntered.resolve()
+              await releaseChildDispose.promise
+              await handle.dispose()
+            },
+          }
+        }
+        const isAside = meta?.origin === 'subagent'
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            disposedIds.push(String(handle.agent.id))
+            await handle.dispose()
+            if (isAside) throw new Error('aside dispose failed')
+          },
+        }
+      },
+    })
+    ctx.provide('subagents', {
+      rootOf: () => undefined,
+      listDescendants: () => Promise.resolve([
+        { kind: 'child', id: 'session-old', activity: 'inactive', mode: 'one-shot', hasChildren: false, parentId: 'root', depth: 1 },
+      ]),
+    } as never)
+    apply(ctx, config({ quitGraceMs: 5000 }))
+    await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+    const rootId = String(observed.created[0]!.sessionId)
+    typeLine(observed.terminal, '/subagents')
+    await vi.waitFor(() => { expect(observed.terminal.text()).toContain('session-old') })
+    observed.terminal.type(KEY.enter)
+    await vi.waitFor(() => { expect(observed.resumed).toHaveLength(1) })
+    typeLine(observed.terminal, '/btw check')
+    await vi.waitFor(() => { expect(observed.created).toHaveLength(2) })
+    const asideId = String(observed.created[1]!.sessionId)
+
+    observed.terminal.type(KEY.ctrlD)
+    await childDisposeEntered.promise
+    await vi.waitFor(() => { expect(disposedIds).toContain(asideId) })
+    expect(observed.exits).toEqual([])
+    expect(disposedIds).not.toContain(rootId)
+
+    releaseChildDispose.resolve()
+    await vi.waitFor(() => { expect(observed.exits).toEqual([1]) })
+    expect(disposedIds).toEqual([asideId, 'session-old', rootId])
+    expect(observed.terminal.text()).toContain('releasing a subagent view failed: aside dispose failed')
+    expect(observed.err).toContain('dsh: stopping failed: aside dispose failed')
+    await ctx.fiber.dispose()
+    expect(disposedIds).toEqual([asideId, 'session-old', rootId])
+    expect(observed.exits).toEqual([1])
+  })
+
+  it('awaits a slow held view disposal and exits 0 when it settles within quitGraceMs', async () => {
+    const asideDisposeEntered: PromiseWithResolvers<void> = Promise.withResolvers()
+    const releaseAsideDispose: PromiseWithResolvers<void> = Promise.withResolvers()
+    const { ctx, observed } = await bench({
+      observed: [],
+      wrapHandle: (_op, handle, meta) => {
+        const isAside = meta?.origin === 'subagent'
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            if (isAside) {
+              asideDisposeEntered.resolve()
+              await releaseAsideDispose.promise
+            }
+            await handle.dispose()
+          },
+        }
+      },
+    })
+    apply(ctx, config({ quitGraceMs: 5000 }))
+    await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+    typeLine(observed.terminal, '/btw wait')
+    await vi.waitFor(() => { expect(observed.created).toHaveLength(2) })
+
+    observed.terminal.type(KEY.ctrlD)
+    await asideDisposeEntered.promise
+    expect(observed.exits).toEqual([])
+    releaseAsideDispose.resolve()
+    await vi.waitFor(() => { expect(observed.exits).toEqual([0]) })
+    await ctx.fiber.dispose()
+  })
+
+  it('times out at quitGraceMs when a held view disposal hangs during quit', async () => {
+    const releaseAsideDispose: PromiseWithResolvers<void> = Promise.withResolvers()
+    const { ctx, observed } = await bench({
+      observed: [],
+      wrapHandle: (_op, handle, meta) => {
+        const isAside = meta?.origin === 'subagent'
+        return {
+          agent: handle.agent,
+          dispose: async () => {
+            if (isAside) await releaseAsideDispose.promise
+            await handle.dispose()
+          },
+        }
+      },
+    })
+    apply(ctx, config({ quitGraceMs: 2000 }))
+    await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+    typeLine(observed.terminal, '/btw hang')
+    await vi.waitFor(() => { expect(observed.created).toHaveLength(2) })
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      observed.terminal.type(KEY.ctrlD)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(observed.err).toContain('dsh: gave up waiting after 2s')
+      expect(observed.exits).toEqual([1])
+    } finally {
+      vi.useRealTimers()
+      releaseAsideDispose.resolve()
+      await ctx.fiber.dispose()
+    }
   })
 })
 

@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Container, TuiMainScreen } from '@earendil-works/pi-tui'
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
-import { ApprovalPrompt, DetailPrompt, ModalQueue, PickPrompt, QuestionPrompt } from '../src/prompts.ts'
+import { ApprovalPrompt, DetailPrompt, ModalQueue, PickPrompt, QuestionPrompt, type ModalPrompt } from '../src/prompts.ts'
 import { createPalette } from '../src/style.ts'
 import { FakeTerminal, KEY } from './bench.ts'
 
@@ -272,5 +272,166 @@ describe('prompts', () => {
     expect(queue.isActive()).toBe(false)
     queue.withdrawActive()
     expect(renders.length).toBeGreaterThan(0)
+  })
+
+  describe('ModalQueue close and abort', () => {
+    interface ControlledPrompt extends ModalPrompt<string> {
+      withdrawCalls: number
+      resolve(value: string): void
+    }
+
+    function createControlledPrompt(settleOnWithdraw: boolean): ControlledPrompt {
+      let resolve!: (value: string) => void
+      const settled = new Promise<string>((next) => { resolve = next })
+      const prompt: ControlledPrompt = {
+        settled,
+        withdrawCalls: 0,
+        withdraw() {
+          prompt.withdrawCalls += 1
+          if (settleOnWithdraw) resolve('withdrawn')
+        },
+        resolve,
+        render: () => [],
+        invalidate: () => {},
+      }
+      return prompt
+    }
+
+    function createQueueHarness() {
+      const focused: unknown[] = []
+      const renders: number[] = []
+      const slot = new Container()
+      const editor = new Container()
+      const tui = new TuiMainScreen(new FakeTerminal())
+      vi.spyOn(tui, 'setFocus').mockImplementation((component) => { focused.push(component) })
+      vi.spyOn(tui, 'requestRender').mockImplementation(() => { renders.push(1) })
+      const addChild = vi.spyOn(slot, 'addChild')
+      const removeChild = vi.spyOn(slot, 'removeChild')
+      const queue = new ModalQueue({ tui, slot, focusAfter: editor })
+      return { queue, slot, editor, focused, renders, addChild, removeChild }
+    }
+
+    it('withdraws active and waiting prompts immediately on close without mounting waiting prompts', async () => {
+      const { queue, slot, editor, focused, renders, addChild, removeChild } = createQueueHarness()
+      const first = createControlledPrompt(false)
+      const second = createControlledPrompt(true)
+      const firstDone = queue.run(first)
+      const secondDone = queue.run(second)
+      await Promise.resolve()
+      expect(queue.isActive()).toBe(true)
+      expect(slot.children).toEqual([first])
+
+      queue.close()
+      expect(first.withdrawCalls).toBe(1)
+      expect(second.withdrawCalls).toBe(1)
+      await expect(second.settled).resolves.toBe('withdrawn')
+
+      first.resolve('cancelled')
+      await expect(firstDone).resolves.toBe('cancelled')
+      await expect(secondDone).resolves.toBe('withdrawn')
+      expect(addChild.mock.calls).toEqual([[first]])
+      expect(removeChild.mock.calls).toEqual([[first]])
+      expect(focused).toEqual([first, editor])
+      expect(renders).toHaveLength(2)
+      expect(slot.children).toEqual([])
+      expect(queue.isActive()).toBe(false)
+    })
+
+    it('withdraws prompts submitted after close without attaching listeners or mounting', async () => {
+      const { queue, focused, renders, addChild, removeChild } = createQueueHarness()
+      queue.close()
+
+      const controller = new AbortController()
+      const addListener = vi.spyOn(controller.signal, 'addEventListener')
+      const prompt = createControlledPrompt(true)
+      const done = queue.run(prompt, controller.signal)
+      expect(done).toBe(prompt.settled)
+      expect(prompt.withdrawCalls).toBe(1)
+      expect(addListener).not.toHaveBeenCalled()
+      expect(addChild).not.toHaveBeenCalled()
+      expect(removeChild).not.toHaveBeenCalled()
+      expect(focused).toEqual([])
+      expect(renders).toHaveLength(0)
+      expect(queue.isActive()).toBe(false)
+      await expect(done).resolves.toBe('withdrawn')
+    })
+
+    it('settles an early-aborted waiting prompt without mounting while the active prompt finishes', async () => {
+      const { queue, slot, editor, focused, renders, addChild, removeChild } = createQueueHarness()
+      const first = createControlledPrompt(false)
+      const second = createControlledPrompt(true)
+      const secondAbort = new AbortController()
+      const firstDone = queue.run(first)
+      const secondDone = queue.run(second, secondAbort.signal)
+      await Promise.resolve()
+      expect(slot.children).toEqual([first])
+
+      secondAbort.abort()
+      expect(first.withdrawCalls).toBe(0)
+      expect(second.withdrawCalls).toBe(1)
+      await expect(second.settled).resolves.toBe('withdrawn')
+      expect(queue.isActive()).toBe(true)
+
+      first.resolve('answered')
+      await expect(firstDone).resolves.toBe('answered')
+      await expect(secondDone).resolves.toBe('withdrawn')
+      expect(second.withdrawCalls).toBe(1)
+      expect(addChild.mock.calls).toEqual([[first]])
+      expect(removeChild.mock.calls).toEqual([[first]])
+      expect(focused).toEqual([first, editor])
+      expect(renders).toHaveLength(2)
+      expect(slot.children).toEqual([])
+      expect(queue.isActive()).toBe(false)
+    })
+
+    it('skips mounting a prompt queued with an already-aborted signal', async () => {
+      const { queue, focused, renders, addChild, removeChild } = createQueueHarness()
+      const controller = new AbortController()
+      controller.abort()
+      const addListener = vi.spyOn(controller.signal, 'addEventListener')
+      const prompt = createControlledPrompt(true)
+      await expect(queue.run(prompt, controller.signal)).resolves.toBe('withdrawn')
+      expect(prompt.withdrawCalls).toBe(1)
+      expect(addListener).not.toHaveBeenCalled()
+      expect(addChild).not.toHaveBeenCalled()
+      expect(removeChild).not.toHaveBeenCalled()
+      expect(focused).toEqual([])
+      expect(renders).toHaveLength(0)
+    })
+
+    it('keeps repeated close calls idempotent and removes abort listeners once', async () => {
+      const { queue, editor, focused, renders, addChild, removeChild } = createQueueHarness()
+      const first = createControlledPrompt(true)
+      const second = createControlledPrompt(true)
+      const firstAbort = new AbortController()
+      const secondAbort = new AbortController()
+      const removeFirst = vi.spyOn(firstAbort.signal, 'removeEventListener')
+      const removeSecond = vi.spyOn(secondAbort.signal, 'removeEventListener')
+      const firstDone = queue.run(first, firstAbort.signal)
+      const secondDone = queue.run(second, secondAbort.signal)
+      await Promise.resolve()
+
+      queue.close()
+      queue.close()
+      expect(first.withdrawCalls).toBe(1)
+      expect(second.withdrawCalls).toBe(1)
+      expect(removeFirst).toHaveBeenCalledTimes(1)
+      expect(removeFirst.mock.calls[0]?.[0]).toBe('abort')
+      expect(removeSecond).toHaveBeenCalledTimes(1)
+      expect(removeSecond.mock.calls[0]?.[0]).toBe('abort')
+
+      firstAbort.abort()
+      secondAbort.abort()
+      await expect(firstDone).resolves.toBe('withdrawn')
+      await expect(secondDone).resolves.toBe('withdrawn')
+      expect(first.withdrawCalls).toBe(1)
+      expect(second.withdrawCalls).toBe(1)
+      expect(removeFirst).toHaveBeenCalledTimes(1)
+      expect(removeSecond).toHaveBeenCalledTimes(1)
+      expect(addChild.mock.calls).toEqual([[first]])
+      expect(removeChild.mock.calls).toEqual([[first]])
+      expect(focused).toEqual([first, editor])
+      expect(renders).toHaveLength(2)
+    })
   })
 })

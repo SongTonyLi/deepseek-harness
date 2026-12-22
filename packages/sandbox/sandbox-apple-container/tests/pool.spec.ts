@@ -1,6 +1,6 @@
 /** ContainerPool over a scripted runtime double. */
 
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -61,7 +61,7 @@ function runMount(entry: PoolEntry): { source: string; target: string; readonly:
 
 function setup(
   recheckMs = 1000,
-  layout: Partial<Pick<PoolOptions, 'protectedPaths' | 'readOnlyMounts' | 'hidden' | 'runRoot'>> = {},
+  layout: Partial<Pick<PoolOptions, 'protectedPaths' | 'readOnlyMounts' | 'hidden' | 'runRoot' | 'envRoot'>> = {},
 ): { runtime: RuntimeDouble; pool: ContainerPool; clock: { now: number }; runRoot: string } {
   const runtime = new RuntimeDouble()
   const clock = { now: 0 }
@@ -264,6 +264,49 @@ describe('ContainerPool', () => {
 
   it('sweeps before any run directory exists', async () => {
     const { runtime, pool } = setup()
+    runtime.listed = [{ id: 'dead', labels: { [PID_LABEL]: '7' } }]
+    await pool.sweep(() => false)
+    expect(runtime.calls).toEqual(['remove dead'])
+  })
+
+  it('sweeps stale tagged shim env directories while preserving live, own, and legacy entries', async () => {
+    const envRoot = workspace()
+    const targetDir = workspace()
+    const { pool } = setup(1000, { envRoot })
+    const dirs = [
+      'dsh-container-env-7-dead01',
+      'dsh-container-env-8-live01',
+      'dsh-container-env-42-own001',
+      'dsh-container-env-abc123',
+      'dsh-container-env-777777',
+      'dsh-container-env-0-zero01',
+      'dsh-container-env-07-lead0',
+    ]
+    for (const dir of dirs) mkdirSync(join(envRoot, dir), { recursive: true })
+    const staleFile = join(envRoot, 'dsh-container-env-7-file01')
+    writeFileSync(staleFile, 'not a dir')
+    const staleLink = join(envRoot, 'dsh-container-env-7-link01')
+    symlinkSync(targetDir, staleLink)
+    writeFileSync(join(targetDir, 'keep'), 'target')
+
+    await pool.sweep(pid => pid === 8)
+
+    expect(dirs.filter(dir => existsSync(join(envRoot, dir)))).toEqual([
+      'dsh-container-env-8-live01',
+      'dsh-container-env-42-own001',
+      'dsh-container-env-abc123',
+      'dsh-container-env-777777',
+      'dsh-container-env-0-zero01',
+      'dsh-container-env-07-lead0',
+    ])
+    expect(existsSync(staleFile)).toBe(true)
+    expect(() => lstatSync(staleLink)).toThrow()
+    expect(existsSync(join(targetDir, 'keep'))).toBe(true)
+  })
+
+  it('ignores a missing env root during sweep', async () => {
+    const envRoot = join(workspace(), 'missing')
+    const { runtime, pool } = setup(1000, { envRoot })
     runtime.listed = [{ id: 'dead', labels: { [PID_LABEL]: '7' } }]
     await pool.sweep(() => false)
     expect(runtime.calls).toEqual(['remove dead'])

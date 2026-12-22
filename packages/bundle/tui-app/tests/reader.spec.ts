@@ -8,6 +8,7 @@ import type { FadeStyle } from '../src/fade.ts'
 import { jsonTreeText } from '../src/json-tree.ts'
 import {
   READER_MIN_COLUMNS,
+  ReaderCache,
   TOO_SMALL,
   filterTurns,
   measurePane,
@@ -689,6 +690,7 @@ describe('the turn panel\'s styling', () => {
     })
     const blocks = [source('user', [{ kind: 'user', rows: ['read them all'] }], { turn: 0 }), ...tools]
     const groups = turnGroups(blocks)
+    const cache = new ReaderCache()
     const draw = (offset = 0): string[] => readerRows({ cursor: { block: 0, part: 0 }, column: 'pane', offset }, groups, {
       palette: PLAIN,
       blocks,
@@ -697,7 +699,7 @@ describe('the turn panel\'s styling', () => {
       minColumns: READER_MIN_COLUMNS,
       totalTurns: groups.length,
       highlight,
-    })
+    }, undefined, cache)
     const drawn = draw()
     expect(drawn.join('\n')).toContain('let first')
     // Each tool takes five rows; a 27-row body reaches five tools.
@@ -803,5 +805,85 @@ describe('readerTints', () => {
     expect(readerTints({ capability: 'none', ramp: [] }, background)).toBeUndefined()
     expect(readerTints({ capability: 'truecolor', ramp }, undefined)).toBeUndefined()
     expect(readerTints({ capability: 'truecolor', ramp: [] }, background)).toBeUndefined()
+  })
+})
+
+describe('ReaderCache', () => {
+  it('isolates drawn-row LRU eviction between caches and clears both drawings and measurements', () => {
+    const askedA: string[] = []
+    const highlightA: CodeHighlighter = {
+      lines: (code) => {
+        askedA.push(code)
+        return code.split('\n')
+      },
+    }
+    const blocksA = [
+      source('tool', [
+        { kind: 'call', rows: ['a.ts'] },
+        { kind: 'result', rows: ['   1│ const a = 1'], code: [{ lang: 'ts', prefix: '   1│ ', source: 'const a = 1' }] },
+      ], { turn: 0, name: 'read', title: 'a.ts' }),
+    ]
+    const groupsA = turnGroups(blocksA)
+    const renderA: ReaderRender = {
+      palette: PLAIN,
+      blocks: blocksA,
+      width: 95,
+      rows: 20,
+      minColumns: READER_MIN_COLUMNS,
+      totalTurns: groupsA.length,
+      highlight: highlightA,
+    }
+    const stateA: ReaderState = { cursor: { block: 0, part: 1 }, column: 'pane', offset: 0 }
+    const cacheA = new ReaderCache()
+    const cacheB = new ReaderCache()
+
+    readerRows(stateA, groupsA, renderA, undefined, cacheA)
+    expect(askedA).toEqual(['const a = 1'])
+    askedA.length = 0
+    readerRows(stateA, groupsA, renderA, undefined, cacheA)
+    expect(askedA).toEqual([])
+
+    const blocksB = [
+      source('user', [{ kind: 'user', rows: Array.from({ length: 2_100 }, (_, i) => `row a ${String(i)}`) }], { turn: 0 }),
+      source('assistant', [{ kind: 'reasoning', rows: Array.from({ length: 2_100 }, (_, i) => `row b ${String(i)}`) }], { turn: 0 }),
+    ]
+    const groupsB = turnGroups(blocksB)
+    const renderB: ReaderRender = {
+      palette: PLAIN,
+      blocks: blocksB,
+      width: 95,
+      rows: 20,
+      minColumns: READER_MIN_COLUMNS,
+      totalTurns: groupsB.length,
+    }
+    // Drawing two 2,100-row sections pushes cacheB past MAX_CACHED_DRAWN_ROWS (4096).
+    readerRows({ cursor: { block: 0, part: 0 }, column: 'pane', offset: 0 }, groupsB, renderB, undefined, cacheB)
+    readerRows({ cursor: { block: 1, part: 0 }, column: 'pane', offset: 2_101 }, groupsB, renderB, undefined, cacheB)
+
+    // Omitting cache uses a call-local cache that neither retains across calls nor touches cacheA.
+    readerRows(stateA, groupsA, renderA)
+    expect(askedA).toEqual(['const a = 1'])
+    askedA.length = 0
+    readerRows(stateA, groupsA, renderA)
+    expect(askedA).toEqual(['const a = 1'])
+    askedA.length = 0
+
+    readerRows(stateA, groupsA, renderA, undefined, cacheA)
+    expect(askedA).toEqual([])
+
+    cacheA.clear()
+    readerRows(stateA, groupsA, renderA, undefined, cacheA)
+    expect(askedA).toEqual(['const a = 1'])
+
+    // Verify clear() also resets sectionRowsCaches by observing an in-place row mutation.
+    const mutableRows = ['line 1']
+    const measuredBlocks = [source('user', [{ kind: 'user', rows: mutableRows }], { turn: 0 })]
+    const measuredGroups = turnGroups(measuredBlocks)
+    const measuredGroup = measuredGroups[0]!
+    expect(measurePane(measuredGroup, measuredBlocks, 60, cacheA).total).toBe(1)
+    mutableRows.push('line 2')
+    expect(measurePane(measuredGroup, measuredBlocks, 60, cacheA).total).toBe(1)
+    cacheA.clear()
+    expect(measurePane(measuredGroup, measuredBlocks, 60, cacheA).total).toBe(2)
   })
 })

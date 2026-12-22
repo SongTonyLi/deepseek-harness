@@ -31,6 +31,7 @@ import type { FadeStyle } from './fade.ts'
 import { typedText } from './keys.ts'
 import { clampCursor, lastSection, turnGroups, type SectionSource, type TranscriptCursor, type TurnGroup } from './navigation.ts'
 import {
+  ReaderCache,
   filterTurns,
   readerClosesOnEscape,
   readerGeometryFor,
@@ -140,6 +141,8 @@ export interface ReaderPaneOptions {
   effects?: ReaderEffects
   /** Colours fenced code in replies and the code rows of tool cards; absent draws them plain. */
   highlight?: CodeHighlighter
+  /** Cache of section measurements and drawn rows; defaults to a cache owned by this pane. */
+  cache?: ReaderCache
   /**
    * Called once, where the reader closes: on the key that closes it, and on
    * the render that finds the conversation gone. It runs inside that step
@@ -168,12 +171,20 @@ export class ReaderPane implements Component {
   private reveal: { clock: RevealClock; section?: TranscriptCursor } | undefined
   /** The bands last drawn with, and the settings they were mixed for. */
   private tints: { style: FadeStyle; background: RgbColor | undefined; tints: ReaderTints | undefined } | undefined
+  /** Section measurement and drawn-row cache scoped to this pane unless supplied by the caller. */
+  private readonly cache: ReaderCache
 
   /**
    * @param options - the palette, the live transcript reads, and the section to open on.
    */
   constructor(private readonly options: ReaderPaneOptions) {
     this.state = { cursor: options.cursor, column: 'pane', offset: 0 }
+    this.cache = options.cache ?? new ReaderCache()
+  }
+
+  /** Drop this pane's cached section measurements and drawn rows. */
+  clearCache(): void {
+    this.cache.clear()
   }
 
   invalidate(): void {}
@@ -206,7 +217,7 @@ export class ReaderPane implements Component {
       this.layout = layout
       // A rewrap moves every row number, so the reader re-anchors on the
       // section it was reading rather than on the row it had reached.
-      this.state = reduceReader(this.state, { kind: 'anchor' }, visible, geometry, blocks)
+      this.state = reduceReader(this.state, { kind: 'anchor' }, visible, geometry, blocks, this.cache)
     }
     // Another turn in the panel is new content wherever it came from: a key,
     // a query that narrowed the list, or the reader opening.
@@ -227,7 +238,7 @@ export class ReaderPane implements Component {
       tints: effects === undefined ? undefined : this.tintsFor(effects.style(), effects.background()),
       reveal: this.revealNow(),
       highlight: this.options.highlight,
-    }, geometry)
+    }, geometry, this.cache)
   }
 
   /**
@@ -255,7 +266,7 @@ export class ReaderPane implements Component {
     const intent = this.intentOf(data)
     if (intent === undefined) return
     const before = this.state.cursor
-    this.state = reduceReader(this.state, intent, visible, geometry, blocks)
+    this.state = reduceReader(this.state, intent, visible, geometry, blocks, this.cache)
     // The list stepping to another section reveals that section; a step into
     // another turn is answered by the render, which reveals the whole turn.
     if (intent.kind === 'section' && !sameSection(before, this.state.cursor)) this.startReveal(this.state.cursor)
@@ -316,7 +327,7 @@ export class ReaderPane implements Component {
    * @returns the geometry, with the walking pane measured.
    */
   private geometryFor(visible: readonly TurnGroup[], blocks: readonly SectionSource[], rows: number): ReaderGeometry {
-    return readerGeometryFor(this.state, visible, blocks, Math.max(1, this.width), rows, this.options.minColumns)
+    return readerGeometryFor(this.state, visible, blocks, Math.max(1, this.width), rows, this.options.minColumns, this.cache)
   }
 
   /**

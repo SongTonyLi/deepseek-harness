@@ -11,9 +11,11 @@
  *
  * Everything in this module is plain data: it reads the transcript's own
  * blocks and one {@link ReaderState} and returns lines. No pi-tui tree, no
- * clock, and no terminal — the pane component owns those. A WeakMap keyed by
- * transcript block retains each section's row count and its most recent cached
- * drawing. A drawing is reused when its content, header, width, and look match.
+ * clock, and no terminal — the pane component owns those. Each
+ * {@link ReaderCache} owns a WeakMap keyed by transcript block that retains
+ * each section's row count and its most recent cached drawing; this module
+ * holds no mutable cache state. A drawing is reused when its content, header,
+ * width, and look match.
  * A paint measures the held turn but draws only sections in view. A reveal is drawn
  * from the age the pane passes in, and changes only the colors of the rows it
  * covers, never how many rows anything draws.
@@ -511,7 +513,7 @@ function replyRows(rows: readonly string[], width: number, look: SectionLook): s
 }
 
 /** How the rows of one section are painted. */
-interface SectionLook {
+export interface SectionLook {
   /** The palette the rows are styled with. */
   palette: Palette
   /** The bands under the prompt and the diff rows; absent draws none. */
@@ -693,13 +695,6 @@ interface SectionRowsCache {
 const MAX_CACHED_DRAWN_ROWS = 4096
 const MAX_CACHED_DRAWN_SECTIONS = 256
 
-/** Each block's measurements, indexed by its part number. */
-const sectionRowsCaches = new WeakMap<SectionSource, Map<number, SectionRowsCache>>()
-
-/** A bounded LRU; values contain no reference to their source block. */
-const drawnSections = new Map<DrawnSection, SectionRowsCache>()
-let cachedDrawnRows = 0
-
 /**
  * Whether two lists hold the same entries in the same order.
  * @param left - one list.
@@ -713,122 +708,158 @@ function sameEntries<T>(left: readonly T[] | undefined, right: readonly T[] | un
 }
 
 /**
- * The cache for one section of a block.
- * @param block - the transcript block.
- * @param part - the section's index in the block.
- * @returns the cache, creating it when this section has not been read before.
+ * Per-instance cache of section row-count measurements and a bounded LRU of
+ * drawn section rows. Pass one instance to each reader surface so independent
+ * surfaces neither share mutable state nor evict each other's drawings.
  */
-function sectionRowsCache(block: SectionSource, part: number): SectionRowsCache {
-  let parts = sectionRowsCaches.get(block)
-  if (parts === undefined) {
-    parts = new Map()
-    sectionRowsCaches.set(block, parts)
-  }
-  let cache = parts.get(part)
-  if (cache === undefined) {
-    cache = {}
-    parts.set(part, cache)
-  }
-  return cache
-}
+export class ReaderCache {
+  /** Each block's measurements, indexed by its part number. */
+  private sectionRowsCaches = new WeakMap<SectionSource, Map<number, SectionRowsCache>>()
 
-/** Remove one section's rendered rows from the shared LRU. */
-function forgetDrawn(cache: SectionRowsCache): void {
-  const drawn = cache.drawn
-  if (drawn === undefined) return
-  drawnSections.delete(drawn)
-  cachedDrawnRows -= drawn.lines.length
-  cache.drawn = undefined
-}
+  /** A bounded LRU; values contain no reference to their source block. */
+  private readonly drawnSections = new Map<DrawnSection, SectionRowsCache>()
+  private cachedDrawnRows = 0
 
-/** Retain one drawn section within both LRU limits. */
-function rememberDrawn(cache: SectionRowsCache, drawn: DrawnSection): void {
-  forgetDrawn(cache)
-  if (drawn.lines.length > MAX_CACHED_DRAWN_ROWS) return
-  cache.drawn = drawn
-  drawnSections.set(drawn, cache)
-  cachedDrawnRows += drawn.lines.length
-  while (drawnSections.size > MAX_CACHED_DRAWN_SECTIONS || cachedDrawnRows > MAX_CACHED_DRAWN_ROWS) {
-    for (const [expired, owner] of drawnSections) {
-      drawnSections.delete(expired)
-      cachedDrawnRows -= expired.lines.length
-      owner.drawn = undefined
-      break
+  /**
+   * Drop every cached section measurement and drawn row.
+   */
+  clear(): void {
+    this.sectionRowsCaches = new WeakMap()
+    this.drawnSections.clear()
+    this.cachedDrawnRows = 0
+  }
+
+  /**
+   * The cache for one section of a block.
+   * @param block - the transcript block.
+   * @param part - the section's index in the block.
+   * @returns the cache, creating it when this section has not been read before.
+   */
+  private sectionRowsCache(block: SectionSource, part: number): SectionRowsCache {
+    let parts = this.sectionRowsCaches.get(block)
+    if (parts === undefined) {
+      parts = new Map()
+      this.sectionRowsCaches.set(block, parts)
+    }
+    let cache = parts.get(part)
+    if (cache === undefined) {
+      cache = {}
+      parts.set(part, cache)
+    }
+    return cache
+  }
+
+  /**
+   * Remove one section's rendered rows from this cache's LRU.
+   * @param cache - the section cache whose drawn entry should be removed.
+   */
+  private forgetDrawn(cache: SectionRowsCache): void {
+    const drawn = cache.drawn
+    if (drawn === undefined) return
+    this.drawnSections.delete(drawn)
+    this.cachedDrawnRows -= drawn.lines.length
+    cache.drawn = undefined
+  }
+
+  /**
+   * Retain one drawn section within both LRU limits.
+   * @param cache - the section cache that owns the drawing.
+   * @param drawn - the newly rendered section entry.
+   */
+  private rememberDrawn(cache: SectionRowsCache, drawn: DrawnSection): void {
+    this.forgetDrawn(cache)
+    if (drawn.lines.length > MAX_CACHED_DRAWN_ROWS) return
+    cache.drawn = drawn
+    this.drawnSections.set(drawn, cache)
+    this.cachedDrawnRows += drawn.lines.length
+    while (this.drawnSections.size > MAX_CACHED_DRAWN_SECTIONS || this.cachedDrawnRows > MAX_CACHED_DRAWN_ROWS) {
+      for (const [expired, owner] of this.drawnSections) {
+        this.drawnSections.delete(expired)
+        this.cachedDrawnRows -= expired.lines.length
+        owner.drawn = undefined
+        break
+      }
     }
   }
-}
 
-/** Measure a section and retain only the row count needed by geometry. */
-function sectionRowCount(cursor: TranscriptCursor, blocks: readonly SectionSource[], width: number): number {
-  const found = sectionAt(cursor, blocks)
-  if (found === undefined) return 0
-  const { block, part } = found
-  const cache = sectionRowsCache(block, cursor.part)
-  const known = cache.measured
-  if (
-    known !== undefined
-    && known.width === width
-    && known.kind === part.kind
-    && sameEntries(known.rows, part.rows)
-    && sameEntries(known.code, part.code)
-    && sameEntries(known.json, part.json)
-    && known.shellOutput === part.shellOutput
-  ) return known.count
-  const lines = drawSection(block, part, width, { palette: MEASURING, held: false }, '')
-  cache.measured = {
-    width, kind: part.kind, rows: part.rows, code: part.code, json: part.json, shellOutput: part.shellOutput, count: lines.length,
+  /**
+   * Measure a section and retain only the row count needed by geometry.
+   * @param cursor - the section to measure.
+   * @param blocks - the navigable blocks.
+   * @param width - the panel's columns, gutter included.
+   * @returns the section's row count, or 0 when the transcript no longer carries it.
+   */
+  sectionRowCount(cursor: TranscriptCursor, blocks: readonly SectionSource[], width: number): number {
+    const found = sectionAt(cursor, blocks)
+    if (found === undefined) return 0
+    const { block, part } = found
+    const cache = this.sectionRowsCache(block, cursor.part)
+    const known = cache.measured
+    if (
+      known !== undefined
+      && known.width === width
+      && known.kind === part.kind
+      && sameEntries(known.rows, part.rows)
+      && sameEntries(known.code, part.code)
+      && sameEntries(known.json, part.json)
+      && known.shellOutput === part.shellOutput
+    ) return known.count
+    const lines = drawSection(block, part, width, { palette: MEASURING, held: false }, '')
+    cache.measured = {
+      width, kind: part.kind, rows: part.rows, code: part.code, json: part.json, shellOutput: part.shellOutput, count: lines.length,
+    }
+    return lines.length
   }
-  return lines.length
-}
 
-/**
- * Draw one section, reusing cached rows when its content and presentation match.
- * @param cursor - the section to draw.
- * @param blocks - the current navigable blocks.
- * @param width - the panel's columns, gutter included.
- * @param look - the palette, tint, highlighter, and held section.
- * @returns its drawn rows, or none when the transcript no longer carries it.
- */
-function sectionRows(cursor: TranscriptCursor, blocks: readonly SectionSource[], width: number, look: SectionLook): readonly string[] {
-  const found = sectionAt(cursor, blocks)
-  if (found === undefined) return []
-  const { block, part } = found
-  const header = block.blockKind === 'user' ? '' : headerRow(block, part, Math.max(1, width - visibleWidth(GUTTER)), look)
-  const cache = sectionRowsCache(block, cursor.part)
-  const known = cache.drawn
-  if (
-    known !== undefined
-    && known.width === width
-    && known.kind === part.kind
-    && known.header === header
-    && known.look.palette === look.palette
-    && known.look.tints === look.tints
-    && known.look.highlight === look.highlight
-    && known.highlightRevision === look.highlight?.revision
-    && known.look.held === look.held
-    && sameEntries(known.rows, part.rows)
-    && sameEntries(known.code, part.code)
-    && sameEntries(known.json, part.json)
-    && known.shellOutput === part.shellOutput
-  ) {
-    drawnSections.delete(known)
-    drawnSections.set(known, cache)
-    return known.lines
+  /**
+   * Draw one section, reusing cached rows when its content and presentation match.
+   * @param cursor - the section to draw.
+   * @param blocks - the current navigable blocks.
+   * @param width - the panel's columns, gutter included.
+   * @param look - the palette, tint, highlighter, and held section.
+   * @returns its drawn rows, or none when the transcript no longer carries it.
+   */
+  sectionRows(cursor: TranscriptCursor, blocks: readonly SectionSource[], width: number, look: SectionLook): readonly string[] {
+    const found = sectionAt(cursor, blocks)
+    if (found === undefined) return []
+    const { block, part } = found
+    const header = block.blockKind === 'user' ? '' : headerRow(block, part, Math.max(1, width - visibleWidth(GUTTER)), look)
+    const cache = this.sectionRowsCache(block, cursor.part)
+    const known = cache.drawn
+    if (
+      known !== undefined
+      && known.width === width
+      && known.kind === part.kind
+      && known.header === header
+      && known.look.palette === look.palette
+      && known.look.tints === look.tints
+      && known.look.highlight === look.highlight
+      && known.highlightRevision === look.highlight?.revision
+      && known.look.held === look.held
+      && sameEntries(known.rows, part.rows)
+      && sameEntries(known.code, part.code)
+      && sameEntries(known.json, part.json)
+      && known.shellOutput === part.shellOutput
+    ) {
+      this.drawnSections.delete(known)
+      this.drawnSections.set(known, cache)
+      return known.lines
+    }
+    const lines = drawSection(block, part, width, look, header)
+    this.rememberDrawn(cache, {
+      width,
+      kind: part.kind,
+      look,
+      highlightRevision: look.highlight?.revision,
+      header,
+      rows: part.rows,
+      code: part.code,
+      json: part.json,
+      shellOutput: part.shellOutput,
+      lines,
+    })
+    return lines
   }
-  const lines = drawSection(block, part, width, look, header)
-  rememberDrawn(cache, {
-    width,
-    kind: part.kind,
-    look,
-    highlightRevision: look.highlight?.revision,
-    header,
-    rows: part.rows,
-    code: part.code,
-    json: part.json,
-    shellOutput: part.shellOutput,
-    lines,
-  })
-  return lines
 }
 
 /**
@@ -836,16 +867,18 @@ function sectionRows(cursor: TranscriptCursor, blocks: readonly SectionSource[],
  * @param group - the turn the panel shows.
  * @param blocks - the navigable blocks.
  * @param width - the panel's columns.
+ * @param cache - optional cache retaining section measurements; defaults to a call-local cache.
  * @returns where each section's first row lands and how many rows the panel
  * has, a blank row between each two sections.
  */
-export function measurePane(group: TurnGroup, blocks: readonly SectionSource[], width: number): PaneMeasure {
+export function measurePane(group: TurnGroup, blocks: readonly SectionSource[], width: number, cache?: ReaderCache): PaneMeasure {
+  const activeCache = cache ?? new ReaderCache()
   const headers: number[] = []
   let total = 0
   const last = group.sections.length - 1
   for (const [index, section] of group.sections.entries()) {
     headers.push(total)
-    const count = sectionRowCount(section, blocks, width)
+    const count = activeCache.sectionRowCount(section, blocks, width)
     total += index === last || count === 0 ? count : count + 1
   }
   return { headers, total }
@@ -883,6 +916,7 @@ export function readerGeometry(width: number, rows: number, state: ReaderState, 
  * @param width - the terminal's columns.
  * @param rows - the rows the reader draws.
  * @param minColumns - columns the reader needs before it draws both panels.
+ * @param cache - optional cache retaining section measurements; defaults to a call-local cache.
  * @returns the geometry, with its panel measure filled in.
  */
 export function readerGeometryFor(
@@ -892,11 +926,12 @@ export function readerGeometryFor(
   width: number,
   rows: number,
   minColumns: number,
+  cache?: ReaderCache,
 ): ReaderGeometry {
   const layout = readerGeometry(width, rows, state, minColumns)
   const group = readerTurn(state, groups)
   if (group === undefined || layout.pane === 0) return layout
-  return { ...layout, measure: measurePane(group, blocks, layout.pane) }
+  return { ...layout, measure: measurePane(group, blocks, layout.pane, cache) }
 }
 
 /** One row of the turn list: a turn, or one section of the turn being read. */
@@ -988,6 +1023,7 @@ function targetIndex(to: MoveTarget, index: number, count: number): number {
  * @param held - the turn the geometry was measured for.
  * @param geometry - the reader's geometry.
  * @param blocks - the navigable blocks.
+ * @param cache - cache retaining section measurements.
  * @returns where each of that turn's sections starts.
  */
 function measureOf(
@@ -995,9 +1031,10 @@ function measureOf(
   held: TurnGroup | undefined,
   geometry: ReaderGeometry,
   blocks: readonly SectionSource[],
+  cache: ReaderCache,
 ): PaneMeasure {
   if (group === held) return geometry.measure
-  return geometry.pane === 0 ? EMPTY_MEASURE : measurePane(group, blocks, geometry.pane)
+  return geometry.pane === 0 ? EMPTY_MEASURE : measurePane(group, blocks, geometry.pane, cache)
 }
 
 /**
@@ -1007,6 +1044,7 @@ function measureOf(
  * @param groups - the turns the list names.
  * @param geometry - the reader's geometry.
  * @param blocks - the navigable blocks.
+ * @param cache - cache retaining section measurements.
  * @returns the state on that section.
  */
 function readSection(
@@ -1015,12 +1053,13 @@ function readSection(
   groups: readonly TurnGroup[],
   geometry: ReaderGeometry,
   blocks: readonly SectionSource[],
+  cache: ReaderCache,
 ): ReaderState {
   const held = readerTurn(state, groups)
   const next = groups[turnIndexOf(cursor, groups)]
   /* v8 ignore next -- every cursor the list steps to comes from a listed turn */
   if (next === undefined) return state
-  const measure = measureOf(next, held, geometry, blocks)
+  const measure = measureOf(next, held, geometry, blocks, cache)
   const index = next.sections.findIndex(section => sameSection(section, cursor))
   /* v8 ignore next -- the cursor came from this turn's own sections, so the measure has its row */
   const header = measure.headers[index] ?? 0
@@ -1099,6 +1138,7 @@ export function readerClosesOnEscape(state: ReaderState): boolean {
  * @param blocks - the navigable blocks, for the panel rows of a turn the
  * geometry was not measured for, which is what the list crossing a turn
  * boundary lands on.
+ * @param cache - optional cache retaining section measurements; defaults to a call-local cache.
  * @returns the state after the press; the state itself when nothing moves.
  */
 export function reduceReader(
@@ -1107,13 +1147,14 @@ export function reduceReader(
   groups: readonly TurnGroup[],
   geometry: ReaderGeometry,
   blocks: readonly SectionSource[],
+  cache?: ReaderCache,
 ): ReaderState {
   switch (intent.kind) {
     case 'section': {
       const sections = allSections(groups)
       const at = sections.findIndex(section => sameSection(section, state.cursor))
       const cursor = sections[targetIndex(intent.to, Math.max(0, at), sections.length)]
-      return cursor === undefined ? state : readSection(state, cursor, groups, geometry, blocks)
+      return cursor === undefined ? state : readSection(state, cursor, groups, geometry, blocks, cache ?? new ReaderCache())
     }
     case 'turn':
       return groups.length === 0
@@ -1279,6 +1320,7 @@ function listColumn(rows: readonly OutlineRow[], blocks: readonly SectionSource[
  * @param state - where the reader is: the section it holds and the first visible row.
  * @param render - the palette, the bands, and the reveal.
  * @param geometry - the panel's columns and rows, and where each section starts.
+ * @param cache - cache retaining drawn section rows.
  * @returns at most `geometry.body` rows, from the first visible one.
  */
 function paneColumn(
@@ -1287,6 +1329,7 @@ function paneColumn(
   state: ReaderState,
   render: ReaderRender,
   geometry: ReaderGeometry,
+  cache: ReaderCache,
 ): string[] {
   const { palette, tints, reveal, highlight } = render
   const { headers, total } = geometry.measure
@@ -1299,7 +1342,7 @@ function paneColumn(
     if (end <= top) continue
     if (start >= bottom) break
     const held = sameSection(section, state.cursor)
-    const drawn = sectionRows(section, blocks, geometry.pane, { palette, tints, highlight, held })
+    const drawn = cache.sectionRows(section, blocks, geometry.pane, { palette, tints, highlight, held })
     const spaced = index === group.sections.length - 1 || drawn.length === 0 ? drawn : [...drawn, '']
     const shown = spaced.slice(Math.max(0, top - start), bottom - start)
     const covered = reveal !== undefined && (reveal.section === undefined || sameSection(section, reveal.section))
@@ -1390,6 +1433,7 @@ function readout(state: ReaderState, groups: readonly TurnGroup[], geometry: Rea
  * total, and the bands and reveal the turn panel is drawn with.
  * @param measured - the geometry {@link readerGeometryFor} already returned
  * for this state, groups, and render; measured afresh when omitted.
+ * @param cache - optional cache retaining section measurements and drawn rows; defaults to a call-local cache.
  * @returns exactly `render.rows` lines, none wider than `render.width`.
  */
 export function readerRows(
@@ -1397,10 +1441,12 @@ export function readerRows(
   groups: readonly TurnGroup[],
   render: ReaderRender,
   measured?: ReaderGeometry,
+  cache?: ReaderCache,
 ): string[] {
   const { palette, blocks, width, totalTurns } = render
   const rows = Math.max(1, render.rows)
-  const geometry = measured ?? readerGeometryFor(state, groups, blocks, width, rows, render.minColumns)
+  const activeCache = cache ?? new ReaderCache()
+  const geometry = measured ?? readerGeometryFor(state, groups, blocks, width, rows, render.minColumns, activeCache)
   if (geometry.tiny) {
     const lines = Array.from({ length: rows }, () => '')
     lines[0] = truncateToWidth(palette.dim(TOO_SMALL), Math.max(1, width), ELLIPSIS)
@@ -1426,7 +1472,7 @@ export function readerRows(
   if (geometry.pane > 0) {
     columns.push({
       width: geometry.pane,
-      rows: group === undefined ? [] : paneColumn(group, blocks, state, render, geometry),
+      rows: group === undefined ? [] : paneColumn(group, blocks, state, render, geometry, activeCache),
     })
   }
   const body: string[] = []

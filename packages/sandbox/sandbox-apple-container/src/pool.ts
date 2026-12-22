@@ -14,7 +14,7 @@
 
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
-import { mkdir, readdir, rm } from 'node:fs/promises'
+import { lstat, mkdir, readdir, rm, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { canonicalPath } from '@deepseek-ai/dsh-sandbox'
 import type { ConfinedSandboxMode, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -28,6 +28,9 @@ export const PID_LABEL = 'dsh.pid'
 
 /** Owned container names: a workspace-and-mode hash and the owning process id. */
 const CONTAINER_NAME = /^dsh-[0-9a-f]{12}-(\d+)$/u
+
+/** Per-invocation exec-shim env directories: `dsh-container-env-<pid>-<random>`. */
+const ENV_DIR_NAME = /^dsh-container-env-([1-9]\d*)-.+$/u
 
 /** One owned container. */
 export interface PoolEntry {
@@ -57,6 +60,25 @@ export interface PoolOptions {
   hidden: HiddenFileScan
   /** Canonical host directory holding one run directory per owned container, named after it. */
   runRoot: string
+  /** Host directory holding `dsh-container-env-<pid>-*` env directories; omitted skips env-directory sweeping. */
+  envRoot?: string
+}
+
+/** Remove an orphaned env directory without following a symlink into its target. */
+async function removeOrphanEnvDir(path: string): Promise<void> {
+  try {
+    const stat = await lstat(path)
+    if (stat.isSymbolicLink()) {
+      await unlink(path)
+      return
+    }
+    if (!stat.isDirectory()) return
+    await rm(path, { recursive: true, force: true })
+  } catch (error: unknown) {
+    // ENOENT: another sweeper or exiting process already removed it.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
 }
 
 /** Whether `path` is an existing directory. */
@@ -124,13 +146,19 @@ export class ContainerPool {
   }
 
   /**
-   * Delete containers and run directories left by DSH processes that no longer exist.
+   * Delete containers, run directories, and tagged shim env directories left by processes that no longer exist.
+   * Untagged legacy `dsh-container-env-*` directories without a parseable PID are preserved.
    * @param isAlive - whether a process id names a live process.
    */
   async sweep(isAlive: (pid: number) => boolean): Promise<void> {
     const stale = (pid: number): boolean => Number.isSafeInteger(pid) && pid > 0 && pid !== this.options.pid && !isAlive(pid)
     const containers = (await this.runtime.list()).filter(container => stale(Number(container.labels[PID_LABEL])))
     await Promise.all(containers.map(container => this.runtime.remove(container.id)))
+    await this.sweepRunDirs(stale)
+    if (this.options.envRoot !== undefined) await this.sweepEnvDirs(this.options.envRoot, stale)
+  }
+
+  private async sweepRunDirs(stale: (pid: number) => boolean): Promise<void> {
     let runDirs: string[]
     try {
       runDirs = await readdir(this.options.runRoot)
@@ -141,6 +169,19 @@ export class ContainerPool {
     }
     const orphaned = runDirs.filter(name => stale(Number(CONTAINER_NAME.exec(name)?.[1])))
     await Promise.all(orphaned.map(name => rm(join(this.options.runRoot, name), { recursive: true, force: true })))
+  }
+
+  private async sweepEnvDirs(envRoot: string, stale: (pid: number) => boolean): Promise<void> {
+    let entries: string[]
+    try {
+      entries = await readdir(envRoot)
+    } catch (error: unknown) {
+      // ENOENT: the env root does not exist on this host.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+    const orphaned = entries.filter(name => stale(Number(ENV_DIR_NAME.exec(name)?.[1])))
+    await Promise.all(orphaned.map(name => removeOrphanEnvDir(join(envRoot, name))))
   }
 
   /** Delete every owned container and its run directory, after any in-flight start settles. */
