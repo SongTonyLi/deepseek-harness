@@ -7,11 +7,16 @@
  * `setsid` process it started, whose exit closes `container exec` while the
  * group keeps running. The shim therefore records the guest process-group id
  * and signals that group itself, keeping the record until every group signal
- * has run. The guest wrapper writes a process-group-id file
- * into a host directory mounted at {@link GUEST_RUN_DIR} before the command
- * starts, so the shim tells a runtime failure (exit {@link SHIM_FAILURE_EXIT}
- * with a {@link SHIM_FAILURE_PREFIX} line) from a command that ran and failed
- * by checking that file on the host, without another `container exec`.
+ * and post-signal exit probe has run. The guest wrapper writes a
+ * process-group-id file and a start sentinel into a host directory mounted at
+ * {@link GUEST_RUN_DIR} before the command starts, removing the pid file in an
+ * `EXIT` trap while preserving the sentinel until the shim finishes. The shim
+ * tells a runtime failure (exit {@link SHIM_FAILURE_EXIT} with a
+ * {@link SHIM_FAILURE_PREFIX} line) from a command that ran and failed by
+ * checking that sentinel on the host, without another `container exec`.
+ * If `exec-shim` itself receives POSIX `SIGKILL`, in-process teardown cannot
+ * run, so `ContainerPool.sweep()` reclaims orphaned env directories left by
+ * dead shim PIDs.
  * @module @deepseek-ai/dsh-sandbox-apple-container/shim
  */
 
@@ -28,6 +33,21 @@ export const SHIM_FAILURE_PREFIX = 'dsh-container-exec: '
 
 /** Guest path of each container's run directory, a writable bind mount of a host directory. */
 export const GUEST_RUN_DIR = '/run/dsh'
+
+/** Exit status returned by {@link probeArgs} while the guest process group is still alive. */
+export const PROBE_ALIVE_EXIT = 75
+
+/** Delay between host-side pidfile checks when a signal arrives before the command records its group id. */
+const PID_POLL_INTERVAL_MS = 25
+
+/** Maximum host-side pidfile checks before giving up on delivering an early signal. */
+export const PID_WAIT_MAX_ATTEMPTS = 200
+
+/** Delay between guest process-group liveness probes after forwarding a signal. */
+const EXIT_PROBE_INTERVAL_MS = 50
+
+/** Maximum guest process-group liveness probes before returning the forwarded signal status. */
+export const EXIT_PROBE_MAX_ATTEMPTS = 20
 
 /** The decoded shim invocation. */
 export interface ShimArgs {
@@ -103,16 +123,34 @@ function pidFileName(token: string): string {
   return `${token}.pid`
 }
 
+/** File name of one run's start sentinel in the run directory. */
+function startedFileName(token: string): string {
+  return `${token}.started`
+}
+
+/** Quote a value as a single POSIX shell word. */
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`
+}
+
+/** POSIX shell snippet that loads `pid` from `pidFile` only when it is a positive decimal integer. */
+function readValidPid(pidFile: string): string {
+  return `pidfile=${shellQuote(pidFile)}; [ -f "$pidfile" ] && pid=$(cat "$pidfile" 2>/dev/null) || exit 0; case "$pid" in ''|0*|*[!0-9]*) exit 0 ;; esac`
+}
+
 /**
- * The guest `sh -c` wrapper: records its process-group id, which doubles as
- * the start sentinel, then runs the argv and exits with its status. When the
- * file cannot be written, the argv never runs and the wrapper exits
+ * The guest `sh -c` wrapper: atomically records its process-group id and
+ * creates a start sentinel, removes the pid file in an `EXIT` trap while
+ * preserving the command's exit status, and runs the argv. When either file
+ * cannot be written, the argv never runs and the wrapper exits
  * {@link SHIM_FAILURE_EXIT}.
  * @param token - the run's unique token.
  * @returns the script text.
  */
 export function wrapperScript(token: string): string {
-  return `echo $$ > ${GUEST_RUN_DIR}/${pidFileName(token)} || exit ${SHIM_FAILURE_EXIT}; "$@"`
+  const pidFile = shellQuote(`${GUEST_RUN_DIR}/${pidFileName(token)}`)
+  const startedFile = shellQuote(`${GUEST_RUN_DIR}/${startedFileName(token)}`)
+  return `pidfile=${pidFile}; started=${startedFile}; echo $$ > "$pidfile.tmp" && mv -f "$pidfile.tmp" "$pidfile" && : > "$started" || { rm -f "$pidfile.tmp" "$pidfile" "$started"; exit ${SHIM_FAILURE_EXIT}; }; trap 'rc=$?; rm -f "$pidfile"; exit $rc' EXIT; "$@"`
 }
 
 /**
@@ -129,14 +167,29 @@ export function execArgs(args: ShimArgs, run: { cwd: string; envFile: string; tt
 }
 
 /**
- * The `container exec` arguments that deliver `signal` to the run's guest process group.
+ * The `container exec` arguments that deliver `signal` to the run's guest
+ * process group when its pid file exists and holds a positive integer.
  * @param container - the container name.
  * @param token - the run's token.
  * @param signal - the host signal to deliver.
  * @returns the arguments after the `container` executable.
  */
 export function killArgs(container: string, token: string, signal: NodeJS.Signals): string[] {
-  return ['exec', container, 'sh', '-c', `kill -${signal.slice(3)} -$(cat ${GUEST_RUN_DIR}/${pidFileName(token)}) 2>/dev/null; true`]
+  const read = readValidPid(`${GUEST_RUN_DIR}/${pidFileName(token)}`)
+  return ['exec', container, 'sh', '-c', `${read}; kill -${signal.slice(3)} -"$pid" 2>/dev/null; true`]
+}
+
+/**
+ * The `container exec` arguments that exit {@link PROBE_ALIVE_EXIT} while the
+ * run's guest process group still responds to `kill -0`, and `0` once the pid
+ * file is absent, invalid, or the group is gone.
+ * @param container - the container name.
+ * @param token - the run's token.
+ * @returns the arguments after the `container` executable.
+ */
+export function probeArgs(container: string, token: string): string[] {
+  const read = readValidPid(`${GUEST_RUN_DIR}/${pidFileName(token)}`)
+  return ['exec', container, 'sh', '-c', `${read}; kill -0 -"$pid" 2>/dev/null && exit ${PROBE_ALIVE_EXIT}; exit 0`]
 }
 
 /** The child-process events the shim consumes. */
@@ -161,6 +214,10 @@ export interface ShimDeps {
   run(executable: string, args: readonly string[]): Promise<number>
   /** Remove a host file and return whether it existed. */
   consumeFile(path: string): boolean
+  /** Whether a host file currently exists. */
+  hasFile(path: string): boolean
+  /** Wait for `ms` milliseconds, resolving early when `signal` aborts. */
+  wait(ms: number, signal: AbortSignal): Promise<void>
   /** Write a private environment file and return its path. */
   writeEnvFile(text: string): string
   /** Remove the environment file. */
@@ -186,22 +243,71 @@ function signalExit(signal: NodeJS.Signals): number {
  */
 export async function runShim(args: ShimArgs, deps: ShimDeps): Promise<number> {
   const envFile = deps.writeEnvFile(envFileText(deps.env, args.denylist))
+  const pidPath = join(args.runDir, pidFileName(deps.token))
+  const startedPath = join(args.runDir, startedFileName(deps.token))
+  const childClosed = new AbortController()
+  const probeAbort = new AbortController()
   let forwarded: NodeJS.Signals | undefined
+  let delivered = false
   const kills: Promise<number>[] = []
+  let drainedKills = 0
+
+  async function deliverSignal(signal: NodeJS.Signals): Promise<number> {
+    if (!deps.hasFile(pidPath)) {
+      for (let attempt = 0; attempt < PID_WAIT_MAX_ATTEMPTS && !childClosed.signal.aborted; attempt += 1) {
+        await deps.wait(PID_POLL_INTERVAL_MS, childClosed.signal)
+        if (deps.hasFile(pidPath)) break
+      }
+      if (!deps.hasFile(pidPath)) return 0
+    }
+    delivered = true
+    return deps.run(args.executable, killArgs(args.container, deps.token, signal))
+  }
+
+  async function drainKills(): Promise<void> {
+    // Re-check length after each await because signals can arrive while waiting.
+    while (drainedKills < kills.length) {
+      await kills[drainedKills]
+      drainedKills += 1
+    }
+  }
+
+  async function waitForGroupExit(): Promise<void> {
+    if (!delivered || !deps.hasFile(pidPath)) return
+    for (let attempt = 0; attempt < EXIT_PROBE_MAX_ATTEMPTS; attempt += 1) {
+      const status = await deps.run(args.executable, probeArgs(args.container, deps.token))
+      if (status !== PROBE_ALIVE_EXIT) return
+      if (attempt + 1 >= EXIT_PROBE_MAX_ATTEMPTS) return
+      await deps.wait(EXIT_PROBE_INTERVAL_MS, probeAbort.signal)
+      if (!deps.hasFile(pidPath)) return
+    }
+  }
+
   const unsubscribe = deps.onSignal((signal) => {
     forwarded ??= signal
-    kills.push(deps.run(args.executable, killArgs(args.container, deps.token, signal)))
+    kills.push(deliverSignal(signal))
   })
   try {
     const child = deps.spawn(args.executable, execArgs(args, { cwd: deps.cwd, envFile, tty: deps.tty, token: deps.token }))
     const exit = await new Promise<number>((resolve, reject) => {
-      child.once('error', reject)
-      child.once('close', (code, signal) => { resolve(code ?? signalExit(signal as NodeJS.Signals)) })
+      child.once('error', (error) => {
+        childClosed.abort()
+        reject(error)
+      })
+      child.once('close', (code, signal) => {
+        childClosed.abort()
+        resolve(code ?? signalExit(signal as NodeJS.Signals))
+      })
     })
-    // Each group signal reads the process-group file in the guest, so it stays until they have run,
-    // including signals that arrive during this wait.
-    for (const kill of kills) await kill
-    const started = deps.consumeFile(join(args.runDir, pidFileName(deps.token)))
+    // Keep the guest pid file until every signal command and post-signal exit probe completes,
+    // including signals that arrive while waiting.
+    if (forwarded !== undefined) {
+      await drainKills()
+      await waitForGroupExit()
+      await drainKills()
+    }
+    const pidCleared = deps.consumeFile(pidPath)
+    const started = deps.consumeFile(startedPath) || pidCleared
     if (forwarded !== undefined) return signalExit(forwarded)
     if (exit === 0 || started) return exit
     deps.stderr(`${SHIM_FAILURE_PREFIX}the container runtime failed before the command started (container exec exited ${exit})\n`)
@@ -211,6 +317,8 @@ export async function runShim(args: ShimArgs, deps: ShimDeps): Promise<number> {
     deps.stderr(`${SHIM_FAILURE_PREFIX}${(error as Error).message}\n`)
     return SHIM_FAILURE_EXIT
   } finally {
+    childClosed.abort()
+    probeAbort.abort()
     unsubscribe()
     deps.removeEnvFile(envFile)
   }

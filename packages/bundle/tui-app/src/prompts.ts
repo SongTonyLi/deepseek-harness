@@ -576,13 +576,22 @@ function settledTurn(): undefined {
   return undefined
 }
 
+/** One queued or active prompt's withdrawal and abort-listener cleanup hooks. */
+interface PendingModal {
+  withdraw(): void
+  dispose(): void
+}
+
 /**
  * Serialize prompts: one is visible and focused at a time, later ones wait
- * their turn, and an abort signal withdraws a waiting or visible prompt.
+ * their turn, an abort signal withdraws a waiting or visible prompt, and
+ * `close()` withdraws current and future prompts without mounting waiting ones.
  */
 export class ModalQueue {
   private chain: Promise<unknown> = Promise.resolve()
-  private active: ModalPrompt<unknown> | undefined
+  private active: PendingModal | undefined
+  private readonly waiting = new Set<PendingModal>()
+  private closed = false
 
   constructor(private readonly host: ModalHost) {}
 
@@ -601,18 +610,47 @@ export class ModalQueue {
    * @returns the prompt's settled value.
    */
   run<T>(prompt: ModalPrompt<T>, signal?: AbortSignal): Promise<T> {
-    const onAbort = (): void => { prompt.withdraw() }
-    signal?.addEventListener('abort', onAbort, { once: true })
+    if (this.closed) {
+      prompt.withdraw()
+      return prompt.settled
+    }
+    let withdrawn = false
+    let disposed = signal === undefined || signal.aborted
+    const withdraw = (): void => {
+      if (withdrawn) return
+      withdrawn = true
+      prompt.withdraw()
+    }
+    const dispose = (): void => {
+      if (disposed) return
+      disposed = true
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const entry: PendingModal = { withdraw, dispose }
+    const onAbort = (): void => {
+      disposed = true
+      this.waiting.delete(entry)
+      withdraw()
+    }
+    if (signal !== undefined && !signal.aborted) {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    this.waiting.add(entry)
     const turn = this.chain.then(async () => {
-      if (signal?.aborted === true) prompt.withdraw()
-      this.active = prompt
+      this.waiting.delete(entry)
+      if (this.closed || signal?.aborted === true) {
+        dispose()
+        withdraw()
+        return prompt.settled
+      }
+      this.active = entry
       this.host.slot.addChild(prompt)
       this.host.tui.setFocus(prompt)
       this.host.tui.requestRender()
       try {
         return await prompt.settled
       } finally {
-        signal?.removeEventListener('abort', onAbort)
+        dispose()
         this.host.slot.removeChild(prompt)
         this.active = undefined
         this.host.tui.setFocus(this.host.focusAfter)
@@ -626,5 +664,24 @@ export class ModalQueue {
   /** Withdraw the visible prompt, if any. */
   withdrawActive(): void {
     this.active?.withdraw()
+  }
+
+  /**
+   * Close the queue: withdraw the visible prompt and every waiting prompt
+   * immediately, remove their abort listeners, and withdraw future prompts
+   * without mounting them. Calling `close()` more than once is a no-op.
+   */
+  close(): void {
+    if (this.closed) return
+    this.closed = true
+    const active = this.active
+    const waiting = [...this.waiting]
+    this.waiting.clear()
+    active?.dispose()
+    active?.withdraw()
+    for (const entry of waiting) {
+      entry.dispose()
+      entry.withdraw()
+    }
   }
 }

@@ -9,7 +9,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import type { Context, Volatile } from '@deepseek-ai/cordis'
+import { FiberState, type Context, type Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
@@ -541,109 +541,162 @@ function fail(host: TuiHost, error: unknown): void {
   host.exit(1)
 }
 
+/** Dispose a session opened during startup without masking fiber unload behind a failing exit. */
+async function disposeStartupHandle(ctx: Context, handle: BoundSession): Promise<void> {
+  try {
+    await handle.dispose()
+  } catch (error: unknown) {
+    ctx.logger.warn(`tui-app: disposing startup session failed: ${describeFailure(error)}`)
+  }
+}
+
 /**
  * Create or resume the first Agent, start the terminal application over the
  * session host, and request process exit when the user quits.
  * @param ctx - plugin context carrying the Agent, default model, Session, and launcher services.
  * @param config - the validated invocation and tunables.
  * @param host - process-facing effects.
+ * @returns cleanup that removes the `SIGHUP` handler and stops the application to quiescence, or a no-op when startup aborts on unload.
  */
-async function run(ctx: Context, config: Config, host: TuiHost): Promise<void> {
+async function run(ctx: Context, config: Config, host: TuiHost): Promise<() => Promise<void>> {
   // Loader siblings mount concurrently. Await the complete application before
   // creating an Agent so its scoped tools and adapters are not half-composed.
   await ctx.get('loader')?.await()
   const core = coreServices(ctx)
   // Early process shutdown can dispose the tree while settlement is pending.
-  if (core === undefined) return
+  // Before the first Agent opens, a child plugin fiber may still be LOADING.
+  const startupLive = ctx.fiber.uid !== null
+    && (ctx.fiber.state === FiberState.ACTIVE || ctx.fiber.state === FiberState.LOADING)
+  if (!startupLive || core === undefined) return () => Promise.resolve()
   const cwd = process.cwd()
   const sessions = sessionHost(ctx, core, cwd, config)
   const initial = config.resume === undefined
     ? await sessions.create()
     : await sessions.resume(brandString<SessionId>(config.resume))
+  if (ctx.fiber.state !== FiberState.ACTIVE || coreServices(ctx) === undefined) {
+    await disposeStartupHandle(ctx, initial)
+    return () => Promise.resolve()
+  }
   const openUrl = config.openBrowser
     && host.canOpenUrl()
     && !launchedThroughSsh(launchEnvironmentOf(ctx))
     ? (url: string): Promise<void> => host.openUrl(url)
     : undefined
 
-  const app = new TuiApp({
-    ctx,
-    host: sessions,
-    initial,
-    terminal: host.createTerminal(),
-    palette: createPalette(host.color, config.mouse, host.depth, config.theme.get()),
-    saveTheme: async (selection) => {
-      await setSetting(ctx, ctx.fiber.entry?.options.id ?? name, 'theme', JSON.stringify(selection))
-    },
-    toolPreviewLines: config.toolPreviewLines,
-    contextPreviewLines: config.contextPreviewLines,
-    focusPreviewLines: config.focusPreviewLines,
-    readerMinColumns: config.readerMinColumns,
-    codeHighlight: config.codeHighlight,
-    toastMs: config.toastMs,
-    liveRefreshMs: config.liveRefreshMs,
-    fadeSteps: config.streamFadeSteps,
-    fadeStepMs: config.streamFadeStepMs,
-    streamPaceFrames: config.streamPaceFrames,
-    toolRevealFrames: config.toolRevealFrames,
-    spinnerMs: config.spinnerMs,
-    reducedMotion: config.reducedMotion,
-    env: process.env,
-    now: () => Date.now(),
-    tick: (callback, delayMs) => {
-      const dispose = ctx.effect(() => {
-        const timer = setInterval(callback, delayMs)
-        // A redraw timer must not hold the process open once the user quits.
-        timer.unref()
-        return () => { clearInterval(timer) }
-      }, 'tui-app: repeating redraw')
-      return () => void dispose()
-    },
-    cwd,
-    ...openUrl === undefined ? {} : { openUrl },
-    releaseInput: () => { host.releaseInput() },
-    onQuit: (bound, request) => {
-      void (async () => {
-        const { agent } = bound
-        // Registered as an effect so the listener cannot outlive the plugin. It resolves the force
-        // signal with the census taken right here: the launcher's own SIGINT handler runs on the
-        // same signal and begins disposing the composition, after which nothing can be counted.
-        const interrupts: PromiseWithResolvers<QuitWork> = Promise.withResolvers()
-        const stopListening = ctx.effect(
-          () => host.onSignal('SIGINT', () => { interrupts.resolve(safeWork(() => app.liveWork())) }),
-          'tui-app: quit interrupt',
-        )
-        let outcome: ReturnType<typeof quitOutcome>
+  let started: TuiApp | undefined
+  let removeSighup: (() => void) | undefined
+  try {
+    const app = new TuiApp({
+      ctx,
+      host: sessions,
+      initial,
+      terminal: host.createTerminal(),
+      palette: createPalette(host.color, config.mouse, host.depth, config.theme.get()),
+      saveTheme: async (selection) => {
+        await setSetting(ctx, ctx.fiber.entry?.options.id ?? name, 'theme', JSON.stringify(selection))
+      },
+      toolPreviewLines: config.toolPreviewLines,
+      contextPreviewLines: config.contextPreviewLines,
+      focusPreviewLines: config.focusPreviewLines,
+      readerMinColumns: config.readerMinColumns,
+      codeHighlight: config.codeHighlight,
+      toastMs: config.toastMs,
+      liveRefreshMs: config.liveRefreshMs,
+      fadeSteps: config.streamFadeSteps,
+      fadeStepMs: config.streamFadeStepMs,
+      streamPaceFrames: config.streamPaceFrames,
+      toolRevealFrames: config.toolRevealFrames,
+      spinnerMs: config.spinnerMs,
+      reducedMotion: config.reducedMotion,
+      env: process.env,
+      now: () => Date.now(),
+      tick: (callback, delayMs) => {
+        if (ctx.fiber.state !== FiberState.ACTIVE) return () => {}
+        const dispose = ctx.effect(() => {
+          const timer = setInterval(() => {
+            if (ctx.fiber.state !== FiberState.ACTIVE) return
+            callback()
+          }, delayMs)
+          // A redraw timer must not hold the process open once the user quits.
+          timer.unref()
+          return () => { clearInterval(timer) }
+        }, 'tui-app: repeating redraw')
+        return () => void dispose()
+      },
+      cwd,
+      ...openUrl === undefined ? {} : { openUrl },
+      releaseInput: () => { host.releaseInput() },
+      onQuit: (bound, request) => {
+        void (async () => {
+          const { agent } = bound
+          // Registered as an effect so the listener cannot outlive the plugin. It resolves the force
+          // signal with the census taken right here: the launcher's own SIGINT handler runs on the
+          // same signal and begins disposing the composition, after which nothing can be counted.
+          const interrupts: PromiseWithResolvers<QuitWork> = Promise.withResolvers()
+          const stopListening = ctx.fiber.state === FiberState.ACTIVE
+            ? ctx.effect(
+              () => host.onSignal('SIGINT', () => { interrupts.resolve(safeWork(() => app.liveWork())) }),
+              'tui-app: quit interrupt',
+            )
+            : undefined
+          let outcome: ReturnType<typeof quitOutcome>
+          try {
+            const report = await runQuit({
+              bound: {
+                agent,
+                dispose: async () => {
+                  const errors = [...await app.disposeViews()]
+                  try {
+                    await app.disposeSession(bound)
+                  } catch (error: unknown) {
+                    errors.push(error)
+                  }
+                  if (errors.length === 1) throw errors[0]
+                  if (errors.length > 1) throw new Error(errors.map(describeFailure).join('; '))
+                },
+              },
+              work: () => app.liveWork(),
+              // The result only says whether a durability listener took part; the hint is printed either way.
+              flush: async () => { await core.sessions.flush(agent.session) },
+              say: (line) => { host.stderr.write(`${line}\n`) },
+              graceMs: config.quitGraceMs,
+              noticeMs: QUIT_NOTICE_MS,
+              forced: interrupts.promise,
+            }, request.work)
+            outcome = quitOutcome(report, { sessionId: agent.session.id, graceMs: config.quitGraceMs, cause: request.cause })
+          } finally {
+            void stopListening?.()
+          }
+          for (const line of outcome.lines) host.stderr.write(`${line}\n`)
+          host.exit(outcome.code)
+        })().catch((error: unknown) => { fail(host, error) })
+      },
+    })
+    started = app
+    app.start(config.prompt)
+    // Re-read fiber state after `app.start()` because startup callbacks can unload the fiber synchronously.
+    const fiberStateAfterStart = (): FiberState => ctx.fiber.state
+    if (fiberStateAfterStart() === FiberState.ACTIVE) {
+      // The terminal closing is a quit the user did not type: same sequence, no terminal to draw on.
+      removeSighup = host.onSignal('SIGHUP', () => {
+        host.swallowStreamErrors()
         try {
-          const report = await runQuit({
-            bound,
-            work: () => app.liveWork(),
-            // The result only says whether a durability listener took part; the hint is printed either way.
-            flush: async () => { await core.sessions.flush(agent.session) },
-            say: (line) => { host.stderr.write(`${line}\n`) },
-            graceMs: config.quitGraceMs,
-            noticeMs: QUIT_NOTICE_MS,
-            forced: interrupts.promise,
-          }, request.work)
-          outcome = quitOutcome(report, { sessionId: agent.session.id, graceMs: config.quitGraceMs, cause: request.cause })
-        } finally {
-          void stopListening()
+          app.hangup()
+        } catch (error) {
+          fail(host, error)
         }
-        for (const line of outcome.lines) host.stderr.write(`${line}\n`)
-        host.exit(outcome.code)
-      })().catch((error: unknown) => { fail(host, error) })
-    },
-  })
-  app.start(config.prompt)
-  // The terminal closing is a quit the user did not type: same sequence, no terminal to draw on.
-  ctx.effect(() => host.onSignal('SIGHUP', () => {
-    host.swallowStreamErrors()
-    try {
-      app.hangup()
-    } catch (error) {
-      fail(host, error)
+      })
     }
-  }), 'tui-app: terminal hangup')
+    return async () => {
+      removeSighup?.()
+      await app.dispose()
+    }
+  } catch (error: unknown) {
+    removeSighup?.()
+    if (started !== undefined) await started.dispose()
+    else await disposeStartupHandle(ctx, initial)
+    throw error
+  }
 }
 
 /**
@@ -671,5 +724,9 @@ export function apply(ctx: Context, config: Config): void {
     exit,
   }
   installSubagentNarration(ctx)
-  void run(ctx, config, host).catch((error: unknown) => { fail(host, error) })
+  ctx.effect(() => run(ctx, config, host).catch((error: unknown) => {
+    if (ctx.fiber.state === FiberState.ACTIVE || ctx.fiber.state === FiberState.LOADING) fail(host, error)
+    else ctx.logger.warn(`tui-app: startup failed during unload: ${describeFailure(error)}`)
+    return () => Promise.resolve()
+  }), 'tui-app: runtime')
 }

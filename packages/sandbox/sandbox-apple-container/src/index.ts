@@ -213,6 +213,7 @@ export class AppleContainerSandboxProvider extends LocalSandboxProvider {
       readOnlyMounts: this.readOnlyMounts,
       hidden: { names: this.hiddenFiles, maxDepth: config.hiddenFilesMaxDepth as number, skipDirs: config.hiddenFilesSkipDirs as string[] },
       runRoot: join(canonicalPath(tmpdir()), 'dsh-container-run'),
+      envRoot: tmpdir(),
     })
 
     ctx.effect(() => () => this.pool.dispose())

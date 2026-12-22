@@ -35,7 +35,7 @@ import {
   type RgbColor,
   type Terminal,
 } from '@earendil-works/pi-tui'
-import type { Context } from '@deepseek-ai/cordis'
+import { FiberState, type Context } from '@deepseek-ai/cordis'
 import type { Agent, AssistantStreamFrame, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { AuthorizationDeclinedError, type AuthorizationPrompt } from '@deepseek-ai/dsh-authorization'
 import { formatFileMention } from '@deepseek-ai/dsh-file-reference'
@@ -218,7 +218,7 @@ import {
   type ActivitySubagentState,
 } from './activity-board.ts'
 import { queuePanelRows, renderQueuePanel, type QueuePanelRow } from './queue-panel.ts'
-import { READER_HINTS } from './reader.ts'
+import { READER_HINTS, ReaderCache } from './reader.ts'
 import { keyAt, paintKeys } from './key-chips.ts'
 import { PointerTerminal, type Cell } from './pointer.ts'
 import { ReaderPane, type ReaderExit } from './reader-screen.ts'
@@ -995,6 +995,8 @@ export class TuiApp {
   private panelLift: MotionLevel = 0
   /** The reader on the alternate screen right now, while one is open. */
   private reader: { pane: ReaderPane } | undefined
+  /** Instance-owned measurement and drawn-row cache for the reader. */
+  private readonly readerCache = new ReaderCache()
   /** The full-screen page on the alternate screen, while one is open. */
   private screenPage: ScreenPage | undefined
   /**
@@ -1082,11 +1084,15 @@ export class TuiApp {
   private readonly pendingToolNames = new Map<ToolCallId, string>()
   private stopped = false
   /**
-   * The root session handed to the host on quit. The quit releases the views
-   * that named the root, and the census the host keeps reading while the stop
-   * runs still counts under this one.
+   * The root session handed to the host on quit or fiber unload. The quit
+   * releases the views that named the root, and the census the host keeps
+   * reading while the stop runs still counts under this one.
    */
   private quitRoot: BoundSession | undefined
+  /** Settled disposal of held subagent/aside views, once quit or fiber unload began releasing them. */
+  private viewDisposal: Promise<readonly unknown[]> | undefined
+  /** Memoized disposal per session binding so quit and fiber unload never dispose a root twice. */
+  private readonly sessionDisposals = new Map<BoundSession, Promise<void>>()
 
   constructor(private readonly deps: TuiAppDeps) {
     const palette = deps.palette
@@ -1103,6 +1109,7 @@ export class TuiApp {
       // told to build them again: the fence that drew plain is the one the
       // grammar just arrived for.
       changed: () => {
+        if (this.stopped) return
         this.chat.invalidate()
         this.tui.requestRender()
       },
@@ -1366,6 +1373,53 @@ export class TuiApp {
   }
 
   /**
+   * Stop the terminal without requesting process exit, then await held
+   * subagent/aside views and the active root handle to quiescence. Idempotent
+   * when {@link TuiApp.stop}, {@link TuiApp.hangup}, or a previous call
+   * already started teardown.
+   */
+  async dispose(): Promise<void> {
+    const alreadyStopped = this.stopped
+    const root = alreadyStopped ? this.claimSessions(true).root : this.teardown(true, true).root
+    const viewErrors = await this.disposeViews()
+    if (!alreadyStopped) {
+      for (const error of viewErrors) {
+        this.deps.ctx.logger.warn(`tui-app: releasing a subagent view failed: ${describeFailure(error)}`)
+      }
+    }
+    await this.disposeSession(root)
+  }
+
+  /**
+   * Wait for held subagent/aside view disposals started by quit or
+   * {@link TuiApp.dispose}. Resolves with every contained failure so one
+   * broken view neither skips the rest nor rejects the caller.
+   * @returns failures raised by held view disposals, in completion order.
+   */
+  disposeViews(): Promise<readonly unknown[]> {
+    return this.viewDisposal ?? Promise.resolve([])
+  }
+
+  /**
+   * Dispose `target` once, reusing the in-flight or settled promise across
+   * concurrent quit and fiber-unload teardown.
+   * @param target - the session binding to release.
+   * @returns the shared disposal settlement.
+   */
+  disposeSession(target: BoundSession): Promise<void> {
+    const existing = this.sessionDisposals.get(target)
+    if (existing !== undefined) return existing
+    let pending: Promise<void>
+    try {
+      pending = target.dispose()
+    } catch (error: unknown) {
+      pending = Promise.reject(error instanceof Error ? error : new Error(describeFailure(error)))
+    }
+    this.sessionDisposals.set(target, pending)
+    return pending
+  }
+
+  /**
    * Release the terminal and hand the root session to the host, once.
    * @param cause - why the terminal quits; `hangup` takes the terminal to be gone.
    */
@@ -1374,6 +1428,17 @@ export class TuiApp {
     // Counted before anything stops: dropping the `!` command ends what the census can see of it.
     const work = this.liveWork()
     const gone = cause === 'hangup'
+    const { root } = this.teardown(gone, false)
+    this.deps.onQuit(root, { work, cause })
+  }
+
+  /**
+   * Tear down listeners, timers, terminal modes, and held views.
+   * @param gone - whether terminal writes and teardown failures are dropped.
+   * @param allowInputFailure - whether `releaseInput()` failures are dropped so fiber unload still releases sessions.
+   * @returns the active root session claimed for disposal.
+   */
+  private teardown(gone: boolean, allowInputFailure: boolean): { root: BoundSession } {
     this.dropUserShell()
     this.dropCompaction()
     this.restoreQueueDraft()
@@ -1384,29 +1449,56 @@ export class TuiApp {
     this.updateSpinTicker()
     this.cancelPickers()
     for (const dispose of this.disposers.splice(0)) dispose()
-    this.modals.withdrawActive()
+    this.modals.close()
     this.writeOnQuit(gone, () => {
       this.dropScreenPage()
       this.dropReader()
     })
+    this.readerCache.clear()
     this.hideToast()
     // The shell that regains the terminal keeps whatever caret shape it was
     // left with, so the application gives the terminal's own shape back.
     this.writeOnQuit(gone, () => { this.deps.terminal.write(SET_TERMINAL_DEFAULT_CURSOR) })
     this.writeOnQuit(gone, () => { this.tui.stop() })
-    this.deps.releaseInput()
+    this.writeOnQuit(allowInputFailure, () => { this.deps.releaseInput() })
+    return this.claimSessions(gone)
+  }
+
+  /**
+   * Claim the root and held view stack once and start releasing every held view.
+   * @param gone - whether terminal error reports for failed view disposals are dropped.
+   * @returns the claimed root session.
+   */
+  private claimSessions(gone: boolean): { root: BoundSession } {
+    if (this.quitRoot !== undefined) return { root: this.quitRoot }
     const [root, ...views] = [...this.parents, this.bound]
     this.quitRoot = root
-    for (const view of views.reverse()) {
-      view.dispose().catch((error: unknown) => {
-        this.writeOnQuit(gone, () => { this.deps.terminal.write(`releasing a subagent view failed: ${describeFailure(error)}\n`) })
-      })
-    }
     this.parents.length = 0
     this.viewLabels.length = 0
     this.asides.clear()
     this.readOnlyViews.clear()
-    this.deps.onQuit(root, { work, cause })
+    this.viewDisposal ??= this.releaseViews(views.reverse(), gone)
+    return { root }
+  }
+
+  /**
+   * Dispose every held view concurrently, containing and reporting each failure
+   * so one failing view never skips the remaining disposals.
+   * @param views - held subagent/aside views in disposal order.
+   * @param gone - whether terminal write failures are dropped.
+   * @returns every error raised while releasing the views.
+   */
+  private releaseViews(views: readonly BoundSession[], gone: boolean): Promise<readonly unknown[]> {
+    const errors: unknown[] = []
+    const tasks = views.map(async (view) => {
+      try {
+        await view.dispose()
+      } catch (error: unknown) {
+        errors.push(error)
+        this.writeOnQuit(gone, () => { this.deps.terminal.write(`releasing a subagent view failed: ${describeFailure(error)}\n`) })
+      }
+    })
+    return Promise.all(tasks).then(() => errors)
   }
 
   /**
@@ -1454,6 +1546,7 @@ export class TuiApp {
     this.highlighted = undefined
     this.cursor = undefined
     this.chat.clear()
+    this.readerCache.clear()
     this.toolBlocks.clear()
     this.toolArguments.clear()
     this.toolStreamArgs.clear()
@@ -2636,7 +2729,8 @@ export class TuiApp {
    */
   private updateTicker(): void {
     const jobsTicking = this.backgroundJobs.some(isLive)
-    if (!this.stopped && (this.turnStartedAt !== undefined || this.subagentsStale || this.panelView.ticking || jobsTicking)) {
+    if (!this.stopped && this.deps.ctx.fiber.state === FiberState.ACTIVE
+      && (this.turnStartedAt !== undefined || this.subagentsStale || this.panelView.ticking || jobsTicking)) {
       this.ticker ??= this.deps.tick(() => { this.onTick() }, this.deps.liveRefreshMs)
       return
     }
@@ -2648,6 +2742,7 @@ export class TuiApp {
 
   /** One live-refresh period: reconcile a stale listing, then redraw what the clock moved. */
   private onTick(): void {
+    if (this.stopped) return
     if (this.subagentsStale) void this.reconcileSubagents()
     this.refreshSubagentPanel()
     if (this.backgroundJobs.some(isLive)) this.refreshJobs()
@@ -3578,6 +3673,7 @@ export class TuiApp {
       minColumns: this.deps.readerMinColumns,
       cursor,
       highlight: this.codeHighlight,
+      cache: this.readerCache,
       effects: {
         style: () => this.fadeStyle,
         background: () => this.background,
@@ -5796,7 +5892,7 @@ export class TuiApp {
     const spinning = this.streaming?.spinning() === true
       || this.spinners.size > 0 || this.boardSpinners.size > 0 || this.boardChildSpinners.size > 0
     const motion = this.screenPage?.animates() === true || this.teamLineSpins
-    if (!this.stopped && (this.loaderAnimates() || spinning || motion)) {
+    if (!this.stopped && this.deps.ctx.fiber.state === FiberState.ACTIVE && (this.loaderAnimates() || spinning || motion)) {
       this.spinTicker ??= this.deps.tick(() => { this.onSpinTick() }, this.deps.spinnerMs)
       return
     }
@@ -5813,6 +5909,7 @@ export class TuiApp {
    * built again here on their next frame.
    */
   private onSpinTick(): void {
+    if (this.stopped) return
     for (const block of this.spinners.keys()) {
       if (!block.spinning()) this.spinners.delete(block)
     }
@@ -5933,7 +6030,7 @@ export class TuiApp {
    * app runs none.
    */
   private updateFadeTicker(): void {
-    if (!this.stopped && this.fadesMoving()) {
+    if (!this.stopped && this.deps.ctx.fiber.state === FiberState.ACTIVE && this.fadesMoving()) {
       this.fadeTicker ??= this.deps.tick(() => { this.onFadeTick() }, this.deps.fadeStepMs)
       return
     }
@@ -6018,6 +6115,7 @@ export class TuiApp {
    * levels the elapsed time asks for however long the period itself ran.
    */
   private onFadeTick(): void {
+    if (this.stopped) return
     this.pacer?.frame()
     for (const block of this.reveals) {
       if (!block.revealFrame()) this.reveals.delete(block)

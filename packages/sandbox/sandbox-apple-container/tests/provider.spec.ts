@@ -5,7 +5,7 @@
  * stale-container sweep, and disposal.
  */
 
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -244,6 +244,36 @@ describe('AppleContainerSandboxProvider', () => {
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AppleContainerSandboxProvider, { executable: fake.executable })
     await called(fake, call => call[0] === 'delete' && call[2] === 'stale')
+  })
+
+  it('sweeps orphaned shim env directories from tmpdir on load', async () => {
+    const privateTmp = tempDir('dsh-provider-tmp-')
+    const deadDir = join(privateTmp, 'dsh-container-env-2147483646-dead01')
+    const ownDir = join(privateTmp, `dsh-container-env-${process.pid}-own001`)
+    const legacyDir = join(privateTmp, 'dsh-container-env-legacy')
+    mkdirSync(deadDir)
+    mkdirSync(ownDir)
+    mkdirSync(legacyDir)
+    const fake = fakeContainer()
+    cleanups.push(() => { fake.dispose() })
+    fake.answer('list', { stdout: '[]' })
+    const hadTmpdir = Object.prototype.hasOwnProperty.call(process.env, 'TMPDIR')
+    const originalTmpdir = process.env.TMPDIR
+    process.env.TMPDIR = privateTmp
+    try {
+      const ctx = new Context()
+      cleanups.push(() => ctx.fiber.dispose())
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(MemorySessionDataService)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(AppleContainerSandboxProvider, { executable: fake.executable })
+      await vi.waitFor(() => { expect(existsSync(deadDir)).toBe(false) })
+      expect(existsSync(ownDir)).toBe(true)
+      expect(existsSync(legacyDir)).toBe(true)
+    } finally {
+      if (hadTmpdir) process.env.TMPDIR = originalTmpdir
+      else delete process.env.TMPDIR
+    }
   })
 
   it('logs warm-up and sweep failures instead of failing the load', async () => {

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import type { SectionSource } from '../src/navigation.ts'
-import { READER_MIN_COLUMNS } from '../src/reader.ts'
+import { READER_MIN_COLUMNS, ReaderCache } from '../src/reader.ts'
 import { ReaderPane, type ReaderEffects, type ReaderExit } from '../src/reader-screen.ts'
 import { KEY } from './bench.ts'
 import { source, transcript } from './section-source.ts'
@@ -403,5 +403,115 @@ describe('the reader pane\'s effects', () => {
     const first = test.draw()
     expect(test.starts).toBe(0)
     expect(test.draw()).toEqual(first)
+  })
+})
+
+describe('the reader pane cache isolation', () => {
+  it('does not let another pane evict this pane\'s cached section drawings', () => {
+    const askedA: string[] = []
+    const highlightA = {
+      lines: (code: string): string[] => {
+        askedA.push(code)
+        return code.split('\n')
+      },
+    }
+    const blocksA = [
+      source('tool', [
+        { kind: 'call', rows: ['a.ts'] },
+        { kind: 'result', rows: ['   1│ const a = 1'], code: [{ lang: 'ts', prefix: '   1│ ', source: 'const a = 1' }] },
+      ], { turn: 0, name: 'read', title: 'a.ts' }),
+    ]
+    const paneA = new ReaderPane({
+      palette: PLAIN,
+      blocks: () => blocksA,
+      rows: () => 20,
+      minColumns: READER_MIN_COLUMNS,
+      cursor: { block: 0, part: 1 },
+      highlight: highlightA,
+      onExit: () => {},
+    })
+    paneA.render(95)
+    expect(askedA).toEqual(['const a = 1'])
+    askedA.length = 0
+    paneA.render(95)
+    expect(askedA).toEqual([])
+
+    const blocksB = [
+      source('user', [{ kind: 'user', rows: Array.from({ length: 2_100 }, (_, i) => `row a ${String(i)}`) }], { turn: 0 }),
+      source('assistant', [{ kind: 'reasoning', rows: Array.from({ length: 2_100 }, (_, i) => `row b ${String(i)}`) }], { turn: 0 }),
+    ]
+    const paneB = new ReaderPane({
+      palette: PLAIN,
+      blocks: () => blocksB,
+      rows: () => 20,
+      minColumns: READER_MIN_COLUMNS,
+      cursor: { block: 0, part: 0 },
+      onExit: () => {},
+    })
+    paneB.render(95)
+    paneB.handleInput(KEY.end)
+    paneB.render(95)
+
+    paneA.render(95)
+    expect(askedA).toEqual([])
+
+    paneA.clearCache()
+    paneA.render(95)
+    expect(askedA).toEqual(['const a = 1'])
+  })
+
+  it('uses an injected ReaderCache without sharing state across independent panes', () => {
+    const askedA: string[] = []
+    const highlightA = {
+      lines: (code: string): string[] => {
+        askedA.push(code)
+        return code.split('\n')
+      },
+    }
+    const blocksA = [
+      source('tool', [
+        { kind: 'call', rows: ['a.ts'] },
+        { kind: 'result', rows: ['   1│ const a = 1'], code: [{ lang: 'ts', prefix: '   1│ ', source: 'const a = 1' }] },
+      ], { turn: 0, name: 'read', title: 'a.ts' }),
+    ]
+    const cacheA = new ReaderCache()
+    const paneA = new ReaderPane({
+      palette: PLAIN,
+      blocks: () => blocksA,
+      rows: () => 20,
+      minColumns: READER_MIN_COLUMNS,
+      cursor: { block: 0, part: 1 },
+      highlight: highlightA,
+      cache: cacheA,
+      onExit: () => {},
+    })
+    const blocksB = [
+      source('user', [{ kind: 'user', rows: Array.from({ length: 2_100 }, (_, i) => `row a ${String(i)}`) }], { turn: 0 }),
+      source('assistant', [{ kind: 'reasoning', rows: Array.from({ length: 2_100 }, (_, i) => `row b ${String(i)}`) }], { turn: 0 }),
+    ]
+    const paneB = new ReaderPane({
+      palette: PLAIN,
+      blocks: () => blocksB,
+      rows: () => 20,
+      minColumns: READER_MIN_COLUMNS,
+      cursor: { block: 0, part: 0 },
+      cache: new ReaderCache(),
+      onExit: () => {},
+    })
+
+    paneA.render(95)
+    expect(askedA).toEqual(['const a = 1'])
+    askedA.length = 0
+
+    paneB.render(95)
+    paneB.handleInput(KEY.end)
+    paneB.render(95)
+
+    paneA.render(95)
+    expect(askedA).toEqual([])
+
+    cacheA.clear()
+    paneA.render(95)
+    expect(askedA).toEqual(['const a = 1'])
   })
 })
