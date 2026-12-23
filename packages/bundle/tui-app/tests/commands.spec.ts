@@ -582,6 +582,59 @@ describe('queue, skills, and export', () => {
     expect(test.agent.inbox.nextTurn).toEqual([])
   })
 
+  it('wakes the Agent for the queued messages on /queue resume and leaves them queued', async () => {
+    const test = await bench()
+    const later = createUserMessage({ content: [{ type: 'text', text: 'later' }], source: { kind: 'user' } })
+    const soon = createUserMessage({ content: [{ type: 'text', text: 'soon' }], source: { kind: 'user' } })
+    test.agent.inbox.append('next-turn', later)
+    test.agent.inbox.append('next-step', soon)
+    const woken = test.calls.wakes
+    typeLine(test.terminal, '/queue resume')
+    await test.settle()
+    expect(test.calls.wakes - woken).toBe(1)
+    expect(test.terminal.text()).toContain('resuming 2 queued message(s)')
+    expect(test.agent.inbox.nextTurn).toEqual([later])
+    expect(test.agent.inbox.nextStep).toEqual([soon])
+    expect(test.calls.followups).toEqual([])
+  })
+
+  it('refuses /queue resume while nothing is queued', async () => {
+    const test = await bench()
+    const woken = test.calls.wakes
+    typeLine(test.terminal, '/queue resume')
+    await test.settle()
+    expect(test.terminal.text()).toContain('/queue resume: nothing is queued')
+    expect(test.calls.wakes - woken).toBe(0)
+  })
+
+  it('refuses /queue resume in a one-shot subagent view', async () => {
+    const test = await bench({
+      subagents: () => Promise.resolve([{
+        kind: 'child', id: 'session-kid' as SessionId, activity: 'running', mode: 'one-shot',
+        hasChildren: false, parentId: 'session-tui-test' as SessionId, depth: 1,
+      }]),
+    })
+    const kid = await test.createChild({ id: 'session-kid' })
+    typeLine(test.terminal, '/subagents')
+    await test.settle()
+    test.terminal.type(KEY.enter)
+    await test.settle()
+    expect(await test.screen()).toContain('one-shot, read-only')
+    kid.agent.inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: 'later' }], source: { kind: 'user' } }))
+    const woken = test.calls.wakes
+    typeLine(test.terminal, '/queue resume')
+    await test.settle()
+    expect(test.terminal.text()).toContain('/queue resume is unavailable in a read-only session view')
+    expect(test.calls.wakes - woken).toBe(0)
+  })
+
+  it('names /queue resume in the command help', async () => {
+    const test = await bench()
+    typeLine(test.terminal, '/help')
+    await test.settle()
+    expect(test.terminal.text().replaceAll(/\s+/g, ' ')).toContain('/queue resume')
+  })
+
   it('lists skills or explains their absence', async () => {
     const test = await bench({
       before: (ctx) => { ctx.provide('skills', { list: () => Promise.resolve([{ name: 'review', description: 'Review a diff' }]) } as never) },

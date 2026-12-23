@@ -674,7 +674,7 @@ const LOCAL_COMMANDS: readonly CompletableCommand[] = [
   { name: 'fork', description: 'Fork this session at its last completed turn (/fork <turn> for an earlier one)' },
   { name: 'title', description: 'Rename this session (/title <text>)' },
   { name: 'attach', description: 'Attach a file or image to the next prompt or a command that accepts attachments (/attach <path>, /attach clear)' },
-  { name: 'queue', description: 'Show or clear the messages queued for the Agent (/queue clear)' },
+  { name: 'queue', description: 'Show, resume, or clear the messages queued for the Agent (/queue resume, /queue clear)' },
   { name: 'retry', description: 'Continue an eligible failed turn without a new prompt' },
   { name: 'skills', description: 'List the skills the Agent can load' },
   { name: 'login', description: 'Sign in with a provider subscription (/login <key> skips the picker)' },
@@ -3573,7 +3573,7 @@ export class TuiApp {
     const moved = jobs === undefined ? 0 : this.backgrounder.holdStopped(jobs, this.agent)
     const queued = this.agent.inbox.nextTurn.length + this.agent.inbox.nextStep.length
     const facts = ['stopping the turn…']
-    if (queued > 0) facts.push(`${String(queued)} queued message(s) stay queued`)
+    if (queued > 0) facts.push(`${String(queued)} queued message(s) stay queued (/queue resume sends them)`)
     if (moved > 0) facts.push(`${String(moved)} background call(s) from this turn stop with it`)
     this.notice(facts.join(' '))
     return { consume: true }
@@ -5526,6 +5526,20 @@ export class TuiApp {
       return
     }
     const queued = (messages: readonly UserMessage[]): UserMessage[] => messages.filter(message => message.source.kind === 'user')
+    if (argument === 'resume') {
+      if (this.readOnlyViews.has(this.bound)) {
+        this.notice('/queue resume is unavailable in a read-only session view', 'error')
+        return
+      }
+      const waiting = queued(inbox.nextTurn).length + queued(inbox.nextStep).length
+      if (waiting === 0) {
+        this.notice('/queue resume: nothing is queued', 'error')
+        return
+      }
+      this.agent.wake()
+      this.notice(`resuming ${String(waiting)} queued message(s)`, 'success')
+      return
+    }
     const rows = [
       ...queued(inbox.nextTurn).map(message => `next turn: ${contentText(message.content)}`),
       ...queued(inbox.nextStep).map(message => `next step: ${contentText(message.content)}`),

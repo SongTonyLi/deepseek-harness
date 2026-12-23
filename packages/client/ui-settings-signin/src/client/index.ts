@@ -43,7 +43,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 export const NS = 'settings.signin'
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale', 'remote', 'remote.authorization']
+export const inject = ['slots', 'locale', 'remote', 'remote:authorization']
 
 /**
  * Register the sign-in seats and keep the flow directory fresh.

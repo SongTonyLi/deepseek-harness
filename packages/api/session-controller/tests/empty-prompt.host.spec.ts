@@ -4,7 +4,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, LlmError } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import type { SessionPromptRequest, SessionRequestId } from '../src/types.ts'
 import { createSessionTestRemote } from './test-remote.ts'
@@ -121,4 +121,13 @@ it('deduplicates empty continuation after claim and before user-message admissio
   expect(adapter.requests).toHaveLength(2)
   expect(agent.session.snapshotEvents().flatMap(event => event.type === 'agent/inbox/spliced' ? event.data.inserted : [])
     .filter(message => message.source.kind === 'retry')).toHaveLength(1)
+})
+
+it('reports a continuation failure that is not a busy Agent', async () => {
+  const { ctx, remote, request } = await setup()
+  vi.spyOn(ctx.sessionContinuation, 'retry').mockRejectedValue(new Error('continuation offline'))
+  await expect(remote.prompt(request('offline'))).resolves.toMatchObject({
+    ok: false,
+    error: { code: 'session/agent-busy', message: 'generation continuation was not accepted: Error: continuation offline' },
+  })
 })

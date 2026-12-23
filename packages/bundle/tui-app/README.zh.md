@@ -191,7 +191,7 @@ follow-ups 面板持有键盘时：
 | `/fork [turn]` | 在本会话最后一个已保存的完成轮次处 fork，或在指定且已保存的第 `turn` 轮之后 fork |
 | `/title <text>` | 重命名本会话；单独使用时显示当前标题 |
 | `/attach <path>` | 把图片或文件附加到下一条提示，或附加到接受附件的共享命令；`/attach` 列出，`/attach clear` 丢弃 |
-| `/queue` | 显示为下一轮次与下一步排队的消息；`/queue clear` 丢弃它们，编辑器上方的对应行也随之消失 |
+| `/queue` | 显示为下一轮次与下一步排队的消息；`/queue resume` 无需新提示词即按排队内容发送它们，`/queue clear` 丢弃它们，编辑器上方的对应行也随之消失 |
 | `/retry` | 不添加新提示，继续符合条件的失败轮次；待处理的人类输入或正在进行的工作会阻止提交，暂存附件保持待发送 |
 | `/skills` | 列出当前 agent 和工作目录可用的技能，包括全局技能 |
 | `/signin` | 通过提供方的通知与提示登录；`/signin <key>` 跳过选择器 |
@@ -310,7 +310,7 @@ runner 等待完整应用就绪（`ctx.get('loader')?.await()`），并在核心
 
 ### 基于 base 的 patch 面
 
-该 patch 叠加在 `dsh-base` 之上：在 base 的 `system-prompt` 行上设置编码 persona 前缀，继承 base 的工具执行器与 PTC 运行时，启用以标准模式为默认的 agent 预设注册表，并在独立的预设 patch 中声明标准与聊天模式。标准模式在进程范围的 TUI 组合上添加 `progress-updates`。聊天模式将 persona、可选的工作目录上下文、latest-reminder、网页工具、压缩与执行器限制限定在该预设的作用域内。该 patch 还挂载由终端应答其问题的模型侧 `ask_user_question` 工具，挂载浏览器所组合的同一批 `@` 引用解析器（`file-reference-local`、`session-reference`）与 `present` 交付物工具，加入 `/outline` 与 `/status` 背后的 `session-turn-outline` 与 `session-stats` 投影行，挂载 `/import-chat` 背后的 `workspace`、`deepseek-chat-import` 与 `tui-chat-import` 行——本组合不挂载 Host、Remote 或 HTTP 服务器，因此导入器的浏览器路由不存在——并挂载启动提供方与 runner。base 的 agent 平面行（bash、文件系统、技能、目标、压缩、子 agent）保持启用，因为标准模式在进程范围内组合其 Agent。
+该 patch 叠加在 `dsh-base` 之上：在 base 的 `system-prompt` 行上设置编码 persona 前缀，继承 base 的工具执行器与 PTC 运行时，启用以标准模式为默认的 agent 预设注册表，并在独立的预设 patch 中声明标准与聊天模式。它把会话标题模型行设为 `primary`，使标题仍由对话所用模型生成，而不是交给共享辅助模型——后者在配置了 DeepSeek 登录或 API key 时会把会话内容发给 DeepSeek。标准模式在进程范围的 TUI 组合上添加 `progress-updates`。聊天模式将 persona、可选的工作目录上下文、latest-reminder、网页工具、压缩与执行器限制限定在该预设的作用域内。该 patch 还挂载由终端应答其问题的模型侧 `ask_user_question` 工具，挂载浏览器所组合的同一批 `@` 引用解析器（`file-reference-local`、`session-reference`）与 `present` 交付物工具，加入 `/outline` 与 `/status` 背后的 `session-turn-outline` 与 `session-stats` 投影行，挂载 `/import-chat` 背后的 `workspace`、`deepseek-chat-import` 与 `tui-chat-import` 行——本组合不挂载 Host、Remote 或 HTTP 服务器，因此导入器的浏览器路由不存在——并挂载启动提供方与 runner。base 的 agent 平面行（bash、文件系统、技能、目标、压缩、子 agent）保持启用，因为标准模式在进程范围内组合其 Agent。
 
 ### 源码地图
 

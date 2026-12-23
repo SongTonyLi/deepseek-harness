@@ -23,12 +23,12 @@ describe('local chat import command', () => {
     const archive = join(root, 'export with spaces.zip')
     await writeFile(archive, 'zip')
     ctx = new Context()
-    const workspace = { id: 'workspace-1', title: 'test-workspace', path: root, attachSession: vi.fn() }
+    const workspace = { id: 'workspace-1', title: 'test-workspace', attachSession: vi.fn() }
     const importZip = vi.fn((..._args: readonly unknown[]) => Promise.resolve({
       workspaceId: 'workspace-1', workspacePath: root, sessionIds: ['imported-1'], conversationCount: 2, omittedByLimit: 0,
       skipped: [{ conversationId: 'broken', title: null, reason: 'invalid JSON' }],
     }))
-    ctx.provide('workspaceRegistry', { list: () => [workspace], create: () => Promise.resolve(workspace), get: () => workspace } as never)
+    ctx.provide('workspaceRegistry', { resolveByPath: () => Promise.resolve(workspace) } as never)
     ctx.provide('deepseekChatImport', { importZip } as never)
     await ctx.plugin(CommandRuntime)
     await ctx.plugin(LocalImport)
@@ -49,7 +49,7 @@ describe('local chat import command', () => {
   it('rejects a missing path and a missing archive without importing', async () => {
     ctx = new Context()
     const importZip = vi.fn()
-    ctx.provide('workspaceRegistry', { list: () => [] } as never)
+    ctx.provide('workspaceRegistry', {} as never)
     ctx.provide('deepseekChatImport', { importZip } as never)
     await ctx.plugin(CommandRuntime)
     await ctx.plugin(LocalImport)
@@ -68,9 +68,8 @@ describe('local chat import command', () => {
     ctx = new Context()
     const importZip = vi.fn(() => Promise.reject(new Error('bad archive')))
     ctx.provide('workspaceRegistry', {
-      list: () => [],
+      resolveByPath: () => Promise.resolve(undefined),
       create: () => Promise.resolve(undefined),
-      get: () => undefined,
     } as never)
     ctx.provide('deepseekChatImport', { importZip } as never)
     await ctx.plugin(CommandRuntime)
@@ -84,11 +83,9 @@ describe('local chat import command', () => {
     const handler = ctx.commands.find(agent, 'import-chat')!.handler
     const noWorkspace = await handler({ agent, commandId: 'command-1' as never, rawInput: archive, attachments: [], signal: new AbortController().signal })
     expect(noWorkspace).toEqual({ kind: 'error', text: 'No Workspace is available for imported chats.' })
-    const workspace = { id: 'workspace-1', title: 'test', path: root, attachSession: vi.fn() }
+    const workspace = { id: 'workspace-1', title: 'test', attachSession: vi.fn() }
     const registry = ctx.get('workspaceRegistry')!
-    vi.spyOn(registry, 'list').mockReturnValue([workspace] as never)
-    vi.spyOn(registry, 'create').mockResolvedValue(workspace as never)
-    vi.spyOn(registry, 'get').mockReturnValue(workspace as never)
+    vi.spyOn(registry, 'resolveByPath').mockResolvedValue(workspace as never)
     const failed = await handler({ agent, commandId: 'command-1' as never, rawInput: archive, attachments: [], signal: new AbortController().signal })
     expect(failed).toEqual({ kind: 'error', text: 'Import failed: bad archive' })
   })
@@ -102,8 +99,7 @@ describe('local chat import command', () => {
       omittedByLimit: 2, skipped: [],
     }))
     ctx.provide('workspaceRegistry', {
-      list: () => [{ id: 'workspace-1', title: 'test-workspace', path: root, attachSession: vi.fn() }],
-      create: () => Promise.resolve(undefined),
+      resolveByPath: () => Promise.resolve({ id: 'workspace-1', title: 'test-workspace', attachSession: vi.fn() }),
     } as never)
     ctx.provide('deepseekChatImport', { importZip } as never)
     await ctx.plugin(CommandRuntime)
@@ -129,8 +125,7 @@ describe('local chat import command', () => {
       skipped: [{ conversationId: 'empty', title: 'Empty chat', reason: 'no messages' }],
     }))
     ctx.provide('workspaceRegistry', {
-      list: () => [{ id: 'workspace-1', title: 'test-workspace', path: root, attachSession: vi.fn() }],
-      create: () => Promise.resolve(undefined),
+      resolveByPath: () => Promise.resolve({ id: 'workspace-1', title: 'test-workspace', attachSession: vi.fn() }),
     } as never)
     ctx.provide('deepseekChatImport', { importZip } as never)
     await ctx.plugin(CommandRuntime)
@@ -150,8 +145,7 @@ describe('local chat import command', () => {
     // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the command must report a non-Error rejection
     const rejection = vi.fn((..._args: readonly unknown[]) => Promise.reject('bad archive'))
     failing.provide('workspaceRegistry', {
-      list: () => [{ id: 'workspace-1', title: 'test-workspace', path: root, attachSession: vi.fn() }],
-      create: () => Promise.resolve(undefined),
+      resolveByPath: () => Promise.resolve({ id: 'workspace-1', title: 'test-workspace', attachSession: vi.fn() }),
     } as never)
     failing.provide('deepseekChatImport', { importZip: rejection } as never)
     await failing.plugin(CommandRuntime)

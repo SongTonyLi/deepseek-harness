@@ -58,7 +58,7 @@ async function bench() {
   const answer = vi.fn(() => Promise.resolve({ ok: true as const, value: undefined }))
   const decline = vi.fn(() => Promise.resolve({ ok: true as const, value: undefined }))
   const signOut = vi.fn(() => Promise.resolve({ ok: true as const, value: undefined }))
-  ctx.provide('remote.authorization', { list, begin, answer, decline, signOut })
+  ctx.provide('remote:authorization', { list, begin, answer, decline, signOut })
   const emit = (event: string): void => {
     for (const listener of subscriptions.get(event) ?? []) listener()
   }
@@ -116,7 +116,7 @@ describe('ui-settings-signin browser plugin', () => {
   })
 
   it('declares only the services the sign-in seats use', () => {
-    expect(inject).toEqual(['slots', 'locale', 'remote', 'remote.authorization'])
+    expect(inject).toEqual(['slots', 'locale', 'remote', 'remote:authorization'])
   })
 
   it('registers the card under the adapter namespace and the dialog in the footer', async () => {

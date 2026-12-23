@@ -27,6 +27,7 @@ const profiles = ['acp', 'sdk', 'session', 'tui', 'web'] as const
 const snapshotAdapters = [
   'apps/web/tests/chat-preset.snapshot.ts',
   'apps/web/tests/code-language.snapshot.ts',
+  'apps/web/tests/creation-recommendations.snapshot.ts',
   'apps/web/tests/message-feedback-protocol.snapshot.ts',
   'apps/web/tests/minimal-preset.snapshot.ts',
   'apps/web/tests/preset-migration.snapshot.ts',
@@ -221,8 +222,8 @@ it('keeps V3 replay input plus bounded declared historical migration coverage', 
   const summary = assertSnapshotCorpusPolicy(inventory)
   expect(summary.baselineRoles).toBeGreaterThan(0)
   expect(summary).toMatchObject({
-    retainedRoles: 19,
-    retainedScenarios: 13,
+    retainedRoles: 21,
+    retainedScenarios: 14,
   })
 })
 

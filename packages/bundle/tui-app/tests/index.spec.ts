@@ -15,6 +15,7 @@ import AgentRegistry, {
   modelSelectionProjectionDefinition,
   type Agent,
   type AgentHandle,
+  type AgentStartRequest,
   type CreateAgentOptions,
   type ResumeAgentOptions,
 } from '@deepseek-ai/dsh-agent'
@@ -24,7 +25,8 @@ import { createInboxStub, createLiveSession, MemorySessionDataService, mountAgen
 import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import PermissionPresetService, { AUTO_PRESET, CUSTOM_PRESET } from '@deepseek-ai/dsh-permission-presets'
-import { buildSessionHeader, SessionId, SessionLogOffset, SessionSeq, type EpochHeader, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, SessionId, SessionLogOffset, SessionSeq, type EpochHeader, type Session, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import type { SessionData, SessionDataCreateOptions } from '@deepseek-ai/dsh-session-data'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { readColdSessionLog } from '@deepseek-ai/dsh-session-query'
@@ -67,12 +69,28 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+/**
+ * One Session the scripted factory was asked to start: an empty one, or one
+ * built on seeded data with the inputs that data was created from.
+ */
+interface CreatedAgent {
+  sessionId: SessionId
+  /** Requested metadata, or the header fields of the seeded data the factory received. */
+  meta?: CreateAgentOptions['meta'] | {
+    [Key in 'cwd' | 'parentSession' | 'agentPreset' | 'origin' | 'isSeeded']?: SessionHeader[Key] | undefined
+  }
+  agentOptions?: AgentStartRequest['agentOptions']
+  seed?: readonly SessionEvent[] | undefined
+  inheritedEventCount?: SessionLogOffset | undefined
+  parentSource?: SessionDataCreateOptions['parentSource']
+}
+
 interface Observed {
   terminal: FakeTerminal
   err: string
   exits: number[]
   order: string[]
-  created: CreateAgentOptions[]
+  created: CreatedAgent[]
   resumed: ResumeAgentOptions[]
   cancels: number
   /** The listeners registered per process signal, as `internals.onSignal` hands them out. */
@@ -133,11 +151,18 @@ async function bench(
     /** Optional hook invoked after makeAgent opens a handle, before returning it. */
     afterOpen?: (operation: 'create' | 'resume', id: SessionId) => Promise<void>
     /** Optional wrapper around each opened AgentHandle before returning it. */
-    wrapHandle?: (operation: 'create' | 'resume', handle: AgentHandle, meta?: CreateAgentOptions['meta']) => AgentHandle
+    wrapHandle?: (operation: 'create' | 'resume', handle: AgentHandle, meta?: CreatedAgent['meta']) => AgentHandle
   } = {},
 ): Promise<{ ctx: Context; observed: Observed }> {
   const ctx = new Context()
-  await ctx.plugin(MemorySessionDataService)
+  // What each seeded Session's data was created from, which the data itself does not report.
+  const creations = new Map<SessionId, SessionDataCreateOptions>()
+  await ctx.plugin(class extends MemorySessionDataService {
+    protected override createData(header: SessionHeader, creation: SessionDataCreateOptions): Promise<SessionData> {
+      creations.set(header.id, { ...creation, ...creation.seed === undefined ? {} : { seed: [...creation.seed] } })
+      return super.createData(header, creation)
+    }
+  })
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   // The AgentLoop registers this projection in production; the scripted factory
@@ -152,6 +177,18 @@ async function bench(
   const observed: Observed = {
     terminal, err: '', exits: [], order: [], created: [], resumed: [], cancels: 0, signals: new Map(), swallowed: 0, idle: undefined,
   }
+  /** Publish a Session over data the runner created, in the order the agent loop does. */
+  const publishData = async (data: SessionData): Promise<Session> => {
+    const session = ctx.sessions.prepare(data, { mode: 'create' })
+    await data.flush()
+    const leave = ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+    ctx.effect(() => async () => {
+      await data.close()
+      leave()
+    })
+    return session
+  }
   const makeAgent = async (
     ownerCtx: Context,
     id: SessionId,
@@ -160,12 +197,14 @@ async function bench(
     seed?: readonly SessionEvent[],
     agentOptions?: CreateAgentOptions['agentOptions'],
     inheritedEventCount?: SessionLogOffset,
+    data?: SessionData,
   ): Promise<AgentHandle> => {
-    const session = await createLiveSession(ctx, {
+    const openLiveSession = (): Promise<Session> => createLiveSession(ctx, {
       id,
       ...meta === undefined ? {} : { meta },
       ...seed === undefined ? {} : { seed, inheritedEventCount: inheritedEventCount ?? SessionLogOffset(seed.length) },
     })
+    const session = await (data === undefined ? openLiveSession() : publishData(data))
     if (options.resumeHeader !== undefined && String(id) === 'session-old') {
       session.append('request/header', { header: options.resumeHeader, reason: 'initial' })
     }
@@ -200,6 +239,7 @@ async function bench(
       followup: () => { observed.order.push('followup') },
       steer: () => {},
       inject: () => {},
+      wake: () => {},
       whenIdle: () => observed.idle ?? Promise.resolve(),
     }
     const scope = createScope(ownerCtx, agent)
@@ -209,45 +249,69 @@ async function bench(
     return { agent, dispose: async () => { observed.order.push('dispose'); await scope.dispose() } }
   }
   ctx.agents.setFactory({
-    createAgent(ownerCtx, createOptions) {
-      observed.created.push(createOptions)
+    start(ownerCtx, request) {
+      const { setup, agentOptions } = request
+      if (request.kind === 'resume') {
+        const { sessionId } = request
+        observed.resumed.push({
+          resumeSessionId: sessionId,
+          ...agentOptions === undefined ? {} : { agentOptions },
+        })
+        observed.order.push(`resume:${sessionId}`)
+        const open = async (): Promise<AgentHandle> => {
+          const handle = await makeAgent(
+            ownerCtx,
+            sessionId,
+            setup,
+            options.resumeCwd === undefined ? undefined : { cwd: options.resumeCwd },
+            options.history,
+            agentOptions,
+            // A resumed Session replays its stored log as its own events, not as
+            // an inherited fork prefix.
+            SessionLogOffset(0),
+          )
+          await options.afterOpen?.('resume', sessionId)
+          if (options.wrapHandle === undefined) return handle
+          const resumedMeta = options.resumeCwd === undefined ? undefined : { cwd: options.resumeCwd }
+          return options.wrapHandle('resume', handle, resumedMeta)
+        }
+        return open()
+      }
+      const data = request.kind === 'data' ? request.data : undefined
+      const sessionId = request.kind === 'data' ? request.data.header.id : request.sessionId
+      const creation = data === undefined ? undefined : creations.get(sessionId)
+      let meta: CreatedAgent['meta']
+      if (request.kind === 'create') {
+        meta = request.meta
+      } else {
+        const { cwd, parentSession, agentPreset, origin, isSeeded } = request.data.header
+        meta = { cwd, parentSession, agentPreset, origin, isSeeded }
+      }
+      observed.created.push({
+        sessionId,
+        meta,
+        agentOptions,
+        seed: creation?.seed,
+        inheritedEventCount: creation?.inheritedEventCount,
+        parentSource: creation?.parentSource,
+      })
       if (options.failCreate === true) return Promise.reject(new Error('factory refused'))
       const open = async (): Promise<AgentHandle> => {
         const handle = await makeAgent(
           ownerCtx,
-          createOptions.sessionId,
-          createOptions.setup,
-          createOptions.meta,
-          createOptions.seed,
-          createOptions.agentOptions,
-          createOptions.inheritedEventCount,
+          sessionId,
+          setup,
+          request.kind === 'create' ? request.meta : undefined,
+          creation?.seed,
+          agentOptions,
+          creation?.inheritedEventCount,
+          data,
         )
-        await options.afterOpen?.('create', createOptions.sessionId)
-        return options.wrapHandle === undefined ? handle : options.wrapHandle('create', handle, createOptions.meta)
+        await options.afterOpen?.('create', sessionId)
+        return options.wrapHandle === undefined ? handle : options.wrapHandle('create', handle, meta)
       }
       return open()
     },
-    resume(ownerCtx, resumeOptions) {
-      observed.resumed.push(resumeOptions)
-      observed.order.push(`resume:${resumeOptions.resumeSessionId}`)
-      const open = async (): Promise<AgentHandle> => {
-        const handle = await makeAgent(
-          ownerCtx,
-          resumeOptions.resumeSessionId,
-          resumeOptions.setup,
-          options.resumeCwd === undefined ? undefined : { cwd: options.resumeCwd },
-          options.history,
-          resumeOptions.agentOptions,
-          // A resumed Session replays its stored log as its own events, not as
-          // an inherited fork prefix.
-          SessionLogOffset(0),
-        )
-        await options.afterOpen?.('resume', resumeOptions.resumeSessionId)
-        return options.wrapHandle === undefined ? handle : options.wrapHandle('resume', handle, options.resumeCwd === undefined ? undefined : { cwd: options.resumeCwd })
-      }
-      return open()
-    },
-    createFromData: () => Promise.reject(new Error('not used')),
   })
   if (options.noPersistence !== true) {
     const history = options.history ?? []
@@ -332,7 +396,8 @@ describe('tui runner', () => {
   it.each(['create', 'resume'])('disposes the opened Agent when workspace attachment fails during %s', async (operation) => {
     const { ctx, observed } = await bench({ resumeCwd: process.cwd(), history: [] })
     ctx.provide('workspaceRegistry', {
-      list: () => [],
+      resolveBySession: () => undefined,
+      resolveByPath: () => Promise.resolve(undefined),
       create: () => Promise.resolve({ attachSession: () => Promise.reject(new Error('workspace offline')) }),
     } as never)
     apply(ctx, config(operation === 'create' ? {} : { resume: 'session-old' }))
@@ -927,7 +992,7 @@ describe('tui runner', () => {
     expect(observed.terminal.text()).not.toContain('opening btw failed')
     expect(observed.terminal.text()).toContain('btw side agent')
     const side = observed.created[1]
-    expect(side?.meta).toEqual({ cwd: process.cwd(), parentSession: root, isSeeded: false, origin: 'subagent' })
+    expect(side?.meta).toEqual({ cwd: process.cwd(), parentSession: root, origin: 'subagent' })
     expect(side?.parentSource).toBeUndefined()
     const sideAgent = side === undefined ? undefined : ctx.agents.get(side.sessionId)
     expect(sideAgent?.session.header.isSeeded).toBe(false)
@@ -949,7 +1014,7 @@ describe('tui runner', () => {
     typeLine(observed.terminal, '/btw why')
     await settled()
     const side = observed.created.at(-1)
-    expect(side?.meta).toEqual({ cwd: '/kid', parentSession: 'session-kid', isSeeded: false, origin: 'subagent' })
+    expect(side?.meta).toEqual({ cwd: '/kid', parentSession: 'session-kid', origin: 'subagent' })
     expect(side?.agentOptions).toEqual({ provider: 'test-provider', model: 'test-model' })
     expect(side === undefined ? undefined : ctx.agents.get(side.sessionId)).toBeDefined()
   })
@@ -973,7 +1038,7 @@ describe('tui runner', () => {
     typeLine(observed.terminal, '/btw why')
     await settled()
     const side = observed.created.at(-1)
-    expect(side?.meta).toEqual({ cwd: process.cwd(), parentSession: 'session-kid', isSeeded: false, origin: 'subagent' })
+    expect(side?.meta).toEqual({ cwd: process.cwd(), parentSession: 'session-kid', origin: 'subagent' })
     expect(side?.agentOptions).toEqual({ provider: 'kid-provider', model: 'kid-model' })
   })
 
@@ -1229,6 +1294,133 @@ describe('tui runner', () => {
       errorSpy.mockRestore()
       await ctx.fiber.dispose()
     }
+  })
+
+  /** The plugin as the Loader mounts it, so a spec can unload only the runner. */
+  const runner = { name: 'tui-app', inject: ['agentDefaultModel', 'agents', 'sessionData', 'sessions'] as const, apply }
+
+  it('exits on a failed terminal and logs a startup Agent that then fails to release', async () => {
+    const { ctx, observed } = await bench({
+      wrapHandle: (_op, handle) => ({
+        agent: handle.agent,
+        dispose: async () => {
+          await handle.dispose()
+          throw new Error('release failed')
+        },
+      }),
+    })
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    internals.createTerminal = () => { throw new Error('no terminal') }
+    apply(ctx, config())
+    await vi.waitFor(() => { expect(observed.exits).toEqual([1]) })
+    expect(observed.err).toContain('no terminal')
+    expect(warn).toHaveBeenCalledWith('tui-app: disposing startup session failed: release failed')
+    await ctx.fiber.dispose()
+  })
+
+  it('stops the started terminal and exits when registering the hangup signal fails', async () => {
+    const { ctx, observed } = await bench()
+    const onSignal = internals.onSignal
+    internals.onSignal = (signal, handler) => {
+      if (signal === 'SIGHUP') throw new Error('no signals')
+      return onSignal(signal, handler)
+    }
+    apply(ctx, config())
+    await vi.waitFor(() => { expect(observed.exits).toEqual([1]) })
+    expect(observed.err).toContain('no signals')
+    expect(observed.terminal.stopped).toBe(true)
+    expect(observed.order).toContain('dispose')
+    await ctx.fiber.dispose()
+  })
+
+  it('only warns when startup fails while the plugin unloads', async () => {
+    const entered: PromiseWithResolvers<void> = Promise.withResolvers()
+    const release: PromiseWithResolvers<void> = Promise.withResolvers()
+    const { ctx, observed } = await bench({
+      afterOpen: async () => {
+        entered.resolve()
+        await release.promise
+        throw new Error('open failed')
+      },
+    })
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    const fiber = await ctx.plugin(runner, config())
+    await entered.promise
+    const disposing = fiber.dispose()
+    release.resolve()
+    await disposing
+    expect(warn).toHaveBeenCalledWith('tui-app: startup failed during unload: open failed')
+    expect(observed.exits).toEqual([])
+    expect(observed.err).toBe('')
+    await ctx.fiber.dispose()
+  })
+
+  it('skips a redraw period that comes due while the plugin unloads', async () => {
+    const { ctx, observed } = await bench()
+    const fiber = await ctx.plugin(runner, config())
+    await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+    const session = ctx.agents.get(observed.created[0]!.sessionId)!.session
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      // A running turn arms the repeating redraw.
+      session.append('turn/start', { turn: 1 })
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+      let drawn: string | undefined
+      ctx.on('internal/status', (target) => {
+        if (target !== fiber || target.state !== FiberState.UNLOADING) return
+        const before = observed.terminal.written
+        vi.advanceTimersByTime(5000)
+        drawn = observed.terminal.written.slice(before.length)
+      })
+      await fiber.dispose()
+      expect(drawn).toBe('')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('quits on a hangup that arrives while the plugin unloads, without arming an interrupt listener', async () => {
+    const { ctx, observed } = await bench()
+    const fiber = await ctx.plugin(runner, config())
+    await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+    ctx.on('internal/status', (target) => {
+      if (target !== fiber || target.state !== FiberState.UNLOADING) return
+      for (const hangup of observed.signals.get('SIGHUP') ?? []) hangup()
+    })
+    await fiber.dispose()
+    await vi.waitFor(() => { expect(observed.exits).toHaveLength(1) })
+    expect(observed.signals.get('SIGINT')?.size ?? 0).toBe(0)
+    await ctx.fiber.dispose()
+  })
+
+  it.each([
+    { view: false, reported: 'dsh: stopping failed: root dispose failed' },
+    { view: true, reported: 'dsh: stopping failed: aside dispose failed; root dispose failed' },
+  ])('reports every release that fails during a quit (side view fails too: $view)', async ({ view, reported }) => {
+    const { ctx, observed } = await bench({
+      // `/btw` reads the working session through the query engine.
+      observed: [],
+      wrapHandle: (_op, handle, meta) => ({
+        agent: handle.agent,
+        dispose: async () => {
+          await handle.dispose()
+          throw new Error(meta?.origin === 'subagent' ? 'aside dispose failed' : 'root dispose failed')
+        },
+      }),
+    })
+    apply(ctx, config({ quitGraceMs: 5000 }))
+    await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+    if (view) {
+      typeLine(observed.terminal, '/btw check')
+      await vi.waitFor(() => { expect(observed.created).toHaveLength(2) })
+      await vi.waitFor(() => { expect(observed.terminal.text()).toContain('btw side agent') })
+    }
+    observed.terminal.type(KEY.ctrlD)
+    await vi.waitFor(() => { expect(observed.exits).toEqual([1]) })
+    expect(observed.err).toContain(reported)
+    await ctx.fiber.dispose()
   })
 
   it('ignores SyntaxHighlighter changed callbacks after the app stops', async () => {
@@ -1534,6 +1726,7 @@ describe('TUI default permission', () => {
     const host = sessionHost(ctx, {
       agents: ctx.agents,
       defaultModel: ctx.agentDefaultModel,
+      sessionData: ctx.sessionData,
       sessions: ctx.sessions,
     }, process.cwd(), { btwTools: [...BTW_TOOLS], btwSandboxedTools: [...BTW_SANDBOXED_TOOLS] })
     return { ctx, host, autoFiber }

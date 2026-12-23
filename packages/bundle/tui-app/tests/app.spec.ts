@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -34,6 +34,7 @@ import { NO_WORK } from '../src/quit.ts'
 import { NOTHING_TO_READ_TOAST, QUIT_TOAST } from '../src/toast.ts'
 import { foldMarker } from '../src/transcript.ts'
 import { BENCH_NOW, BENCH_SPINNER_MS, KEY, bench, mountBenchTools, spinning, type Bench, type BenchChild } from './bench.ts'
+import type { BoundSession } from '../src/app.ts'
 import { testContextSource } from './message-sources.ts'
 
 function typeLine(terminal: { type(data: string): void }, text: string): void {
@@ -787,7 +788,7 @@ describe('TuiApp', () => {
     test.terminal.type(KEY.escape)
     test.terminal.type(KEY.escape)
     await test.settle()
-    expect(test.terminal.text()).toContain('1 queued message(s) stay queued')
+    expect(test.terminal.text().replaceAll(/\s+/g, ' ')).toContain('1 queued message(s) stay queued (/queue resume sends them)')
     test.terminal.type('d')
     test.terminal.type('r')
     test.terminal.type('a')
@@ -2587,6 +2588,50 @@ describe('quitting', () => {
     test.app.hangup()
     test.app.stop()
     expect(test.requests).toHaveLength(1)
+  })
+
+  it('ignores a timer period that was already due when the terminal was disposed', async () => {
+    const test = await bench({ toastMs: 2000 })
+    test.session.append('turn/start', { turn: 1 })
+    test.setStatus('running')
+    test.terminal.type(KEY.ctrlC)
+    await test.settle()
+    // The live refresh, the working spinner, and the fading notice each hold a timer.
+    expect(new Set(test.tickDelaysMs()).size).toBe(3)
+    const due = test.armedTicks()
+    await test.app.dispose()
+    const drawn = test.terminal.output
+    for (const tick of due) tick()
+    await test.settle()
+    expect(test.terminal.output).toBe(drawn)
+    expect(test.tickDelaysMs()).toEqual([])
+  })
+
+  it('has no view release failure to report before teardown', async () => {
+    const test = await bench()
+    await expect(test.app.disposeViews()).resolves.toEqual([])
+  })
+
+  it.each([new Error('handle gone'), 'handle gone'])('rejects with an Error, once, when a session release throws %s', async (thrown) => {
+    const test = await bench()
+    const target: BoundSession = { agent: test.agent, history: [], dispose: () => { throw thrown } }
+    const released = test.app.disposeSession(target)
+    expect(test.app.disposeSession(target)).toBe(released)
+    await expect(released).rejects.toBeInstanceOf(Error)
+    await expect(released).rejects.toMatchObject({ message: 'handle gone' })
+  })
+
+  it('logs a view that fails to release while the terminal is disposed', async () => {
+    const options: Parameters<typeof bench>[0] & object = { subagents: () => Promise.resolve([FINISHED_CHILD] as never) }
+    const test = await bench(options)
+    typeLine(test.terminal, '/subagents')
+    await test.settle()
+    test.terminal.type(KEY.enter)
+    await test.settle()
+    options.disposeFailure = 'still busy'
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    await test.app.dispose()
+    expect(warn).toHaveBeenCalledWith('tui-app: releasing a subagent view failed: still busy')
   })
 
   it('finishes a hangup quit on a terminal that already went away, with the reader open', async () => {

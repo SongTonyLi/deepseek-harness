@@ -148,6 +148,16 @@ describe('restrict()', () => {
     expect(await run(ctx, 'blocked', parent.key)).toBe('global')
   })
 
+  it('names every known tool when an own-inclusive allow list names an unknown one', async () => {
+    const ctx = await mount()
+    const { scope } = await mintAgentScope(ctx, 'strict-unknown')
+    ctx.tools.register(tool('shared'))
+    scope.ctx.tools.register(tool('local'))
+
+    expect(() => scope.ctx.tools.restrict({ allow: ['ghost'] }, { includeOwn: true }))
+      .toThrow('tools.restrict() names unknown tool "ghost"; known tools: local, shared')
+  })
+
   it('accepts explicitly named future tools and admits them once a contribution offers them', async () => {
     const ctx = await mount()
     const { scope, key } = await mintAgentScope(ctx, 'future')
