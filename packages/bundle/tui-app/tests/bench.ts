@@ -5,7 +5,7 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import type { Agent, AgentHandle, AgentOptions, AssistantStreamFrame, CreateAgentOptions, Model, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, AgentOptions, AgentStartRequest, AssistantStreamFrame, Model, ModelSelection } from '@deepseek-ai/dsh-agent'
 import AgentDefaultModelConfig from '@deepseek-ai/dsh-agent-default-model'
 import { createInboxStub, createLiveSession, MemorySessionDataService, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { LlmAttemptId, createAssistantMessage, createToolResultMessage, createUserMessage, type StreamChunk, type ContentBlock, type ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
@@ -274,6 +274,8 @@ export interface AgentCalls {
   cancels: number
   /** The options of the last cancel, e.g. `{ keepInbox: true }`. */
   cancelOptions: unknown
+  /** How many times a host-bound Agent was woken to consume its pending input. */
+  wakes: number
 }
 
 /** The event types {@link BenchChild.append} takes: those that carry no surface intent. */
@@ -335,6 +337,8 @@ export interface Bench {
    * @param advanceMs - milliseconds to move the clock by; `delayMs` by default.
    */
   runTick(delayMs: number, advanceMs?: number): void
+  /** The callbacks armed right now, so a spec can run one that was already due when the app stopped. */
+  armedTicks(): (() => void)[]
   /**
    * Run one period of the app's live-refresh interval, moving the bench clock
    * forward first. Nothing happens while the app has the interval disarmed.
@@ -531,23 +535,24 @@ export async function bench(options: {
   }
   if (options.subagents !== undefined) ctx.provide('subagents', runtime as never)
   await options.before?.(ctx)
-  const calls: AgentCalls = { followups: [], steers: [], injections: [], cancels: 0, cancelOptions: undefined }
+  const calls: AgentCalls = { followups: [], steers: [], injections: [], cancels: 0, cancelOptions: undefined, wakes: 0 }
   // Every Agent the host binds shares the status `setStatus` moves, so a spec
   // that switches sessions keeps driving one scripted Agent; a child created
   // with `createChild` carries its own.
   let hostStatus: 'idle' | 'running' = options.running === true ? 'running' : 'idle'
   const childStatuses = new Map<SessionId, 'idle' | 'running'>()
   ctx.agents.setFactory({
-    async createAgent(ownerCtx: Context, createOptions: CreateAgentOptions): Promise<AgentHandle> {
+    async start(ownerCtx: Context, request: AgentStartRequest): Promise<AgentHandle> {
+      if (request.kind !== 'create') throw new Error(`the bench factory only starts empty Sessions, not ${request.kind}`)
       const session = await createLiveSession(ctx, {
-        id: createOptions.sessionId,
-        ...createOptions.meta === undefined ? {} : { meta: createOptions.meta },
+        id: request.sessionId,
+        ...request.meta === undefined ? {} : { meta: request.meta },
       })
       const agent: Agent = {
         id: session.id,
-        options: createOptions.agentOptions ?? {},
+        options: request.agentOptions ?? {},
         session,
-        model: scriptedModel(session, createOptions.agentOptions),
+        model: scriptedModel(session, request.agentOptions),
         inbox: createInboxStub(),
         get status() { return childStatuses.get(session.id) ?? hostStatus },
         ctx: ownerCtx,
@@ -561,14 +566,13 @@ export async function bench(options: {
         followup: (message) => { calls.followups.push(message) },
         steer: (message) => { calls.steers.push(message) },
         inject: (message) => { calls.injections.push(message) },
+        wake: () => { calls.wakes += 1 },
         whenIdle: () => Promise.resolve(),
       }
-      await createOptions.setup?.(ownerCtx, agent)
+      await request.setup?.(ownerCtx, agent)
       await registerTestAgent(ctx, agent)
       return { agent, dispose: () => Promise.resolve() }
     },
-    resume: () => Promise.reject(new Error('not used')),
-    createFromData: () => Promise.reject(new Error('not used')),
   })
   const { agent } = await ctx.agents.create({
     sessionId: 'session-tui-test' as Agent['id'],
@@ -745,6 +749,7 @@ export async function bench(options: {
       }
     },
     runTick,
+    armedTicks: () => armed.map(entry => entry.callback),
     tick(advanceMs = liveRefreshMs) {
       runTick(liveRefreshMs, advanceMs)
     },

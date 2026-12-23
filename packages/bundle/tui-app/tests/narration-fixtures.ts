@@ -8,7 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { SessionLogOffset, type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { applyChildComposition, childSessionMeta } from '@deepseek-ai/dsh-subagent'
 import { BTW_SANDBOXED_TOOLS, BTW_TOOLS, restrictBtwAgent } from '../src/btw.ts'
 import { Config } from '../src/index.ts'
@@ -63,8 +63,9 @@ export async function spawnChild(ctx: Context, parent: Agent, id: string): Promi
 }
 
 /**
- * Create a `/btw` side agent with the metadata and read-only restriction the
- * terminal gives it: `origin: 'subagent'` without a delegation depth.
+ * Create a `/btw` side agent over an empty working session, with the metadata
+ * and read-only restriction the terminal gives it: `origin: 'subagent'` without
+ * a delegation depth.
  * @param ctx - context that owns the side agent.
  * @param parent - the working agent whose session the side agent observes.
  * @returns the published side agent.
@@ -72,9 +73,7 @@ export async function spawnChild(ctx: Context, parent: Agent, id: string): Promi
 export async function spawnSide(ctx: Context, parent: Agent): Promise<Agent> {
   const handle = await ctx.agents.create({
     sessionId: brandString<SessionId>('side'),
-    meta: { cwd: process.cwd(), parentSession: parent.id, isSeeded: true, origin: 'subagent' },
-    seed: [],
-    inheritedEventCount: SessionLogOffset(0),
+    meta: { cwd: process.cwd(), parentSession: parent.id, origin: 'subagent' },
     setup: (agentCtx, agent) => {
       restrictBtwAgent(agentCtx, agent, { btwTools: BTW_TOOLS, btwSandboxedTools: BTW_SANDBOXED_TOOLS })
     },

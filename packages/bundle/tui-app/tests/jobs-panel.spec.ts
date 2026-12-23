@@ -64,6 +64,16 @@ describe('jobs panel text', () => {
     expect(rows).not.toContain('row 4')
   })
 
+  it('pages the job description above the command and keeps both on one row each', () => {
+    expect(jobDetailRows(job({ description: 'Run the\ntest suite' }), [], 3_000).slice(0, 4)).toEqual([
+      'running · 2s',
+      'Run the test suite',
+      'bash npm test',
+      'started 1970-01-01 00:00 UTC',
+    ])
+    expect(jobChoice(job({ description: 'Run the test suite' }), 3_000).description).toBe('running · 2s · bash npm test')
+  })
+
   it('says whether output may still come when a job wrote none', () => {
     expect(jobDetailRows(job(), [], 1_000).at(-1)).toBe('no output yet')
     expect(jobDetailRows(job({ status: 'completed', finishedAt: 1_000 }), [], 1_000).at(-1)).toBe('no output')

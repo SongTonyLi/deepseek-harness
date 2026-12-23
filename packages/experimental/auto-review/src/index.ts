@@ -23,6 +23,7 @@ import type {} from '@deepseek-ai/dsh-tool-registry-ptc/types'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { Context, FiberState } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { AuxiliaryModel, type AuxiliarySlot } from '@deepseek-ai/dsh-auxiliary-model'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-instructions'
 import {
@@ -728,9 +729,10 @@ async function readDecision(stream: AsyncIterable<StreamChunk>): Promise<AutoRev
   return parseDecision(final.text)
 }
 
-/** Review one frozen action; retry JSON syntax failures within the configured limit. */
+/** Review one frozen pending action with the selected review model; retry JSON syntax failures within the configured limit. */
 async function classifyRisk(
   ctx: Context,
+  slot: AuxiliarySlot,
   agent: Agent,
   exec: ToolExecution,
   signal: AbortSignal,
@@ -739,25 +741,31 @@ async function classifyRisk(
 ): Promise<AutoReviewDecision> {
   const cwd = await ctx.workingDirectory.ensure(agent, signal)
   const snapshot = snapshotAutoReview(agent, exec, cwd, shown)
-  shown.set(snapshot.pending.key, snapshot.pending.schema)
-  // This review prompt is sent only through ctx.llm.stream and never enters a Session log.
-  // The Session id also supplies provider routing and request-extension identity.
-  const request = (retry: boolean): GenerateOptions => deepFreeze({
-    provider: snapshot.provider,
-    model: snapshot.model,
-    system: REVIEW_POLICY,
-    messages: reviewMessages(snapshot, retry),
+  const { route, configure } = await slot.resolve({ provider: snapshot.provider, model: snapshot.model }, signal)
+  const call = {
+    ...route,
     ...config.temperature === 'provider-default' ? {} : { temperature: config.temperature },
-    sessionId: agent.session.id,
-    purpose: 'auto-review',
-    signal,
-  })
+  }
+  // A prepared call dispatches once, so every formatting retry prepares its own.
+  let prepared = await ctx.llm.prepareCall(call, signal, configure)
+  shown.set(snapshot.pending.key, snapshot.pending.schema)
+  // The review prompt stays outside the Session log.
+  // The Session id also supplies provider routing and request-extension identity.
   for (let retries = 0; ; retries += 1) {
+    const options: GenerateOptions = deepFreeze({
+      ...prepared.config,
+      system: REVIEW_POLICY,
+      messages: reviewMessages(snapshot, retries > 0),
+      sessionId: agent.session.id,
+      purpose: 'auto-review',
+      signal,
+    })
     try {
-      return await readDecision(ctx.llm.stream(request(retries > 0)))
+      return await readDecision(prepared.stream(options))
     } catch (error) {
       if (!(error instanceof ReviewerJsonError) || retries >= config.maxJsonRetries || signal.aborted) throw error
     }
+    prepared = await ctx.llm.prepareCall(call, signal, configure)
   }
 }
 
@@ -811,6 +819,13 @@ function migrationPreset(ctx: Context, session: Session): 'workspace-write' | 'd
 export function apply(ctx: Context, config: Config): void {
   // Retain the injected service while this context drains on disposal.
   const permissionPresets = ctx.permissionPresets
+  const slot = AuxiliaryModel.bindSlot(ctx, {
+    id: 'auto-review', defaultModel: 'primary', defaultEffort: 'inherit', notice: 'fullAccess',
+    label: {
+      en: 'Auto review', zh: '自动审查', ja: '自動レビュー', de: 'Automatische Prüfung',
+      es: 'Revisión automática', fr: 'Vérification automatique', pt: 'Revisão automática', ru: 'Автопроверка',
+    },
+  })
   let accepting = true
   const active = new Set<Promise<void>>()
   const shownBySession = new WeakMap<Session, ShownSchemas>()
@@ -849,7 +864,7 @@ export function apply(ctx: Context, config: Config): void {
           shown = new Map()
           shownBySession.set(agent.session, shown)
         }
-        const review = await classifyRisk(ctx, agent, exec, signal, shown, config).then(
+        const review = await classifyRisk(ctx, slot, agent, exec, signal, shown, config).then(
           decision => ({ ok: true as const, decision }),
           (error: unknown) => ({ ok: false as const, error }),
         )

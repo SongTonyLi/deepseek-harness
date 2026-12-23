@@ -1,6 +1,6 @@
 /** Workspace membership for terminal-owned sessions and local imports. */
 
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -18,39 +18,55 @@ describe('terminal workspaces', () => {
     await expect(attachSessionToWorkspace(new Context(), 'session-1' as SessionId, root)).resolves.toBeUndefined()
   })
 
-  it('reuses the canonical workspace and attaches each new session', async () => {
+  /** A Workspace record as the registry returns it: it names an environment, not a directory. */
+  function fakeWorkspace() {
     const attached: SessionId[] = []
-    const workspace = {
-      path: await realpath(root), sessionIds: [] as readonly SessionId[],
-      attachSession: (id: SessionId) => { attached.push(id); return Promise.resolve() },
+    return {
+      attached,
+      workspace: { attachSession: (id: SessionId) => { attached.push(id); return Promise.resolve() } },
     }
+  }
+
+  /**
+   * Provide a registry answering the lookups from fixed results.
+   * @param found - what each lookup answers; `created` is what `create` returns.
+   * @returns the context and the directories `create` was asked for.
+   */
+  function registry(found: { owner?: object; inDirectory?: object; created?: object }) {
     const created: string[] = []
     const ctx = new Context()
     ctx.provide('workspaceRegistry', {
-      list: () => [workspace],
-      create: (path: string) => { created.push(path); return Promise.resolve(workspace) },
+      list: () => found.inDirectory === undefined ? [] : [found.inDirectory],
+      resolveBySession: () => found.owner,
+      resolveByPath: () => Promise.resolve(found.inDirectory),
+      create: (path: string) => { created.push(path); return Promise.resolve(found.created ?? found.inDirectory) },
     } as never)
-    await expect(attachSessionToWorkspace(ctx, 'session-1' as SessionId, join(root, '.'))).resolves.toBe(workspace)
+    return { ctx, created }
+  }
+
+  it('reuses the workspace that starts in the directory and attaches each new session', async () => {
+    const { workspace, attached } = fakeWorkspace()
+    const { ctx, created } = registry({ inDirectory: workspace })
+    await expect(attachSessionToWorkspace(ctx, 'session-1' as SessionId, root)).resolves.toBe(workspace)
     expect(created).toEqual([])
     expect(attached).toEqual(['session-1'])
   })
 
-  it('creates a workspace when no canonical registration exists', async () => {
-    const attached: SessionId[] = []
-    const workspace = {
-      path: await realpath(root), sessionIds: [] as readonly SessionId[],
-      attachSession: (id: SessionId) => { attached.push(id); return Promise.resolve() },
-    }
-    const created: string[] = []
-    const workspaces: typeof workspace[] = []
-    const ctx = new Context()
-    ctx.provide('workspaceRegistry', {
-      list: () => workspaces,
-      create: (path: string) => { created.push(path); workspaces.push(workspace); return Promise.resolve(workspace) },
-    } as never)
-    await expect(workspaceForDirectory(ctx, root)).resolves.toBe(workspace)
-    await attachSessionToWorkspace(ctx, 'session-2' as SessionId, root)
-    expect(created).toEqual([await realpath(root)])
+  it('creates a workspace when none starts in the directory', async () => {
+    const { workspace, attached } = fakeWorkspace()
+    const { ctx, created } = registry({ created: workspace })
+    await expect(attachSessionToWorkspace(ctx, 'session-2' as SessionId, root)).resolves.toBe(workspace)
+    expect(created).toEqual([root])
     expect(attached).toEqual(['session-2'])
+  })
+
+  it('leaves a session with the workspace that already accounts it, whatever starts in its directory', async () => {
+    const owner = fakeWorkspace()
+    const other = fakeWorkspace()
+    const { ctx, created } = registry({ owner: owner.workspace, inDirectory: other.workspace })
+    await expect(attachSessionToWorkspace(ctx, 'session-3' as SessionId, root)).resolves.toBe(owner.workspace)
+    expect(created).toEqual([])
+    expect(other.attached).toEqual([])
+    expect(owner.attached).toEqual([])
   })
 })

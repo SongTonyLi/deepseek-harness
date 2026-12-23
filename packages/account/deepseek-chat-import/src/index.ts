@@ -20,7 +20,7 @@ import type {} from '@deepseek-ai/dsh-deepseek-account'
 import type {} from '@deepseek-ai/dsh-session-data'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-workspace'
-import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
+import type { EnvironmentStore, Workspace, WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { ExportSourceError } from './archive.ts'
 import { importDeepseekChatExport } from './importer.ts'
 import type { DeepseekChatImportWorkspace } from './importer.ts'
@@ -62,6 +62,21 @@ export interface Config {
   exportPollIntervalMs: number
   /** Account import: longest wait, in milliseconds, for the server to finish the export; the server-side export continues after it. */
   exportWaitTimeoutMs: number
+}
+
+/**
+ * Describe a registry Workspace as the importer reads it.
+ * @param environments - the registry's environments.
+ * @param workspace - the registered Workspace, or undefined for an unknown id.
+ * @returns the id, the main directory of the default environment, and the attach operation; undefined for an unknown id.
+ */
+function importTarget(environments: EnvironmentStore, workspace: Workspace | undefined): DeepseekChatImportWorkspace | undefined {
+  if (workspace === undefined) return undefined
+  return {
+    id: workspace.id,
+    path: environments.mainDirectory(workspace.defaultEnvironmentId),
+    attachSession: sessionId => workspace.attachSession(sessionId),
+  }
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -106,7 +121,7 @@ export default class DeepseekChatImportService extends TypertRemoteService {
         stagingDirectory: config.stagingDirectory,
         claim: () => this.claim('route'),
         // The registry lookup validates the wire id; an unknown id answers undefined.
-        workspace: id => ctx.workspaceRegistry.get(id as WorkspaceId),
+        workspace: id => importTarget(ctx.workspaceRegistry.environments, ctx.workspaceRegistry.get(id as WorkspaceId)),
         import: (archiveFd, workspace, onProgress, signal) => this.importArchive(archiveFd, workspace, onProgress, signal),
         failed: (error) => { ctx.logger.error('deepseek-chat-import: import failed', error) },
       }
@@ -184,7 +199,8 @@ export default class DeepseekChatImportService extends TypertRemoteService {
     const claim = this.claim('local')
     if (claim === undefined) throw new ExportSourceError('busy', 'another import is running')
     try {
-      const workspace = this.ctx.workspaceRegistry.get(workspaceId)
+      const registry = this.ctx.workspaceRegistry
+      const workspace = importTarget(registry.environments, registry.get(workspaceId))
       if (workspace === undefined) {
         throw new ExportSourceError('workspace-not-found', `workspace ${workspaceId} does not exist`)
       }

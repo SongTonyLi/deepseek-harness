@@ -13,13 +13,14 @@ import { FiberState, type Context, type Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
-import type { AgentOptions, AgentSetup, ModelSelection } from '@deepseek-ai/dsh-agent'
+import type { AgentHandle, AgentOptions, AgentSetup, AgentStartOptions, CreateAgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { BTW_SANDBOXED_TOOLS, BTW_TOOLS, btwSeed, restrictBtwAgent } from './btw.ts'
 import { installSubagentNarration } from './subagent-narration.ts'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { launchedThroughSsh, launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { SessionLogOffset, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-permission-presets'
+import type {} from '@deepseek-ai/dsh-session-data'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -47,7 +48,7 @@ import { attachSessionToWorkspace } from './workspace.ts'
 export const name = 'tui-app'
 
 /** Core services required before the terminal can start. */
-export const inject = ['agentDefaultModel', 'agents', 'sessions']
+export const inject = ['agentDefaultModel', 'agents', 'sessionData', 'sessions']
 
 /** Plugin config: the invocation resolved from this app's injected provider service, plus presentation tunables. */
 export interface Config {
@@ -279,20 +280,24 @@ async function observeBoundHistory(ctx: Context, id: SessionId): Promise<readonl
 interface CoreServices {
   agents: NonNullable<Context['agents']>
   defaultModel: NonNullable<Context['agentDefaultModel']>
+  sessionData: NonNullable<Context['sessionData']>
   sessions: NonNullable<Context['sessions']>
 }
 
 /**
- * Read the three injected services from the global store.
+ * Read the injected services from the global store.
  * @param ctx - plugin context.
  * @returns the services, or undefined when the tree already lost one of them.
  */
 function coreServices(ctx: Context): CoreServices | undefined {
   const agents = ctx.get('agents')
   const defaultModel = ctx.get('agentDefaultModel')
+  const sessionData = ctx.get('sessionData')
   const sessions = ctx.get('sessions')
-  if (agents === undefined || defaultModel === undefined || sessions === undefined) return undefined
-  return { agents, defaultModel, sessions }
+  if (agents === undefined || defaultModel === undefined || sessionData === undefined || sessions === undefined) {
+    return undefined
+  }
+  return { agents, defaultModel, sessionData, sessions }
 }
 
 /** Read the captured prefix without the interrupted-turn closers synthesized for a cold observation. */
@@ -388,7 +393,7 @@ function applyTuiDefaultPermission(ctx: Context, session: Session): void {
  * @returns the host.
  */
 export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: Pick<Config, 'btwTools' | 'btwSandboxedTools'>): SessionHost {
-  const { agents, defaultModel } = core
+  const { agents, defaultModel, sessionData } = core
   const presets = ctx.get('agentPresets')
   // `/model` writes the durable selection through `agent.model`; the Agent
   // scope only needs the pre-step notice that names a changed route.
@@ -403,8 +408,24 @@ export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: 
     await agentSetup(agentCtx, agent)
     applyTuiDefaultPermission(ctx, agent.session)
   }
+  /** Start an Agent on a new Session; a non-empty prefix is stored with the parent it came from. */
+  const start = async (
+    meta: NonNullable<CreateAgentOptions['meta']>,
+    inherited: { parent: SessionId; seed: readonly SessionEvent[]; inheritedEventCount: SessionLogOffset } | undefined,
+    options: AgentStartOptions,
+  ): Promise<AgentHandle> => {
+    const sessionId = brandString<SessionId>(`session-${randomUUID()}`)
+    if (inherited === undefined || inherited.seed.length === 0) return agents.create({ sessionId, meta, ...options })
+    const { parent, seed, inheritedEventCount } = inherited
+    const data = await sessionData.create(sessionId, { ...meta, isSeeded: true }, {
+      seed,
+      inheritedEventCount,
+      parentSource: { sessionId: parent, endSeq: inheritedEventCount },
+    })
+    return agents.createFromData(data, options)
+  }
   const bind = async (
-    open: (setup: AgentSetup) => ReturnType<typeof agents.create>,
+    open: (setup: AgentSetup) => Promise<AgentHandle>,
     history: readonly SessionEvent[],
     sessionCwd: string,
     setup: AgentSetup = agentSetup,
@@ -426,22 +447,17 @@ export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: 
     const model = initialSelection ?? defaultModel.currentSelection()
     const parent = fork === undefined ? undefined : agents.get(fork.parent)
     const agentPreset = fork === undefined ? presets?.defaultId : seedPreset(fork.seed, parent?.session.header.agentPreset)
-    const inheritedEventCount = SessionLogOffset(fork?.seed.length ?? 0)
-    return agents.create({
-      sessionId: brandString<SessionId>(`session-${randomUUID()}`),
-      ...fork === undefined ? {} : {
-        seed: fork.seed,
-        inheritedEventCount,
-        parentSource: { sessionId: fork.parent, endSeq: inheritedEventCount },
-      },
-      meta: {
+    return start(
+      {
         cwd: fork?.cwd ?? cwd,
         ...agentPreset === undefined ? {} : { agentPreset },
-        ...fork === undefined ? {} : { parentSession: fork.parent, isSeeded: true },
+        ...fork === undefined ? {} : { parentSession: fork.parent },
       },
-      agentOptions: agentOptionsFor(model),
-      setup,
-    })
+      fork === undefined
+        ? undefined
+        : { parent: fork.parent, seed: fork.seed, inheritedEventCount: SessionLogOffset(fork.seed.length) },
+      { agentOptions: agentOptionsFor(model), setup },
+    )
   }, fork?.seed ?? [], fork?.cwd ?? cwd, fork === undefined ? freshSetup : agentSetup)
   const resume = async (id: SessionId): Promise<BoundSession> => {
     const launch = defaultModel.currentSelection()
@@ -491,27 +507,23 @@ export function sessionHost(ctx: Context, core: CoreServices, cwd: string, btw: 
         // No parent Agent and no subagent catalog entry: the working Agent
         // neither owns nor lists the side agent, and the side agent is not
         // its continuable child, so it cannot message it.
-        return agents.create({
-          sessionId: brandString<SessionId>(`session-${randomUUID()}`),
-          ...seed.length === 0 ? {} : {
-            seed,
-            inheritedEventCount,
-            parentSource: { sessionId: session.id, endSeq: inheritedEventCount },
-          },
-          meta: {
+        return start(
+          {
             cwd: workdir,
             parentSession: session.id,
-            isSeeded: seed.length > 0,
             origin: 'subagent',
             ...agentPreset === undefined ? {} : { agentPreset },
           },
-          agentOptions: agentOptionsFor(model),
-          setup: (agentCtx, agent) => {
-            if (presets !== undefined) presets.composeFrom(agentCtx, parent.agent.ctx)
-            installModelSelection(agentCtx)
-            restrictBtwAgent(agentCtx, agent, btw)
+          { parent: session.id, seed, inheritedEventCount },
+          {
+            agentOptions: agentOptionsFor(model),
+            setup: (agentCtx, agent) => {
+              if (presets !== undefined) presets.composeFrom(agentCtx, parent.agent.ctx)
+              installModelSelection(agentCtx)
+              restrictBtwAgent(agentCtx, agent, btw)
+            },
           },
-        })
+        )
       }, [], workdir)
       // The seed's inbox splices carry the parent's queued prompts and context,
       // which the parent's own Agent claims. Left pending here, the side agent's
@@ -611,7 +623,6 @@ async function run(ctx: Context, config: Config, host: TuiHost): Promise<() => P
       env: process.env,
       now: () => Date.now(),
       tick: (callback, delayMs) => {
-        if (ctx.fiber.state !== FiberState.ACTIVE) return () => {}
         const dispose = ctx.effect(() => {
           const timer = setInterval(() => {
             if (ctx.fiber.state !== FiberState.ACTIVE) return

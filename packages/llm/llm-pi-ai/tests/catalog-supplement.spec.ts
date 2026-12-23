@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
+import type { BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
 import { catalogModels } from '../src/catalog.ts'
+import { CATALOG_SUPPLEMENT } from '../src/catalog-supplement-data.ts'
 import * as supplementModule from '../src/catalog-supplement.ts'
 
 afterEach(() => {
@@ -41,7 +44,7 @@ describe('catalog supplement', () => {
   it.each([
     { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } },
     { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
-  ])('lists $name under Anthropic with its request limits and pricing', ({ id, name, cost }) => {
+  ])('lists the installed $name under Anthropic with its request limits and pricing', ({ id, name, cost }) => {
     expect(catalogModels('anthropic').get(id)).toMatchObject({
       id,
       name,
@@ -56,7 +59,7 @@ describe('catalog supplement', () => {
     })
   })
 
-  it('supplements the OpenRouter DeepSeek V4.1 Flash 1214 model with its listed pricing', () => {
+  it('lists the installed OpenRouter DeepSeek V4.1 Flash 1214 model with its limits and pricing', () => {
     const model = catalogModels('openrouter').get('deepseek/deepseek-v4.1-flash-1214')
     expect(model).toMatchObject({
       id: 'deepseek/deepseek-v4.1-flash-1214',
@@ -64,10 +67,18 @@ describe('catalog supplement', () => {
       provider: 'openrouter',
       api: 'openai-completions',
       contextWindow: 1048576,
-      maxTokens: 393216,
-      cost: { input: 0.15, output: 0.6, cacheRead: 0.003 },
+      maxTokens: 943718,
+      cost: { input: 0.034, output: 0.6, cacheRead: 0.0165 },
       thinkingLevelMap: { off: 'none', low: 'low', high: 'high', max: 'max' },
     })
+  })
+
+  it('holds no entry for a model the installed catalog already lists', () => {
+    const shipped = Object.entries(CATALOG_SUPPLEMENT).flatMap(([provider, models]) => {
+      const installed = new Set<string>(getBuiltinModels(provider as BuiltinProvider).map(model => model.id))
+      return Object.keys(models).filter(id => installed.has(id)).map(id => `${provider}/${id}`)
+    })
+    expect(shipped).toEqual([])
   })
 
   it('returns no supplemental models for a provider route the supplement does not extend', () => {

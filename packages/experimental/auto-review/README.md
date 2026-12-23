@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Run Auto review on dsh profiles: stock `tui` enables it and starts fresh unconfigured sessions in `auto`, Web exposes it via session pickers once enabled, and headless selects it per run. Before each native or inner PTC call, the agent's model assesses the action; allowed calls run under Auto's sandbox policy (`workspace-write` when reads are confined, else `danger-full-access`), and denied calls ask the user. Default Web keeps it off until enabled. Auto review is experimental: it can misjudge risk and spend extra tokens.
+Run Auto review on dsh profiles: stock `tui` enables it and starts fresh unconfigured sessions in `auto`, Web exposes it via session pickers once enabled, and headless selects it per run. Before each native or inner PTC call, the selected review model assesses the action; allowed calls run under Auto's sandbox policy (`workspace-write` when reads are confined, else `danger-full-access`), and denied calls ask the user. Default Web keeps it off until enabled. Auto review is experimental: it can misjudge risk and spend extra tokens.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Run Auto review on dsh profiles: stock `tui` enables it and starts fresh unconfi
 <a id="use-this-package"></a>
 ## Use this package
 
-The review environment records the Session's current working directory for the pending action.
+The [`auto-review` slot](../../llm/auxiliary-model/README.md) defaults to the primary model. To change the review model or reasoning effort, open the **Settings** tab of **Auto authorization review** in **Plugins**. Choose a reviewer you trust with the working directory, retained history and pending action. Its decision can authorize Full access.
 
 ### Install into a profile
 
@@ -101,7 +101,7 @@ Unloading closes selection and review admission. If the application root remains
 
 #### What the model sees
 
-The reviewer uses the latest `request/header.config` provider and model with the shipped adapter's default reasoning. Its fixed `REVIEW_POLICY` replaces human approval for exactly one action: allow executes immediately with Full access. The user messages contain only the retained facts described above. It returns one strict JSON text object with `risk` and `decision`; deny may include a string `reason`. Reasoning blocks may precede that single text block. Only `low + allow`, `medium + allow/deny`, and `high + deny` are valid.
+The primary model comes from the latest `request/header.config`. An unsupported effort explicitly set for Auto review blocks the tool call. Without a task-specific effort, the reviewer inherits a supported shared effort only when following the auxiliary model. Otherwise the adapter supplies the default. Its fixed `REVIEW_POLICY` replaces human approval for exactly one action: allow executes immediately with Full access. The user messages contain only the retained facts described above. It returns one strict JSON text object with `risk` and `decision`; deny may include a string `reason`. Reasoning blocks may precede that single text block. Only `low + allow`, `medium + allow/deny`, and `high + deny` are valid.
 
 #### Token effect
 
@@ -109,7 +109,7 @@ One additional model request per supported call, without caching, retries, trunc
 
 #### KV Cache effect
 
-Each review's messages begin with all messages of the previous review, including its pending call, so routes that cache by prompt prefix, at message ends, or at a final marker with lookback reuse the policy and earlier history. Compaction, a cwd change, an earlier item leaving the surface, and the first review after a restart end that reuse once. Auto adds no dedicated runtime context or mode-switch prompt to the main agent. Each review request carries the reviewed Session's `sessionId` and `purpose: 'auto-review'` as model-hidden transport metadata. Routes that key prompt caching or request routing by Session, such as OpenAI `prompt_cache_key` and the `x-opencode-session` header that OpenCode requires, send reviews under that Session's key; [the DeepSeek Session-log upload](../../session/session-log-deepseek/README.md#request-field) contributes the canonical Session log when enabled and no registered exclusion matches.
+Each review's messages begin with all messages of the previous review, including its pending call, so routes that cache by prompt prefix, at message ends, or at a final marker with lookback reuse the policy and earlier history. A model change, compaction, a cwd change, an earlier item leaving the surface, and the first review after a restart end that reuse once. Auto adds no dedicated runtime context or mode-switch prompt to the main agent. Each review request carries the reviewed Session's `sessionId` and `purpose: 'auto-review'` as model-hidden transport metadata. Routes that key prompt caching or request routing by Session, such as OpenAI `prompt_cache_key` and the `x-opencode-session` header that OpenCode requires, send reviews under that Session's key; [the DeepSeek Session-log upload](../../session/session-log-deepseek/README.md#request-field) contributes the canonical Session log when enabled and no registered exclusion matches.
 
 ### Tool denial
 

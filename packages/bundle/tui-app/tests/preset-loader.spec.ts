@@ -109,6 +109,7 @@ async function create(ctx: Context, preset?: string) {
   const host = sessionHost(ctx, {
     agents: ctx.agents,
     defaultModel: ctx.agentDefaultModel,
+    sessionData: ctx.sessionData,
     sessions: ctx.sessions,
   }, process.cwd(), { btwTools: [...BTW_TOOLS], btwSandboxedTools: [...BTW_SANDBOXED_TOOLS] })
   const created = await host.create()
@@ -196,6 +197,7 @@ describe('TUI agent presets through the Loader', () => {
     const host = sessionHost(first.ctx, {
       agents: first.ctx.agents,
       defaultModel: first.ctx.agentDefaultModel,
+      sessionData: first.ctx.sessionData,
       sessions: first.ctx.sessions,
     }, process.cwd(), { btwTools: [...BTW_TOOLS], btwSandboxedTools: [...BTW_SANDBOXED_TOOLS] })
     const forked = await host.fork(id)
@@ -209,6 +211,7 @@ describe('TUI agent presets through the Loader', () => {
     const resumedHost = sessionHost(resumedTree.ctx, {
       agents: resumedTree.ctx.agents,
       defaultModel: resumedTree.ctx.agentDefaultModel,
+      sessionData: resumedTree.ctx.sessionData,
       sessions: resumedTree.ctx.sessions,
     }, process.cwd(), { btwTools: [...BTW_TOOLS], btwSandboxedTools: [...BTW_SANDBOXED_TOOLS] })
     const resumed = await resumedHost.resume(id)

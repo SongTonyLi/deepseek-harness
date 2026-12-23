@@ -14,6 +14,13 @@
   config:
     defaultEnabled: true
 
+# Session titles stay on the conversation's model. The base default sends them
+# to DeepSeek Flash when a DeepSeek sign-in or API key is configured, which
+# gives a second provider session content and bills it.
+- id: auxiliary-model-session-title
+  config:
+    model: primary
+
 # The terminal's standard preset is an empty revision over the existing global
 # TUI composition. Chat declares its isolated rows in presets/chat.patch.yml.
 - id: agent-preset-registry

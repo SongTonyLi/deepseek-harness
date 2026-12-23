@@ -86,8 +86,8 @@ export function jobChoice(job: JobView, now: number): { value: string; label: st
 }
 
 /**
- * The detail page of one job: its status line, label, start, and the tail
- * of its retained output.
+ * The detail page of one job: its status line, the description its caller
+ * gave when there is one, label, start, and the tail of its retained output.
  * @param job - the job.
  * @param chunks - the retained output chunks, in offset order.
  * @param now - the wall clock.
@@ -95,7 +95,8 @@ export function jobChoice(job: JobView, now: number): { value: string; label: st
  */
 export function jobDetailRows(job: JobView, chunks: readonly JobChunk[], now: number): string[] {
   const status = [job.status, ...job.detail === undefined ? [] : [job.detail], jobElapsed(job, now)].join(SEPARATOR)
-  const rows = [status, job.label, `started ${formatTimestamp(job.startedAt)} UTC`]
+  const description = job.description === undefined ? [] : [oneLine(job.description)]
+  const rows = [status, ...description, job.label, `started ${formatTimestamp(job.startedAt)} UTC`]
   if (job.progress !== undefined) rows.push(job.progress)
   const output = chunks.map(chunk => chunk.text).join('').replace(/\n$/u, '')
   if (output === '') {
@@ -122,10 +123,10 @@ export function settledToast(job: JobView, notified: boolean): string {
 }
 
 /**
- * A label on one line.
- * @param label - the job label, which a command can spread over lines.
- * @returns the label with each line break as one space.
+ * A job's label or description on one line.
+ * @param text - the text, which a command or a model can spread over lines.
+ * @returns the text with each line break as one space.
  */
-function oneLine(label: string): string {
-  return label.replace(/\s*\n\s*/gu, ' ')
+function oneLine(text: string): string {
+  return text.replace(/\s*\n\s*/gu, ' ')
 }
