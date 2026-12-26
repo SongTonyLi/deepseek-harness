@@ -1,17 +1,12 @@
 /**
- * Credential recognition and display masking for user text: the linear
- * scanner, its format tables, and the masked display text that the browser
- * and the terminal draw. The input text is never changed.
- *
+ * Display masking for credentials recognized by the shared text scanner.
  * @module @deepseek-ai/dsh-util-credential-mask
  */
 
-import { CredentialScanner } from './credential-scanner.ts'
-import { formatTables } from './format-tables.ts'
+import { CredentialScanner } from '@deepseek-ai/dsh-util-text-secrets'
+import { CredentialMasks } from './credential-masks.ts'
 
-export { MASK } from './credential-masks.ts'
-export { CredentialScanner } from './credential-scanner.ts'
-export { formatTables } from './format-tables.ts'
+export { MASK, CredentialMasks } from './credential-masks.ts'
 
 /**
  * Draws the display form of user text. An owner creates one with
@@ -33,16 +28,16 @@ export interface CredentialMasker {
  * @returns a masker with its own scanner; no draw state is shared between maskers.
  */
 export function createCredentialMasker(): CredentialMasker {
-  const scanner = new CredentialScanner(formatTables())
+  const scanner = new CredentialScanner()
+  const masks = new CredentialMasks()
   return {
     mask(text: string): string {
       let shown = ''
       let from = 0
-      let node = scanner.match(text, from)
-      while (node !== undefined && node.end > from) {
-        shown += text.slice(from, node.start) + node.data.masked
-        from = node.end
-        node = scanner.match(text, from)
+      while (scanner.find(text, from)) {
+        const { start, end, kind, privateKey } = scanner
+        shown += text.slice(from, start) + masks.masked(text, kind, !privateKey, start, end)
+        from = end
       }
       return shown + text.slice(from)
     },

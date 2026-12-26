@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, LlmAdapter, LlmError, type BuiltinLlmFailureCode, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import SessionContinuation from '@deepseek-ai/dsh-session-continuation'
@@ -39,12 +39,12 @@ async function setup(options: { code?: BuiltinLlmFailureCode; service?: boolean;
   const adapter = new Adapter(options.code ?? 'SERVER')
   ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
   if (options.service !== false) await ctx.plugin(SessionContinuation)
-  const agent = await ctx.agentLoop.create(SessionId('retry-app'), { provider: 'mock', model: 'mock' })
+  const agent = await createTestAgent(ctx, SessionId('retry-app'), { provider: 'mock', model: 'mock' })
   const bind = (value: typeof agent): BoundSession => ({
     agent: value, history: value.session.ownEvents(), dispose: () => Promise.resolve(),
   })
   const child = options.child === true
-    ? await ctx.agentLoop.create(SessionId('retry-child'), { provider: 'mock', model: 'mock' }) : undefined
+    ? await createTestAgent(ctx, SessionId('retry-child'), { provider: 'mock', model: 'mock' }) : undefined
   if (child !== undefined) {
     ctx.provide('subagents', {
       rootOf: () => agent,
@@ -53,7 +53,7 @@ async function setup(options: { code?: BuiltinLlmFailureCode; service?: boolean;
     } as never)
   }
   let nextId = 0
-  const create = async (): Promise<BoundSession> => bind(await ctx.agentLoop.create(SessionId(`retry-new-${String(++nextId)}`), { provider: 'mock', model: 'mock' }))
+  const create = async (): Promise<BoundSession> => bind(await createTestAgent(ctx, SessionId(`retry-new-${String(++nextId)}`), { provider: 'mock', model: 'mock' }))
   const host: SessionHost = {
     create, resume: create, fork: create,
     observe: async () => child === undefined ? create() : bind(child),

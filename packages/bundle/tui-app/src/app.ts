@@ -41,7 +41,9 @@ import { AuthorizationDeclinedError, type AuthorizationPrompt } from '@deepseek-
 import { formatFileMention } from '@deepseek-ai/dsh-file-reference'
 import { ReasoningEffortId, assembleAssistantStream, boundContextSummary, createUserMessage, type LlmModelReasoningInfo, type MessageId, type StreamChunk, type TokenUsage, type ToolCallId, type ToolResultMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 
-declare module '@deepseek-ai/dsh-llm' {
+import type {} from '@deepseek-ai/dsh-llm/types'
+
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** Terminal-surface attribution; readers preserve the notice without this producer.
      * The transcript uses the kind to draw the row as injected context rather than a prompt.

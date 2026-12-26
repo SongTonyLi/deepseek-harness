@@ -7,7 +7,9 @@ export type TuiTestContextSource = ContextFormed & {
   readonly kind: 'tui-test-context'
 }
 
-declare module '@deepseek-ai/dsh-llm' {
+import type {} from '@deepseek-ai/dsh-llm/types'
+
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'tui-test-context': TuiTestContextSource
   }

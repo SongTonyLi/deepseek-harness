@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.4.0-rc.1/credential-scanner/guide.md
+/:
+  en: 3be439db68158f57
+  zh: 9b027d060ccc8a81
+/scan-credentials-with-dsh-util-text-secrets:
+  en: ae15318c8efea748
+  zh: f30c47c807e28e08
+/scan-credentials-with-dsh-util-text-secrets/change:
+  en: 97bc681c0b33c3a7
+  zh: f167cb6247cc8c21
+/scan-credentials-with-dsh-util-text-secrets/migration:
+  en: 639eedeb75159e44
+  zh: ab2c083f2a5ad7e4

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import { CredentialScanner, formatTables } from '@deepseek-ai/dsh-util-credential-mask'
+import { createSecretRule } from '../src/client/secret-rule.ts'
 import { SecretText } from '../src/client/SecretText.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
@@ -59,7 +59,8 @@ const partitionCases = [
 
 describe('SecretText', () => {
   it.each(partitionCases)('preserves inline partitions when revealing $name', ({ text, maskedParts, rawParts }) => {
-    const node = new CredentialScanner(formatTables()).match(text, 0)!
+    const node = createSecretRule().match(text, 0, { read: () => undefined })
+    if (node?.id !== 'secret') throw new Error('Expected a credential')
     const raw = text.slice(node.start, node.end)
     const view = render(<SecretText {...props(raw, true, en, node)} />)
     const value = view.container.querySelector('[data-secret] > span')!

@@ -1,6 +1,5 @@
-/** Credential masking for display: the masker and the format tables its scanner reads. */
+/** Credential masking for display: the terminal display form. */
 import { describe, expect, it } from 'vitest'
-import { formatTables } from '../src/format-tables.ts'
 import { createCredentialMasker } from '../src/index.ts'
 
 // Samples are assembled at run time so the repository holds no literal in a credential format.
@@ -38,23 +37,5 @@ describe('createCredentialMasker', () => {
     const other = createCredentialMasker()
     expect(other.mask('postgres://admin:p4ss-W0rd@db.internal:5432/app')).toBe(`postgres://admin:${stars(9)}@db.internal:5432/app`)
     expect(masker.mask(`${key}用这个`)).toBe(other.mask(`${key}用这个`))
-  })
-})
-
-describe('formatTables', () => {
-  it('gives each owner separate lookup storage with the same formats', () => {
-    const first = formatTables()
-    const second = formatTables()
-    expect(first).toEqual(second)
-    expect(first).not.toBe(second)
-    expect(first.classes).not.toBe(second.classes)
-    expect(first.literalMin).not.toBe(second.literalMin)
-    expect(first.ending).not.toBe(second.ending)
-  })
-
-  it('finds format starts through grouped literals only, so scanning cannot backtrack', () => {
-    const literals = formatTables().prefixSource.replace(/\\./gu, '').replaceAll('(?:', '').replaceAll(')', '')
-    expect(literals.split('|').length).toBeGreaterThan(20)
-    expect(literals).not.toMatch(/[*+?{}()[\].^$]/u)
   })
 })

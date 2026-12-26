@@ -9,7 +9,7 @@ kind: "package-library"
 
 ## 概述
 
-调用方可以按公开凭据格式识别用户文本中的凭据，并在不引入 UI 插件的情况下以遮蔽形式绘制。遮蔽文本保留换行与每个服务商前缀，输入文本从不被修改，因此复制、导出与模型请求仍使用原文。本包没有运行时依赖。
+调用方可以按公开凭据格式识别用户文本中的凭据，并在不引入 UI 插件的情况下以遮蔽形式绘制。遮蔽文本保留换行与每个服务商前缀，输入文本从不被修改，因此复制、导出与模型请求仍使用原文。
 
 ## 目录
 
@@ -39,7 +39,7 @@ const shown = masker.mask(`use ${sample} for the call`)
 
 ### 扫描凭据
 
-`new CredentialScanner(formatTables())` 通过 `match(text, from)` 返回位于偏移量或其之后最近的凭据。每个节点携带原文的 `start` 与 `end` 以及显示形式 `data.masked`。扫描器在返回节点之前不分配内存，并记住最近查询的文本，因此对同一文本的查询共享工作。
+如只需查找凭据范围，请使用 [`dsh-util-text-secrets`](../text-secrets/README.zh.md) 的 `CredentialScanner`。
 
 -----
 
@@ -49,16 +49,13 @@ const shown = masker.mask(`use ${sample} for the call`)
 <details>
 <summary>实现细节——点击展开</summary>
 
-`formatTables()` 从公开的凭据格式推导独立的查找表。每个扫描器所有者创建一次查找表，并通过扫描器复用。每个格式检查都是有界的字符比较，或在首个类外字符处停止的粘性 `[class]*` 匹配，因此没有任何格式会回溯。仅含字面量的交替式用于找到格式可能开始的位置，扫描会在可能与下一个字面量重叠的字面量内部继续。
+`CredentialMasks` 按扫描器给出的凭据类型和范围生成显示文本。Web 和 TUI 使用相同的遮蔽规则，各自保留扫描状态。
 
 ### 源码地图
 
 | 文件 | 作用 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | `createCredentialMasker()`、`CredentialMasker` 与包导出 |
-| [`src/credential-formats.ts`](src/credential-formats.ts) | 公开的凭据格式及其字符类 |
-| [`src/format-tables.ts`](src/format-tables.ts) | 从格式推导的查找表 |
-| [`src/credential-scanner.ts`](src/credential-scanner.ts) | 返回最近凭据范围的线性扫描器 |
 | [`src/credential-masks.ts`](src/credential-masks.ts) | 凭据范围的显示形式，由共享标记字符串构成 |
 
 </details>
@@ -69,7 +66,7 @@ const shown = masker.mask(`use ${sample} for the call`)
 ## 进一步探索
 
 - [工具包地图](../README.zh.md) — 相邻的无状态辅助模块。
-- [客户端 secret 规则](../../client/ui-secret-mask/README.zh.md) — 包装本扫描器的浏览器 `secret` 用户文本规则。
+- [客户端 secret 规则](../../client/ui-secret-mask/README.zh.md) — 使用这些遮蔽规则的浏览器 `secret` 用户文本规则。
 - [凭据匹配性能](../../../.agents/notes/archived/testing/2026-10-11-user-text-credential-matching.md) — 线性匹配器及其时间与分配门禁。
 
 -----

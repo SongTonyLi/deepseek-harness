@@ -6,7 +6,7 @@ import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-t
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { createLiveSession, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import GoalService from '@deepseek-ai/dsh-goal'
 import * as NoProgressReminder from '../src/index.ts'
 import type { Config } from '../src/index.ts'
@@ -109,7 +109,7 @@ describe('default idle threshold with an active goal', () => {
       ...scriptIdleTurns(5),
       textResponse('after nudge'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     ctx.goals.create(agent, { objective: 'Ship the feature' })
     await runTurns(agent, 5)
     expect(reminders(agent)).toHaveLength(0)
@@ -137,7 +137,7 @@ describe('mutating reset and non-mutating tools', () => {
       textResponse('turn 3'),
       textResponse('turn 4'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 3)
     expect(reminders(agent)).toHaveLength(0)
     agent.followup(createUserMessage({
@@ -157,7 +157,7 @@ describe('mutating reset and non-mutating tools', () => {
       textResponse('turn 2 failed edit'),
       textResponse('turn 3'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 2)
     expect(reminders(agent)).toHaveLength(0)
     agent.followup(createUserMessage({
@@ -177,7 +177,7 @@ describe('mutating reset and non-mutating tools', () => {
       textResponse('idle'),
       textResponse('after'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 2)
     expect(reminders(agent)).toHaveLength(0)
     agent.followup(createUserMessage({
@@ -195,7 +195,7 @@ describe('mutating reset and non-mutating tools', () => {
       textResponse('not a match'),
       textResponse('after'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 1)
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'continue' }],
@@ -219,7 +219,7 @@ describe('mutating reset and non-mutating tools', () => {
       textResponse('idle'),
       textResponse('after'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 1)
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'continue' }],
@@ -237,7 +237,7 @@ describe('goal gating', () => {
       ...scriptIdleTurns(1),
       textResponse('after'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 1)
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'continue' }],
@@ -253,7 +253,7 @@ describe('goal gating', () => {
       ...scriptIdleTurns(1),
       textResponse('after'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 1)
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'continue' }],
@@ -271,7 +271,7 @@ describe('goal gating', () => {
       textResponse('paused turn'),
       textResponse('after'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     const goal = ctx.goals.create(agent, { objective: 'Ship the feature' })
     await runTurns(agent, 1)
     ctx.goals.pause(agent, goal)
@@ -289,7 +289,7 @@ describe('goal gating', () => {
       ...scriptIdleTurns(1),
       textResponse('after complete'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     const goal = ctx.goals.create(agent, { objective: 'Ship the feature' })
     await runTurns(agent, 1)
     ctx.goals.complete(agent, goal)
@@ -307,7 +307,7 @@ describe('goal gating', () => {
       ...scriptIdleTurns(1),
       textResponse('after clear'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     const goal = ctx.goals.create(agent, { objective: 'Ship the feature' })
     await runTurns(agent, 1)
     ctx.goals.clear(agent, goal)
@@ -331,7 +331,7 @@ describe('turn counting and injection cadence', () => {
       toolCallResponse('t2b', 'todo_write', {}),
       textResponse('second turn'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 1)
     expect(reminders(agent)).toHaveLength(0)
     agent.followup(createUserMessage({
@@ -349,7 +349,7 @@ describe('turn counting and injection cadence', () => {
       textResponse('nudge 1'),
       textResponse('nudge 2'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 1)
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'continue' }],
@@ -381,8 +381,8 @@ describe('turn counting and injection cadence', () => {
       ...scriptIdleTurns(1),
       textResponse('b after'),
     ]))
-    const agentA = await ctx.agentLoop.create(SessionId('a'), { provider: 'mock-a', model: 'a' })
-    const agentB = await ctx.agentLoop.create(SessionId('b'), { provider: 'mock-b', model: 'b' })
+    const agentA = await createTestAgent(ctx, SessionId('a'), { provider: 'mock-a', model: 'a' })
+    const agentB = await createTestAgent(ctx, SessionId('b'), { provider: 'mock-b', model: 'b' })
     await runTurns(agentA, 1)
     await runTurns(agentB, 1)
     agentB.followup(createUserMessage({
@@ -396,7 +396,7 @@ describe('turn counting and injection cadence', () => {
 
   it('does not inject when a later listener rejects the step', async () => {
     const ctx = await harness({ idleTurns: 1, requireGoal: false })
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     const signal = new AbortController().signal
     const decision = await agentEvents(ctx, agent).waterfall(
       'agent/pre-step',
@@ -415,7 +415,7 @@ describe('turn counting and injection cadence', () => {
 
   it('does not throw when pre-step sees a non-live agent while goals are mounted', async () => {
     const ctx = await harness({ idleTurns: 1 }, { goals: true })
-    const agent = await ctx.agentLoop.create(SessionId('dsh-badge-snapshot'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('dsh-badge-snapshot'), { provider: 'mock', model: 'mock' })
     ctx.goals.create(agent, { objective: 'Ship the feature' })
     const stale = Object.create(agent) as Agent
     const signal = new AbortController().signal
@@ -441,7 +441,7 @@ describe('turn counting and injection cadence', () => {
       ...scriptIdleTurns(1),
       textResponse('after'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('a1'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 1)
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'continue' }],
@@ -469,7 +469,7 @@ describe('HMR safety', () => {
       ...scriptIdleTurns(1),
       textResponse('after dispose'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('hmr'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('hmr'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 1)
     await fiber.dispose()
     agent.followup(createUserMessage({
@@ -523,7 +523,7 @@ describe('Cursor subscription route', () => {
       ...scriptIdleTurns(1),
       textResponse('after'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('not-cursor'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, SessionId('not-cursor'), { provider: 'mock', model: 'mock' })
     await runTurns(agent, 1)
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'continue' }],
@@ -539,7 +539,7 @@ describe('Cursor subscription route', () => {
       ...scriptIdleTurns(1),
       textResponse('after'),
     ]))
-    const agent = await ctx.agentLoop.create(SessionId('cursor-route'), {
+    const agent = await createTestAgent(ctx, SessionId('cursor-route'), {
       provider: 'cursor',
       model: 'composer-2',
     })
