@@ -2,7 +2,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { checkpointRowsOf, MemorySessionDataService, mountAgentLoopTestDependencies, restoreCheckpoint } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { checkpointRowsOf, createTestAgent, MemorySessionDataService, mountAgentLoopTestDependencies, restoreCheckpoint } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 import type { BuiltinLlmFailureCode, GenerateOptions, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -45,7 +45,7 @@ async function setup(code: BuiltinLlmFailureCode = 'SERVER') {
   const adapter = new ContinuationAdapter(code)
   ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
   const fiber = await ctx.plugin(SessionContinuation)
-  const agent = await ctx.agentLoop.create(SessionId('continuation-test'), { provider: 'mock', model: 'mock' })
+  const agent = await createTestAgent(ctx, SessionId('continuation-test'), { provider: 'mock', model: 'mock' })
   return { ctx, fiber, agent, adapter }
 }
 

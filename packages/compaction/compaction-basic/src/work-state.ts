@@ -11,7 +11,9 @@ import { boundContextSummary, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 
-declare module '@deepseek-ai/dsh-llm' {
+import type {} from '@deepseek-ai/dsh-llm/types'
+
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** Work-state attribution; readers preserve the notice without this producer.
      * Its admission uses the kind to avoid repeated injection.

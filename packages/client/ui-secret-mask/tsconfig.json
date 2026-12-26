@@ -25,6 +25,9 @@
     },
     {
       "path": "../../util/credential-mask"
+    },
+    {
+      "path": "../../util/text-secrets"
     }
   ]
 }

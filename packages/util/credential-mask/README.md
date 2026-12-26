@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Callers can recognize credentials in user text by their published formats and draw them masked without importing a UI plugin. The masked text keeps line breaks and each provider prefix, and the input is never changed, so copy, export, and model requests keep the original text. The package has no runtime dependencies.
+Callers can recognize credentials in user text by their published formats and draw them masked without importing a UI plugin. The masked text keeps line breaks and each provider prefix, and the input is never changed, so copy, export, and model requests keep the original text.
 
 ## Table of Contents
 
@@ -39,7 +39,7 @@ const shown = masker.mask(`use ${sample} for the call`)
 
 ### Scan for credentials
 
-`new CredentialScanner(formatTables())` finds the nearest credential at or after an offset through `match(text, from)`. Each node carries the original `start` and `end` and the display form `data.masked`. The scanner allocates nothing before it returns a node and memoizes the last queried text, so queries over one text share their work.
+To locate credential ranges without masking them, use `CredentialScanner` from [`dsh-util-text-secrets`](../text-secrets/README.md).
 
 -----
 
@@ -49,16 +49,13 @@ const shown = masker.mask(`use ${sample} for the call`)
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-`formatTables()` derives independent lookup tables from the published credential formats. Each scanner owner creates its tables once and reuses them through its scanner. Each format check is a bounded character comparison or a sticky `[class]*` run that stops at the first character outside its class, so no format backtracks. A literal-only alternation finds where a format can begin, and the scan resumes inside a literal that can overlap the next one.
+`CredentialMasks` formats each range according to the kind reported by the scanner. Web and TUI use the same masking rules but keep separate scan state.
 
 ### Source map
 
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | `createCredentialMasker()`, `CredentialMasker`, and the package exports |
-| [`src/credential-formats.ts`](src/credential-formats.ts) | The published credential formats and their character classes |
-| [`src/format-tables.ts`](src/format-tables.ts) | Lookup tables derived from the formats |
-| [`src/credential-scanner.ts`](src/credential-scanner.ts) | The linear scanner that returns the nearest credential range |
 | [`src/credential-masks.ts`](src/credential-masks.ts) | Display forms of credential ranges, built from shared mark strings |
 
 </details>
@@ -69,7 +66,7 @@ const shown = masker.mask(`use ${sample} for the call`)
 ## Further Exploration
 
 - [Utility package map](../README.md) — adjacent stateless helpers.
-- [Client secret rule](../../client/ui-secret-mask/README.md) — the browser `secret` user-text rule that wraps this scanner.
+- [Client secret rule](../../client/ui-secret-mask/README.md) — the browser `secret` user-text rule that uses these masks.
 - [Credential matching performance](../../../.agents/notes/archived/testing/2026-10-11-user-text-credential-matching.md) — the linear matcher and its time and allocation gates.
 
 -----

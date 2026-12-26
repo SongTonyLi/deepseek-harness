@@ -23,6 +23,7 @@ import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { createTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NoProgressReminder from '../src/index.ts'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -122,7 +123,7 @@ describe('real Loader composition', () => {
       textResponse('idle'),
       textResponse('after nudge'),
     ]))
-    const agent = await loaded.agentLoop.create(SessionId('composed'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(loaded, SessionId('composed'), { provider: 'mock', model: 'mock' })
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'go' }],
       source: { kind: 'user' },

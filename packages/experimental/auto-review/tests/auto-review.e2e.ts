@@ -174,7 +174,7 @@ async function mount(ctx: Context, workspace: string, dshHome: string, container
   })
   await ctx.plugin(ToolFs)
   await ctx.plugin(ToolBash)
-  await ctx.plugin(NodePtcRuntime, { executionMode: 'per-call' })
+  await ctx.plugin(NodePtcRuntime, {})
   await ctx.plugin(AutoReview, { temperature: AutoReview.Config().temperature, maxJsonRetries: 0 })
   await ctx.plugin(AgentLoop, {})
 }

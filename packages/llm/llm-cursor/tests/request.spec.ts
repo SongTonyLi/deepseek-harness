@@ -22,7 +22,9 @@ import {
 } from '../src/native/agent_pb.ts'
 import type { AgentRunRequest } from '../src/native/agent_pb.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+import type {} from '@deepseek-ai/dsh-llm/types'
+
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'cursor-test-context': { kind: 'cursor-test-context' } & import('@deepseek-ai/dsh-llm').ContextFormed
   }

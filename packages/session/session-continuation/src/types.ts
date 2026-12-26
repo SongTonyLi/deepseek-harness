@@ -9,7 +9,9 @@ export type SessionRequestId = Branded<'session-request-id'>
 /** Durable empty retry source, retaining caller attribution. */
 export type RetrySource = { kind: 'retry'; rpcId: SessionRequestId; clientTimeZone?: string; principal?: Principal }
 
-declare module '@deepseek-ai/dsh-llm' {
+import type {} from '@deepseek-ai/dsh-llm/types'
+
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** Empty retry user message with prompt correlation and caller metadata. */
     'retry-rpc': RetrySource
