@@ -925,6 +925,8 @@ export class TuiApp {
   private cursor: TranscriptCursor | undefined
   /** The section drawn with the focus gutter right now; set only by {@link TuiApp.settleFrame}. */
   private highlighted: HeldSection | undefined
+  /** Clickable fold-row locations from the last settled frame. */
+  private foldHits: { line: number; block: ToolBlock; aboveWindow: boolean }[] = []
   /** The segment the status bar holds; read only while the bar has focus. */
   private barSelection: FooterSegmentId = FIRST_FOOTER_SEGMENT
   /** The descendant listing the last reconcile produced, in pre-order. */
@@ -3408,8 +3410,14 @@ export class TuiApp {
       // The reader can take the terminal while the report is on its way, and
       // its screen draws none of the keys this frame recorded.
       if (this.readerScreen.active) return
-      const key = keyAt(frame.keys, frame.cursorLine + cell.row - cursorRow, cell.column)
-      if (key !== undefined) pointer.press(key)
+      const clickedLine = frame.cursorLine + cell.row - cursorRow
+      const key = keyAt(frame.keys, clickedLine, cell.column)
+      if (key !== undefined) {
+        pointer.press(key)
+        return
+      }
+      const hit = this.foldHits.find(entry => entry.line === clickedLine)
+      if (hit !== undefined) this.toggleBlock(hit.block, hit.aboveWindow)
     })
   }
 
@@ -4234,6 +4242,25 @@ export class TuiApp {
       // reader gives the screen back.
       this.notice(ABOVE_WINDOW_NOTICE)
       this.openReader(section.cursor)
+      return
+    }
+    block.setExpanded(!block.isExpanded())
+    this.tui.requestRender()
+  }
+
+  /**
+   * Toggle one clicked tool card's fold state, or open the reader when that
+   * card has scrolled above the repaint window.
+   * @param block - the clicked tool card.
+   * @param aboveWindow - whether the card starts above the repaint floor.
+   */
+  private toggleBlock(block: ToolBlock, aboveWindow: boolean): void {
+    if (aboveWindow) {
+      const index = navigableBlocks(this.chat.children).indexOf(block)
+      if (index !== -1) {
+        this.notice(ABOVE_WINDOW_NOTICE)
+        this.openReader({ block: index, part: 0 })
+      }
       return
     }
     block.setExpanded(!block.isExpanded())
@@ -6089,14 +6116,22 @@ export class TuiApp {
     let start = this.header.render(width).length
     let wantedStart: number | undefined
     let changed = false
+    const foldHits: { line: number; block: ToolBlock; aboveWindow: boolean }[] = []
     for (const child of this.chat.children) {
+      const floor = repaintFloor(start, viewportTop)
       if (isSectionSource(child) && child === wanted?.block) wantedStart = start
-      if (child instanceof ContextUsageBlock) child.setRepaintFloor(repaintFloor(start, viewportTop))
+      if (child instanceof ContextUsageBlock) child.setRepaintFloor(floor)
       if (fades && (child instanceof AssistantBlock || child instanceof ToolBlock)) {
-        if (child.setRepaintFloor(repaintFloor(start, viewportTop))) changed = true
+        if (child.setRepaintFloor(floor)) changed = true
       }
-      start += child.render(width).length
+      const rendered = child.render(width)
+      if (child instanceof ToolBlock) {
+        const offset = child.foldLine()
+        if (offset !== undefined) foldHits.push({ line: start + offset, block: child, aboveWindow: floor > 0 })
+      }
+      start += rendered.length
     }
+    this.foldHits = foldHits
     // A block that carries the mark right now was inside the window when this
     // guard put it there, and the window the guard is handed already covers
     // what this frame will impose, so taking the mark off again is repaintable.
@@ -6329,7 +6364,8 @@ export class TuiApp {
           const patch = block.name === 'apply_patch'
           const meta = event.data.meta
           const stopped = patch && typeof meta === 'object' && meta !== null && !Array.isArray(meta) && meta.stopped === true
-          const body = withFailureReason(toolResultBody(view, result.content, patch), isError ? event.data.error?.reason : undefined)
+          const reason = isError ? event.data.error?.reason : undefined
+          const body = withFailureReason(toolResultBody(view, result.content, patch, block.title), reason)
           const outcome = toolOutcomeFromResult(view, isError, stopped)
           block.setResult(body.lines, outcome.kind === 'failed', body.code, body.diff, body, outcome)
         } else {
@@ -6715,6 +6751,7 @@ export class TuiApp {
       return
     }
     const block = new ToolBlock(this.theme, name, call, this.turn)
+    block.setStacked(this.chat.children.at(-1) instanceof ToolBlock)
     if (isSubagentTool(name)) block.setSubagent(subagentRowFacts(args))
     block.setExpanded(this.toolsExpanded)
     this.toolBlocks.set(callId, block)

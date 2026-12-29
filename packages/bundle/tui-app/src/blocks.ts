@@ -41,7 +41,10 @@ import type { DiffMark } from './diff.ts'
 import type { CardFlow, FlowBand } from './pace.ts'
 import { TailWrappedText } from './tail-wrap.ts'
 import { bandDiffRows, bandRow, markdownTheme, type CodeHighlighter, type Palette } from './style.ts'
-import { foldMarker, foldRows, paintCodeRows, SHELL_COMMAND_PREFIX, shellCommandBody, type CodeSpan, type SubagentRowFacts, type ToolCallText } from './transcript.ts'
+import {
+  foldMarker, foldRows, foldTailRows, paintCodeRows, SHELL_COMMAND_PREFIX, shellCommandBody, shellFoldMarker,
+  type CodeSpan, type SubagentRowFacts, type ToolCallText,
+} from './transcript.ts'
 
 /** Columns the focus gutter takes from the width a block's content wraps at. */
 const GUTTER_WIDTH = 2
@@ -1065,6 +1068,12 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   private resultDiff: (DiffMark | undefined)[] | undefined
   /** Whether non-JSON result rows are shell output, dimmed apart from the command. */
   private shellOutput = false
+  /** Compact settled headline suffix for collapsed `read` and `search` cards. */
+  private summary: string | undefined
+  /** Whether this card sits directly under another tool card (omits leading blank line). */
+  private stacked = false
+  /** Line offset of the clickable fold row in the last render; absent when unfolded or empty. */
+  private lastFoldLine: number | undefined
   /** The facts a folded subagent card draws as one row; absent for every other tool. */
   private subagent: SubagentRowFacts | undefined
   private expanded = false
@@ -1155,6 +1164,23 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   }
 
   /**
+   * Omit the leading blank line when directly following another tool card.
+   * @param stacked - true to stack tight against the previous card.
+   */
+  setStacked(stacked: boolean): void {
+    this.stacked = stacked
+  }
+
+  /**
+   * Line offset inside the last `render(width)` output holding this card's
+   * clickable fold row (or collapsed `read`/`search` summary line).
+   * @returns 0-based line offset, or undefined when expanded or not foldable.
+   */
+  foldLine(): number | undefined {
+    return this.lastFoldLine
+  }
+
+  /**
    * Draw this card with the focus gutter, or without it.
    * @param part - the index of the focused section, or undefined to clear the mark.
    */
@@ -1214,9 +1240,9 @@ export class ToolBlock implements Component, ToolSection, Foldable {
    * built.
    */
   setRepaintFloor(floor: number): boolean {
-    // The header is line 1, under the leading blank line; a spinner redrawing
-    // it above the floor would force a full redraw on every frame.
-    if (this.spinning() && floor > 1) {
+    const headerLine = this.stacked ? 0 : 1
+    // A spinner redrawing above the floor would force a full redraw on every frame.
+    if (this.spinning() && floor > headerLine) {
       this.spinner = undefined
       this.repaintFloor = Math.max(this.repaintFloor, floor)
       return true
@@ -1250,7 +1276,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     isError: boolean,
     code?: (CodeSpan | undefined)[],
     diff?: (DiffMark | undefined)[],
-    presentation: Pick<ToolCallText, 'json' | 'shellOutput'> = {},
+    presentation: Pick<ToolCallText, 'json' | 'shellOutput' | 'summary'> = {},
     outcome?: ToolOutcome,
   ): void {
     // The applied hunks say everything the call-time diff did, with file
@@ -1261,6 +1287,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     this.resultJson = presentation.json
     this.resultDiff = diff
     this.shellOutput = presentation.shellOutput === true
+    this.summary = presentation.summary
     this.toolOutcome = outcome ?? { kind: isError ? 'failed' : 'done' }
     this.revision += 1
     this.measured = false
@@ -1277,6 +1304,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     this.resultJson = undefined
     this.resultDiff = undefined
     this.shellOutput = false
+    this.summary = undefined
     this.toolOutcome = { kind: 'background' }
     this.revision += 1
     this.measured = false
@@ -1367,60 +1395,59 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     const { marked, content: outer } = focusFrame(width, this.highlight)
     const outcomeKey = this.outcomeKey()
     const layout = this.drawn.get(
-      `${String(width)}:${String(marked)}:${String(this.expanded)}:${outcomeKey}:${String(this.revision)}`,
-      () => this.layout(outer, marked),
+      `${String(width)}:${String(marked)}:${String(this.expanded)}:${String(this.stacked)}:${outcomeKey}:${String(this.revision)}`,
+      () => this.layout(outer),
     )
-    // The leading blank line is index 0 of the card, so the call group starts
-    // at 1 and the result group where the call group ended.
+    const lead = layout.lead
     const call = this.spun(layout.call)
-    const full = call === layout.call ? layout.lines : ['', ...call, ...layout.result]
-    const widths = layout.widths ??= layout.lines.slice(1).map(line => visibleWidth(line))
+    const full = call === layout.call ? layout.lines : [...lead === 1 ? [''] : [], ...call, ...layout.result]
+    const widths = layout.widths ??= layout.lines.slice(lead).map(line => visibleWidth(line))
     this.columns = widths.reduce((sum, columns) => sum + columns, 0)
     this.flowWidth = width
     this.measured = true
     this.flow?.clamp(this.columns)
-    const visible = this.flow === undefined ? full : this.flowed(full, widths)
+    const visible = this.flow === undefined ? full : this.flowed(full, widths, lead)
     this.drawnLines = visible.length
+    this.lastFoldLine = layout.foldLine !== undefined && layout.foldLine < visible.length ? layout.foldLine : undefined
     if (this.highlight === undefined) return visible
-    // The truncation marker belongs to the card rather than to either section:
-    // it stands for the rows both of them left out, so it keeps the block's own
-    // gutter while the held section still has a row of its own. It is the last
-    // row the fold produced.
-    const sections = full.length - layout.marker
+    const sections = layout.markerAtEnd ? full.length - layout.marker : full.length
     const focused = this.parts()[this.highlight]
     const section = focused?.kind === 'result'
-      ? { from: 1 + layout.call.length, to: full.length }
-      : { from: 1, to: 1 + layout.call.length }
-    const held = markedRange(
-      { from: section.from, to: Math.min(section.to, sections) },
-      { from: sections, to: full.length },
-    )
+      ? { from: lead + layout.call.length, to: full.length }
+      : { from: lead, to: lead + layout.call.length }
+    const held = layout.markerAtEnd
+      ? markedRange(
+        { from: section.from, to: Math.min(section.to, sections) },
+        { from: sections, to: full.length },
+      )
+      : section
     return withGutter(palette, visible, index => index >= held.from && index < held.to, this.highlightLevel)
   }
 
   /**
    * The card with only the columns the flow has reached, the last row cut
    * where the front stands, and the columns drawn lately colored by age.
-   * @param full - the card's lines, the leading blank line first.
+   * @param full - the card's lines, optional leading blank line first.
    * @param widths - the visible columns of each line after the blank one.
+   * @param lead - number of leading blank lines (0 when stacked, 1 otherwise).
    * @returns the lines to draw, which are `full` itself once the flow has drawn
    * every column and its trail has receded.
    */
-  private flowed(full: string[], widths: readonly number[]): string[] {
+  private flowed(full: string[], widths: readonly number[], lead: number): string[] {
     const flow = this.flow as CardFlow
     const shown = flow.shown()
     const style = this.flowColors()
     const trail = style === undefined ? [] : flow.trail()
     if (shown >= this.columns && trail.length === 0) return full
-    const lines = ['']
+    const lines = lead === 1 ? [''] : []
     let start = 0
     for (const [index, columns] of widths.entries()) {
       if (start >= shown) break
-      const line = full[1 + index] as string
+      const line = full[lead + index] as string
       const drawn = Math.min(columns, shown - start)
       const cut = drawn >= columns ? line : sliceColumns(line, [drawn])[0] as string
       // A row above the first repaintable line keeps the colors it settled in.
-      const settled = style === undefined || trail.length === 0 || 1 + index < this.repaintFloor
+      const settled = style === undefined || trail.length === 0 || lead + index < this.repaintFloor
       lines.push(settled ? cut : floatedRow(cut, start, drawn, trail, style))
       start += columns
     }
@@ -1430,70 +1457,121 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   /**
    * Colour, fold, and wrap the card body.
    * @param outer - the columns the card lays out in.
-   * @param marked - whether the card draws the focus gutter, which names the fold key.
    * @returns the header with the call rows, the result rows, both stacked
-   * under the blank line, and how many lines the fold marker took.
+   * under the optional blank line, and fold-row geometry.
    */
-  private layout(outer: number, marked: boolean): ToolLayout {
+  private layout(outer: number): ToolLayout {
     const palette = this.theme.palette
+    const lead = this.stacked ? 0 : 1
+    const prefix = lead === 1 ? [''] : []
     if (this.subagent !== undefined && !this.expanded) {
       const row = this.subagentRow(this.subagent, outer)
-      return { call: [row], result: [], lines: ['', row], marker: 0 }
+      return { call: [row], result: [], lines: [...prefix, row], marker: 0, markerAtEnd: false, lead }
     }
     const presentation = toolOutcomePresentation(this.toolOutcome)
     const paint = palette[presentation.role]
     const suffix = presentation.suffix === '' ? '' : paint(presentation.suffix)
-    const header = `${paint(presentation.glyph)} ${palette.bold(palette.tool(this.toolName))}${this.call.title === '' ? '' : ` ${palette.subject(this.call.title)}`}${suffix}`
+    const collapsedSummary = this.summary !== undefined && !this.expanded && this.toolOutcome.kind !== 'running'
+    const summaryText = collapsedSummary ? palette.dim(this.summary as string) : ''
+    const header = `${paint(presentation.glyph)} ${palette.bold(palette.tool(this.toolName))}${this.call.title === '' ? '' : ` ${palette.subject(this.call.title)}`}${summaryText}${suffix}`
+    if (collapsedSummary) {
+      const call = wrapTextWithAnsi(header, outer)
+      const foldLine = this.resultLines.length > 0 ? lead : undefined
+      return { call, result: [], lines: [...prefix, ...call], marker: 0, markerAtEnd: false, lead, foldLine }
+    }
     const loading = this.toolOutcome.kind === 'running' ? [TOOL_RUNNING_ROW] : []
-    const body = [...this.call.lines, ...loading, ...this.resultLines]
-    // The spans align with the body by index; a half with no code gets a
-    // run of undefined so the result spans keep their offsets. The loading
-    // row is never code.
-    const code = this.call.code === undefined && this.resultCode === undefined
+    const callBody = [...this.call.lines, ...loading]
+    const callCode = this.call.code === undefined && this.resultCode === undefined
       ? undefined
       : [
         ...this.call.code ?? new Array<undefined>(this.call.lines.length).fill(undefined),
         ...new Array<undefined>(loading.length).fill(undefined),
-        ...this.resultCode ?? new Array<undefined>(this.resultLines.length).fill(undefined),
       ]
-    const json = this.call.json === undefined && this.resultJson === undefined
+    const callJson = this.call.json === undefined && this.resultJson === undefined
       ? undefined
       : [
         ...this.call.json ?? new Array<undefined>(this.call.lines.length).fill(undefined),
         ...new Array<undefined>(loading.length).fill(undefined),
-        ...this.resultJson ?? new Array<undefined>(this.resultLines.length).fill(undefined),
       ]
-    const output = body.map((_, index) => this.shellOutput && index >= this.call.lines.length + loading.length)
-    // Truncation runs over the whole body, so the kept rows can stop inside
-    // the call rows; how many of them survived splits the two fade groups.
-    // The fold marker is past every span, so it always draws plain. The
-    // loading row fades with the call, because it is the call's pending half.
-    const kept = this.expanded
-      ? body
-      : foldRows(body, this.theme.toolPreviewLines, hidden => foldMarker(hidden, marked ? 'marked' : 'transcript'))
-    const cut = !this.expanded && body.length > this.theme.toolPreviewLines
-    // A changed row keeps its own syntax colour and takes the tint filling it
-    // from the mark instead, so nothing paints it twice. The fold marker keeps
-    // the terminal's own colour around the key it names.
-    const presentationLength = cut ? kept.length - 1 : kept.length
-    const highlighted = paintCodeRows(kept, code, this.theme.codeHighlight)
-    const painted = paintJsonRows(highlighted, json?.slice(0, presentationLength), output.slice(0, presentationLength), palette)
-    const shown = cut ? [...painted.slice(0, -1), paintKeys(palette, kept.at(-1) as string, text => text)] : painted
-    const callCount = Math.min(this.call.lines.length + loading.length, shown.length)
-    // Marks align with the body like the spans; the fold marker, the last
-    // kept row of a cut body, is never filled.
-    const marks = [
+    const callDiff = [
       ...this.call.diff ?? new Array<undefined>(this.call.lines.length).fill(undefined),
       ...new Array<undefined>(loading.length).fill(undefined),
-      ...this.resultDiff ?? new Array<undefined>(this.resultLines.length).fill(undefined),
-    ].slice(0, cut ? kept.length - 1 : kept.length)
+    ]
+    const fullResultCode = this.call.code === undefined && this.resultCode === undefined
+      ? undefined
+      : this.resultCode ?? new Array<undefined>(this.resultLines.length).fill(undefined)
+    const fullResultJson = this.call.json === undefined && this.resultJson === undefined
+      ? undefined
+      : this.resultJson ?? new Array<undefined>(this.resultLines.length).fill(undefined)
+    const fullResultDiff = this.resultDiff ?? new Array<undefined>(this.resultLines.length).fill(undefined)
+
+    const tailFold = !this.expanded && this.shellOutput && this.toolOutcome.kind !== 'running' && this.resultLines.length > 0
+    let kept: string[]
+    let code: (CodeSpan | undefined)[] | undefined
+    let json: (JsonRowStyle | undefined)[] | undefined
+    let marks: (DiffMark | undefined)[]
+    let output: boolean[]
+    let markerIndex: number | undefined
+    let markerAtEnd = false
+
+    if (tailFold) {
+      const resultKeep = Math.max(1, this.theme.toolPreviewLines - callBody.length)
+      const cutResult = this.resultLines.length > resultKeep
+      const keptResult = foldTailRows(this.resultLines, resultKeep, shellFoldMarker)
+      kept = [...callBody, ...keptResult]
+      markerIndex = cutResult ? callBody.length : undefined
+      const slicedCode = fullResultCode === undefined
+        ? undefined
+        : (cutResult ? [undefined, ...fullResultCode.slice(-resultKeep)] : fullResultCode)
+      const slicedJson = fullResultJson === undefined
+        ? undefined
+        : (cutResult ? [undefined, ...fullResultJson.slice(-resultKeep)] : fullResultJson)
+      const slicedDiff = cutResult ? [undefined, ...fullResultDiff.slice(-resultKeep)] : fullResultDiff
+      code = callCode === undefined || slicedCode === undefined ? undefined : [...callCode, ...slicedCode]
+      json = callJson === undefined || slicedJson === undefined ? undefined : [...callJson, ...slicedJson]
+      marks = [...callDiff, ...slicedDiff]
+      output = kept.map((_, index) => index >= callBody.length && index !== markerIndex)
+    } else {
+      const body = [...callBody, ...this.resultLines]
+      const cut = !this.expanded && body.length > this.theme.toolPreviewLines
+      kept = this.expanded
+        ? body
+        : foldRows(body, this.theme.toolPreviewLines, hidden => foldMarker(hidden, 'transcript'))
+      markerIndex = cut ? kept.length - 1 : undefined
+      markerAtEnd = cut
+      const bodyLen = cut ? kept.length - 1 : kept.length
+      code = callCode === undefined || fullResultCode === undefined ? undefined : [...callCode, ...fullResultCode].slice(0, bodyLen)
+      json = callJson === undefined || fullResultJson === undefined ? undefined : [...callJson, ...fullResultJson].slice(0, bodyLen)
+      marks = [...callDiff, ...fullResultDiff].slice(0, bodyLen)
+      output = kept.map((_, index) => this.shellOutput && index >= callBody.length && index !== markerIndex)
+    }
+
+    const highlighted = paintCodeRows(kept, code, this.theme.codeHighlight)
+    const painted = paintJsonRows(highlighted, json, output, palette)
+    const shown = markerIndex === undefined
+      ? painted
+      : painted.map((line, index) => index === markerIndex ? palette.dim(kept[index] as string) : line)
+    const callCount = Math.min(callBody.length, shown.length)
     const inner = Math.max(1, outer - 4)
     const rows = (from: number, to: number): string[] =>
       bandDiffRows(shown.slice(from, to), kept.slice(from, to), marks.slice(from, to), inner, palette)
         .map(part => `  ${palette.dim('│')} ${part}`)
-    const call = [...wrapTextWithAnsi(header, outer), ...rows(0, callCount)]
+    const wrappedHeader = wrapTextWithAnsi(header, outer)
+    const call = [...wrappedHeader, ...rows(0, callCount)]
     const result = rows(callCount, shown.length)
-    return { call, result, lines: ['', ...call, ...result], marker: cut ? rows(shown.length - 1, shown.length).length : 0 }
+    const markerRowCount = markerIndex === undefined ? 0 : rows(markerIndex, markerIndex + 1).length
+    const foldLine = markerIndex === undefined
+      ? undefined
+      : lead + wrappedHeader.length + rows(0, markerIndex).length
+    return {
+      call,
+      result,
+      lines: [...prefix, ...call, ...result],
+      marker: markerAtEnd ? markerRowCount : 0,
+      markerAtEnd,
+      lead,
+      foldLine,
+    }
   }
 
   /** Stable cache-key fragment for {@link toolOutcome}. */
@@ -1565,10 +1643,16 @@ interface ToolLayout {
   call: string[]
   /** The result rows, the fold marker included. */
   result: string[]
-  /** The blank line, then both groups, as the card draws with every fade settled. */
+  /** Optional blank line, then both groups, as the card draws with every fade settled. */
   lines: string[]
-  /** Lines the fold marker took at the end of `result`; 0 while nothing was folded away. */
+  /** Lines the fold marker took at the end of `result`; 0 while nothing was folded away there. */
   marker: number
+  /** Whether `marker` sits at the tail end of `result` (false for shell tail folds). */
+  markerAtEnd: boolean
+  /** Leading blank line count (0 when stacked, 1 otherwise). */
+  lead: number
+  /** Line offset of the clickable fold row inside `lines`, when folded. */
+  foldLine?: number
   /** The visible columns of each line after the blank one, measured when the card first needs them. */
   widths?: number[]
 }

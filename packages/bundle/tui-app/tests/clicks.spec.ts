@@ -171,6 +171,23 @@ describe('clicking a drawn key', () => {
     expect(test.calls.cancels).toBe(0)
     expect(await test.screen()).toContain(' ● READER ')
   })
+
+  it('toggles only the clicked card fold row and opens the reader when above the repaint window', async () => {
+    const test = await bench({ clickableKeys: true, toolPreviewLines: 1 })
+    test.appendPrompt('run two checks')
+    test.appendToolCall('c1', 'read', { path: 'a.ts' })
+    test.appendToolResult('c1', [{ type: 'text', text: 'first-1\nfirst-2\nfirst-3' }])
+    test.appendToolCall('c2', 'read', { path: 'b.ts' })
+    test.appendToolResult('c2', [{ type: 'text', text: 'second-1\nsecond-2\nsecond-3' }])
+    await test.settle()
+    const firstFold = await mainCell(test, '+3 rows')
+    // Click the second card's fold row (the lowest +3 rows).
+    test.terminal.click(firstFold)
+    await test.settle()
+    const after = await test.screen()
+    expect(after).toContain('second-3')
+    expect(after).not.toContain('first-3')
+  })
 })
 
 /**

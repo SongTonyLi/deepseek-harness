@@ -185,13 +185,37 @@ describe('blocks', () => {
     const block = new ToolBlock(theme, 'bash', { title: 'ls', lines: ['cwd: /w'] }, 1)
     expect(block.render(40)).toEqual(['', '● bash ls', '  │ cwd: /w', `  │ ${TOOL_RUNNING_ROW}`])
     block.setResult(['a', 'b', 'c'], false)
-    expect(block.render(40)).toEqual(['', '◆ bash ls', '  │ cwd: /w', '  │ a', '  │ … 2 more rows · Ctrl+O expands'])
+    expect(block.render(40)).toEqual(['', '◆ bash ls', '  │ cwd: /w', '  │ a', '  │ +2 rows'])
+    expect(block.foldLine()).toBe(4)
     block.setExpanded(true)
     expect(block.render(40)).toHaveLength(6)
+    expect(block.foldLine()).toBeUndefined()
     const failed = new ToolBlock(theme, 'bash', { title: '', lines: [] }, 1)
     failed.setResult(['boom'], true)
     expect(failed.render(40)).toEqual(['', '✗ bash · failed', '  │ boom'])
     failed.invalidate()
+  })
+
+  it('collapses read and search cards to one summary line, keeps shell tail, and stacks consecutive cards', () => {
+    const read = new ToolBlock(theme, 'read', { title: 'src/api/client.ts', lines: [] }, 1)
+    read.setResult(['   1│ a', '   2│ b', '   3│ c', '   4│ d'], false, undefined, undefined, { summary: ' · 4 lines' })
+    expect(read.render(60)).toEqual(['', '◆ read src/api/client.ts · 4 lines'])
+    expect(read.foldLine()).toBe(1)
+    read.setExpanded(true)
+    expect(read.render(60)).toHaveLength(6)
+    expect(read.foldLine()).toBeUndefined()
+
+    const shell = new ToolBlock({ ...theme, toolPreviewLines: 3 }, 'bash', { title: 'tests', lines: ['$ pnpm test'] }, 1)
+    shell.setStacked(true)
+    shell.setResult(['r1', 'r2', 'r3', 'r4', 'r5'], false, undefined, undefined, { shellOutput: true })
+    expect(shell.render(60)).toEqual([
+      '◆ bash tests',
+      '  │ $ pnpm test',
+      '  │ +3 earlier rows',
+      '  │ r4',
+      '  │ r5',
+    ])
+    expect(shell.foldLine()).toBe(2)
   })
 
   it('fills a changed row with its own tint and paints the sign apart from it', () => {
@@ -240,7 +264,7 @@ describe('blocks', () => {
       '  │ + three',
     ])
     block.setExpanded(false)
-    expect(block.render(60).at(-1)).toBe('  │ … 2 more rows · Ctrl+O expands')
+    expect(block.render(60).at(-1)).toBe('  │ +2 rows')
   })
 
   it('draws a folded subagent card as one row: the tool while it runs, then the outcome at the right edge', () => {
@@ -606,12 +630,12 @@ describe('the focus gutter', () => {
     long.setHighlight(0)
     // The card holds the focus, so its marker names the key that opens this
     // block alone rather than the one that opens every block.
-    expect(long.render(40)).toEqual(['│ ', '┃ ◆ bash', '┃   │ a', '│   │ … 2 more rows · Space expands'])
+    expect(long.render(40)).toEqual(['│ ', '┃ ◆ bash', '┃   │ a', '│   │ +2 rows'])
     // The result has no drawn row of its own here, so the marker that stands
     // for the rows the fold took carries the mark: a card the inspector
     // reports as marked always marks a line.
     long.setHighlight(1)
-    expect(long.render(40)).toEqual(['│ ', '│ ◆ bash', '│   │ a', '┃   │ … 2 more rows · Space expands'])
+    expect(long.render(40)).toEqual(['│ ', '│ ◆ bash', '│   │ a', '┃   │ +2 rows'])
     long.setExpanded(true)
     expect(long.render(40)).toEqual(['│ ', '│ ◆ bash', '│   │ a', '│   │ b', '┃   │ c'])
     long.setHighlight(0)
@@ -718,7 +742,7 @@ describe('folding a block', () => {
       '  rule 1',
       '  rule 2',
       '  rule 3',
-      '  … 26 more rows · Ctrl+O expands',
+      '  +26 rows',
     ])
     // What the model was given is never cut from what the keyboard reads.
     expect(block.parts()[0]?.rows).toEqual(RULES)
@@ -744,7 +768,7 @@ describe('folding a block', () => {
       '│   sandbox',
       '│   allow python',
       '┃   git',
-      '│   … 2 more rows · Space expands',
+      '│   +2 rows',
     ])
     // A contribution the fold left out entirely has no row of its own to
     // mark, so the marker that stands for the rows the fold took carries the
@@ -758,31 +782,27 @@ describe('folding a block', () => {
       '│',
       '│ ⬡ snapshot · workspace',
       '│   sandbox',
-      '┃   … 3 more rows · Space expands',
+      '┃   +3 rows',
     ])
     cut.setHighlight(0)
     expect(cut.render(40).map(line => line.trimEnd())).toEqual([
       '│',
       '│ ⬡ snapshot · workspace',
       '┃   sandbox',
-      '│   … 3 more rows · Space expands',
+      '│   +3 rows',
     ])
   })
 
   it('counts one row left out in the singular', () => {
     const block = new ContextBlock({ ...theme, contextPreviewLines: 1 }, 'system prompt', [{ kind: 'system', rows: ['keep', 'cut'] }], 0)
-    expect(block.render(40).at(-1)).toBe('  … 1 more row · Ctrl+O expands')
+    expect(block.render(40).at(-1)).toBe('  +1 row')
   })
 
-  it('wraps the marker to the width every other row it draws is wrapped to', () => {
+  it('keeps the compact fold marker within a narrow card width', () => {
     const block = new ContextBlock({ ...theme, contextPreviewLines: 1 }, 'system prompt', [{ kind: 'system', rows: RULES }], 0)
-    // pi-tui refuses to write a line wider than the terminal, so the row that
-    // names the fold is wrapped like the rows it stands for.
-    expect(block.render(24)).toEqual(['', '⬡ system prompt', '  rule 0', '  … 29 more rows ·', '  Ctrl+O expands'])
+    expect(block.render(24)).toEqual(['', '⬡ system prompt', '  rule 0', '  +29 rows'])
     block.setHighlight(0)
-    // The gutter still marks the focused contribution's own row and leaves
-    // every row of the marker to the block.
-    expect(block.render(24)).toEqual(['│ ', '│ ⬡ system prompt', '┃   rule 0', '│   … 29 more rows ·', '│   Space expands'])
+    expect(block.render(24)).toEqual(['│ ', '│ ⬡ system prompt', '┃   rule 0', '│   +29 rows'])
   })
 
   it('is the marker every foldable block carries, and nothing else carries', () => {
@@ -949,8 +969,9 @@ describe('render reuse', () => {
     const json = new ToolBlock({ ...theme, palette, toolPreviewLines: 2 }, 'mystery', { title: '', lines: [] }, 1)
     json.setResult(tree.lines, false, undefined, undefined, { json: tree.json, shellOutput: true })
     const rendered = json.render(80)
-    expect(rendered[2]).toBe(`  ${palette.dim('│')} ${palette.dim('├─ ')}${palette.tool('ok')}: ${palette.link('true')}`)
-    expect(rendered.at(-1)).toBe(`  ${palette.dim('│')} … 2 more rows · ${palette.italic(palette.accent('Ctrl+O'))} expands`)
+    expect(rendered[2]).toBe(`  ${palette.dim('│')} ${palette.dim('+2 earlier rows')}`)
+    expect(rendered[3]).toBe(`  ${palette.dim('│')} ${palette.dim('   ├─ ')}${palette.heading('[0]')}: ${palette.warning('1')}`)
+    expect(rendered[4]).toBe(`  ${palette.dim('│')} ${palette.dim('   ╰─ ')}${palette.heading('[1]')}: ${palette.warning('2')}`)
     expect(json.parts()[1]).toMatchObject({ kind: 'result', rows: tree.lines, json: tree.json, shellOutput: true })
     const titledCall = new ToolBlock({ ...theme, palette }, 'mystery', { title: 'JSON', lines: tree.lines, json: tree.json }, 1)
     expect(titledCall.parts()[0]).toMatchObject({ kind: 'call', json: [undefined, ...tree.json] })

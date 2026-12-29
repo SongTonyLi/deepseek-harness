@@ -345,6 +345,8 @@ export interface ToolBody {
   diff?: (DiffMark | undefined)[]
   /** Whether these rows are shell output to distinguish from the syntax-colored command. */
   shellOutput?: boolean
+  /** Compact settled headline suffix for collapsed `read` and `search` cards (e.g. ` · 4 lines`). */
+  summary?: string
 }
 
 /** A tool card's call half. */
@@ -481,17 +483,26 @@ function numberDiffLines(lines: readonly DiffLine[], oldStart: number | undefine
 /**
  * Concatenate bodies: a heading row per diff, then that diff's rows.
  * @param diffs - the files in display order.
+ * @param omitSinglePath - when only one diff is present and its path matches
+ * this card headline, omit the repeated path row.
  * @returns one body for the whole card half.
  */
-function diffsBody(diffs: readonly FileDiff[]): ReturnType<typeof diffBody> {
+function diffsBody(diffs: readonly FileDiff[], omitSinglePath?: string): ReturnType<typeof diffBody> {
   const lines: string[] = []
   const code: (CodeSpan | undefined)[] = []
   const marks: (DiffMark | undefined)[] = []
+  const omit = diffs.length === 1 && omitSinglePath !== undefined && diffs[0]?.path === omitSinglePath
   for (const diff of diffs) {
     const body = diffBody(diff)
-    lines.push(diff.path, ...body.lines)
-    code.push(undefined, ...body.code)
-    marks.push(undefined, ...body.diff)
+    if (omit) {
+      lines.push(...body.lines)
+      code.push(...body.code)
+      marks.push(...body.diff)
+    } else {
+      lines.push(diff.path, ...body.lines)
+      code.push(undefined, ...body.code)
+      marks.push(undefined, ...body.diff)
+    }
   }
   return { lines, code, diff: marks }
 }
@@ -553,8 +564,10 @@ export function toolCallText(argumentsJson: string, view: ToolCallView | undefin
       if (view.title === '') return { title, lines: extra }
       return { title, ...shellCommandBody(view.title, extra) }
     }
-    case 'diff':
-      return { title: cardHeadline(toolName, view.title), ...diffsBody(view.diffs) }
+    case 'diff': {
+      const title = cardHeadline(toolName, view.title)
+      return { title, ...diffsBody(view.diffs, title) }
+    }
     default:
       return assertNever(view, 'tui tool call view')
   }
@@ -581,14 +594,20 @@ export function toolResultLines(view: ToolResultView | undefined, content: reado
 
 /**
  * {@link toolResultLines} with code spans for `read` and `diff` cards, JSON
- * token ranges for complete object or array output, and the shell-output
- * marker for terminal cards.
+ * token ranges for complete object or array output, the shell-output marker
+ * for terminal cards, and compact summaries for collapsed `read`/`search` cards.
  * @param view - the tool's `presentResult` view, when it has one.
  * @param content - the model-facing result content.
  * @param includeDiffContent - retain result text alongside a diff view.
+ * @param callTitle - card headline used to drop a redundant single-file diff path.
  * @returns the rows and their aligned presentation metadata.
  */
-export function toolResultBody(view: ToolResultView | undefined, content: readonly ContentBlock[], includeDiffContent = false): ToolBody {
+export function toolResultBody(
+  view: ToolResultView | undefined,
+  content: readonly ContentBlock[],
+  includeDiffContent = false,
+  callTitle?: string,
+): ToolBody {
   if (view === undefined) return contentResultBody(content)
   switch (view.card) {
     case 'generic':
@@ -609,7 +628,7 @@ export function toolResultBody(view: ToolResultView | undefined, content: readon
       return { lines, shellOutput: true, ...json === undefined ? {} : { json } }
     }
     case 'diff': {
-      const body = diffsBody(view.diffs)
+      const body = diffsBody(view.diffs, callTitle)
       if (!includeDiffContent) return body
       const text = contentText(content)
       if (text === '') return body
@@ -622,13 +641,21 @@ export function toolResultBody(view: ToolResultView | undefined, content: readon
         ? view.files.flatMap(file => file.matches.map(match => `${file.path}:${String(match.lineNumber)}: ${match.line}`))
         : [...view.paths]
       if (view.truncated) lines.push(`… ${String(view.total)} total`)
-      return { lines }
+      const count = view.shape === 'matches'
+        ? (view.truncated ? `${String(view.total)}+` : String(view.files.reduce((sum, file) => sum + file.matches.length, 0)))
+        : (view.truncated ? `${String(view.total)}+` : String(view.paths.length))
+      const unit = view.shape === 'matches'
+        ? (count === '1' ? 'match' : 'matches')
+        : (count === '1' ? 'file' : 'files')
+      return { lines, summary: ` · ${count} ${unit}` }
     }
     case 'read': {
       const lang = view.lang
       const rows = view.lines.map(line => ({ prefix: `${String(line.number).padStart(4)}│ `, source: line.text }))
+      const count = rows.length
       return {
         lines: rows.map(row => `${row.prefix}${row.source}`),
+        summary: ` · ${String(count)} ${count === 1 ? 'line' : 'lines'}`,
         ...lang === undefined ? {} : { code: rows.map(row => ({ lang, ...row })) },
       }
     }
@@ -702,6 +729,28 @@ export function foldRows(lines: readonly string[], keep: number, marker: (hidden
   return [...lines.slice(0, keep), marker(lines.length - keep)]
 }
 
+/**
+ * Cut rows to a maximum, keeping the last `keep` rows and naming what was left
+ * out on one leading row.
+ * @param lines - the full rows.
+ * @param keep - rows kept after the marker.
+ * @param marker - builds the leading row from the number of rows left out.
+ * @returns the rows to draw; a copy of `lines` when they all fit.
+ */
+export function foldTailRows(lines: readonly string[], keep: number, marker: (hidden: number) => string): string[] {
+  if (lines.length <= keep) return [...lines]
+  return [marker(lines.length - keep), ...lines.slice(-keep)]
+}
+
+/**
+ * The fold marker for earlier rows hidden above a shell card's tail.
+ * @param hidden - rows omitted before the kept tail.
+ * @returns e.g. `+12 earlier rows` or `+1 earlier row`.
+ */
+export function shellFoldMarker(hidden: number): string {
+  return `+${String(hidden)} earlier row${hidden === 1 ? '' : 's'}`
+}
+
 /** Where folded rows are drawn, which decides the key their marker names. */
 export type FoldOpener =
   /** The transcript block the walk marks, which one press of `Space` opens. */
@@ -711,21 +760,15 @@ export type FoldOpener =
   /** The docked inspector, whose remaining rows the reader draws. */
   | 'inspector'
 
-/** The key each fold marker names, the one place these words are written. */
-const FOLD_KEYS: Record<FoldOpener, string> = {
-  marked: 'Space expands',
-  transcript: 'Ctrl+O expands',
-  inspector: 'Ctrl+G reads it',
-}
-
 /**
- * The one fold grammar, on the row that stands for what a fold left out: how
- * many rows are not drawn, and the key that reaches them from where the
- * keyboard is.
+ * The fold grammar for rows left out of a folded preview: transcript cards
+ * show only the count (`+5 rows`, with keys living in legends and help), while
+ * the docked inspector still names `Ctrl+G reads it`.
  * @param hidden - rows the fold left out.
  * @param opens - where the folded rows are drawn.
  * @returns the marker row, unstyled.
  */
 export function foldMarker(hidden: number, opens: FoldOpener): string {
-  return `… ${String(hidden)} more row${hidden === 1 ? '' : 's'} · ${FOLD_KEYS[opens]}`
+  if (opens === 'inspector') return `… ${String(hidden)} more row${hidden === 1 ? '' : 's'} · Ctrl+G reads it`
+  return `+${String(hidden)} row${hidden === 1 ? '' : 's'}`
 }
