@@ -150,7 +150,7 @@ describe('/compact', () => {
     expect(screen).toContain('turn 2 · 1 reply')
     expect(screen).toContain('summary · summary-model')
     expect(screen).toContain('## Primary Request')
-    expect(screen).toContain('… 2 more rows · Ctrl+O expands')
+    expect(screen).toContain('+2 rows')
     // The block is the result: neither the command's text nor the checkpoint's framing is drawn again.
     expect(screen).not.toContain('Compacted 3 history items')
     expect(screen).not.toContain('checkpoint preamble')
