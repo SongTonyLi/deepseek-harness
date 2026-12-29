@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/permission-presets.md
 /permission-presets:
-  en: 936f306097ae3bcc
-  zh: 600da49564920881
+  en: 9dc39ad477ab36cb
+  zh: 46f9d30ba1224eff
 /permission-presets/the-preset-table:
   en: a89ee42910e0c4c9
   zh: 5207c0de66e6e358
-/permission-presets/fixed-current-session-auto-registration:
-  en: 39abbcabc2df630d
-  zh: 77dcc06d6ae31974
+/permission-presets/fixed-auto-registration:
+  en: f0fba546282ccffe
+  zh: 495cfb8968f1f3a6
 /permission-presets/current-preset-and-the-derived-custom:
-  en: 8d6e228ba0e8d552
-  zh: 35f0ddd9c2a39330
+  en: c16f952722bb18fc
+  zh: 116466dcd8280b4a
 /permission-presets/switching-and-the-permission-preset-event:
   en: a30507b38c692ccf
   zh: 6e41715e48150c67

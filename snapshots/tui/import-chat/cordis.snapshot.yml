@@ -12,3 +12,6 @@
 - id: deepseek-chat-import
   config:
     maxSessions: 1
+- id: agent-preset-registry
+  config:
+    default: standard

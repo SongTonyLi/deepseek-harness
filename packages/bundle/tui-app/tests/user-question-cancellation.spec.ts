@@ -11,7 +11,7 @@ const approval: AskUserQuestionItem = {
 }
 
 it('distinguishes dismissal from withdrawal through the real question service', async () => {
-  const test = await bench({ before: async (ctx) => { await ctx.plugin(UserQuestionService) } })
+  const test = await bench({ before: async (ctx) => { await ctx.use(UserQuestionService) } })
   const decisions: string[] = []
   const ask = async (question: AskUserQuestionItem, signal?: AbortSignal): Promise<string> => {
     try {

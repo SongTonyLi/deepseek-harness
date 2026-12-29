@@ -60,16 +60,16 @@ function text(result: { content: { type: string; text?: string }[] }): string {
 async function mount(confining: boolean, mode: 'workspace-write' | 'danger-full-access' = 'workspace-write', approval = false): Promise<void> {
   ctx = new Context()
   ctx.provide('workingDirectory', { get: () => current, ensure: () => Promise.resolve(current) })
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SandboxPolicyService, { mode, workspaceRoot: ws })
-  if (confining) await ctx.plugin(WorkspaceReadSandbox)
-  if (approval) await ctx.plugin(ApprovalService)
-  await ctx.plugin(LocalFileSystem, { cwd: ws })
-  await ctx.plugin(ToolFs)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SystemPrompt)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SandboxPolicyService, { mode, workspaceRoot: ws })
+  if (confining) await ctx.use(WorkspaceReadSandbox)
+  if (approval) await ctx.use(ApprovalService)
+  await ctx.use(LocalFileSystem, { cwd: ws })
+  await ctx.use(ToolFs)
 }
 
 beforeEach(async () => {

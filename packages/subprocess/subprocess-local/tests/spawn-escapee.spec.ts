@@ -72,7 +72,7 @@ describe.skipIf(process.platform === 'win32')('terminating a command with a deta
   ])('$name', { timeout: 30_000 }, async ({ ignoreTerm }) => {
     const ctx = new Context()
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
-    const fiber = await ctx.plugin(LocalSubprocessRuntime)
+    const fiber = await ctx.use(LocalSubprocessRuntime)
     const pidFile = join(scratch, `escapee-${String(ignoreTerm)}-${Date.now()}.pid`)
     let escapee: number | undefined
     try {

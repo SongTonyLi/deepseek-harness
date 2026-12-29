@@ -34,10 +34,10 @@ async function boot(dir: string, config: LlmCursor.Options = { reuseInstalledCur
   const ctx = new Context()
   cleanups.push(async () => { await ctx.fiber.dispose() })
   await writeFile(join(dir, '.credentials.yaml'), 'version: 1\nrefs: {}\n', { mode: 0o600 })
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
-  await ctx.plugin(AuthorizationService)
-  await ctx.plugin(LlmCursor, config)
+  await ctx.use(LlmRuntime)
+  await ctx.use(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
+  await ctx.use(AuthorizationService)
+  await ctx.use(LlmCursor, config)
   return ctx
 }
 
@@ -66,8 +66,8 @@ describe('llm-cursor plugin', () => {
     vi.stubEnv('CURSOR_ACCESS_TOKEN', '')
     const ctx = new Context()
     cleanups.push(async () => { await ctx.fiber.dispose() })
-    await ctx.plugin(LlmRuntime)
-    await ctx.plugin(LlmCursor, { reuseInstalledCursorLogin: false })
+    await ctx.use(LlmRuntime)
+    await ctx.use(LlmCursor, { reuseInstalledCursorLogin: false })
     expect(ctx.get('authorization')).toBeUndefined()
     expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['cursor'])
     const result = await assemble(ctx, {
@@ -81,8 +81,8 @@ describe('llm-cursor plugin', () => {
   it('refuses to mount on an invalid retry policy', async () => {
     const ctx = new Context()
     cleanups.push(async () => { await ctx.fiber.dispose() })
-    await ctx.plugin(LlmRuntime)
-    await expect(ctx.plugin(LlmCursor, {
+    await ctx.use(LlmRuntime)
+    await expect(ctx.use(LlmCursor, {
       retryPolicy: { mode: 'normal', retryableCodes: [] },
     })).rejects.toThrow(/retryableCodes/)
   })

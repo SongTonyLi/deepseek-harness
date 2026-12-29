@@ -246,7 +246,7 @@ describe('tui profile keyless smoke', () => {
       expect(block).toMatch(/compressed\s+\d+ items from turns 1–2/u)
       expect(block).toContain('❯ first ask')
       expect(block).toContain('❯ second ask')
-      expect(block).toMatch(/preserved\s+system prompt\s+turn 2 · 1 reply/u)
+      expect(block).toMatch(/preserved\s+system prompt\s+summary · cli-mock/u)
       expect(block).toContain('summary · cli-mock')
       // The checkpoint's framing and the command's own result text are not drawn beside the block.
       expect(run.stdout).not.toContain('compact-checkpoint')
@@ -260,7 +260,7 @@ describe('tui profile keyless smoke', () => {
       ])
       expect(resumed.exitCode, `stderr:\n${resumed.stderr}\nstdout:\n${resumed.stdout}`).toBe(0)
       expect(resumed.stdout).toMatch(/context compacted by \/compact · ~[\d.]+k? → ~[\d.]+k? tokens/u)
-      expect(resumed.stdout).toContain('turn 2 · 1 reply')
+      expect(resumed.stdout).toContain('9 items from turns 1–2')
     } finally {
       await rm(cwd, { recursive: true, force: true })
     }

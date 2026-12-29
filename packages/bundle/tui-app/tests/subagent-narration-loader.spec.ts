@@ -141,16 +141,16 @@ async function boot({ applyEntry = true }: { applyEntry?: boolean } = {}): Promi
   }
 
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
-  await ctx.plugin(JsonlSessionPersistence, { root: sessions })
+  await ctx.use(JsonlSessionPersistence, { root: sessions })
   const loop = await mountAgentLoopTestHarness(ctx)
-  await ctx.plugin(SubagentRuntime)
-  await ctx.plugin(spawn, { providerName: 'spawn' })
-  await ctx.plugin(subagentTool, { provider: 'spawn' })
+  await ctx.use(SubagentRuntime)
+  await ctx.use(spawn, { providerName: 'spawn' })
+  await ctx.use(subagentTool, { provider: 'spawn' })
   const adapter = new MockAdapter(Array.from({ length: SCRIPT_ENTRIES }, () => route))
   ctx.llm.registerAdapter(['mock'], adapter)
   // `apply` reads the launcher's exit request before it mounts the runner.
   ctx.provide('appExit', () => {})
-  await ctx.plugin(Loader)
+  await ctx.use(Loader)
   ctx.loader.builtins.include = Include
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(join(dir, 'cordis.yml')).href } })
   await ctx.loader.await()

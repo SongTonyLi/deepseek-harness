@@ -4,3 +4,5 @@
       config:
         # TUI users can select providers that reject explicit temperature.
         temperature: !!js "ctx.get('profileContext')?.name === 'tui' ? 'provider-default' : 0"
+        # The terminal reviews every response that holds tool calls, routine ones included.
+        safeCalls: !!js "ctx.get('profileContext')?.name !== 'tui'"

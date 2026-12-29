@@ -30,8 +30,8 @@ describe('local chat import command', () => {
     }))
     ctx.provide('workspaceRegistry', { resolveByPath: () => Promise.resolve(workspace) } as never)
     ctx.provide('deepseekChatImport', { importZip } as never)
-    await ctx.plugin(CommandRuntime)
-    await ctx.plugin(LocalImport)
+    await ctx.use(CommandRuntime)
+    await ctx.use(LocalImport)
     const agent = { session: { header: { cwd: root } } } as Agent
     const command = ctx.commands.find(agent, 'import-chat')
     expect(command).toBeDefined()
@@ -51,8 +51,8 @@ describe('local chat import command', () => {
     const importZip = vi.fn()
     ctx.provide('workspaceRegistry', {} as never)
     ctx.provide('deepseekChatImport', { importZip } as never)
-    await ctx.plugin(CommandRuntime)
-    await ctx.plugin(LocalImport)
+    await ctx.use(CommandRuntime)
+    await ctx.use(LocalImport)
     const agent = { session: { header: { cwd: root } } } as Agent
     const handler = ctx.commands.find(agent, 'import-chat')!.handler
     const empty = await handler({ agent, commandId: 'command-1' as never, rawInput: '', attachments: [], signal: new AbortController().signal })
@@ -72,8 +72,8 @@ describe('local chat import command', () => {
       create: () => Promise.resolve(undefined),
     } as never)
     ctx.provide('deepseekChatImport', { importZip } as never)
-    await ctx.plugin(CommandRuntime)
-    await ctx.plugin(LocalImport)
+    await ctx.use(CommandRuntime)
+    await ctx.use(LocalImport)
     const noCwd = { session: { header: {} } } as Agent
     const missingCwd = await ctx.commands.find(noCwd, 'import-chat')!.handler({
       agent: noCwd, commandId: 'command-1' as never, rawInput: archive, attachments: [], signal: new AbortController().signal,
@@ -102,8 +102,8 @@ describe('local chat import command', () => {
       resolveByPath: () => Promise.resolve({ id: 'workspace-1', title: 'test-workspace', attachSession: vi.fn() }),
     } as never)
     ctx.provide('deepseekChatImport', { importZip } as never)
-    await ctx.plugin(CommandRuntime)
-    await ctx.plugin(LocalImport)
+    await ctx.use(CommandRuntime)
+    await ctx.use(LocalImport)
     const agent = { session: { header: { cwd: root } } } as Agent
 
     const result = await ctx.commands.find(agent, 'import-chat')!.handler({
@@ -128,8 +128,8 @@ describe('local chat import command', () => {
       resolveByPath: () => Promise.resolve({ id: 'workspace-1', title: 'test-workspace', attachSession: vi.fn() }),
     } as never)
     ctx.provide('deepseekChatImport', { importZip } as never)
-    await ctx.plugin(CommandRuntime)
-    await ctx.plugin(LocalImport)
+    await ctx.use(CommandRuntime)
+    await ctx.use(LocalImport)
     const agent = { session: { header: { cwd: root } } } as Agent
     const handler = ctx.commands.find(agent, 'import-chat')!.handler
 
@@ -148,8 +148,8 @@ describe('local chat import command', () => {
       resolveByPath: () => Promise.resolve({ id: 'workspace-1', title: 'test-workspace', attachSession: vi.fn() }),
     } as never)
     failing.provide('deepseekChatImport', { importZip: rejection } as never)
-    await failing.plugin(CommandRuntime)
-    await failing.plugin(LocalImport)
+    await failing.use(CommandRuntime)
+    await failing.use(LocalImport)
     const failed = await failing.commands.find(agent, 'import-chat')!.handler({
       agent, commandId: 'command-1' as never, rawInput: archive, attachments: [], signal: new AbortController().signal,
     })

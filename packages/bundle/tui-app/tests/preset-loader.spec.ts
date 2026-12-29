@@ -1,4 +1,4 @@
-/** Shipped standard/chat preset declarations through the real Loader and tool executor. */
+/** Shipped terminal preset declarations through the real Loader and tool executor. */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -32,6 +32,7 @@ import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-j
 import * as Persona from '@deepseek-ai/dsh-persona'
 import * as LatestReminder from '@deepseek-ai/dsh-latest-reminder'
 import * as ProgressUpdates from '@deepseek-ai/dsh-progress-updates'
+import * as PtcRegistry from '@deepseek-ai/dsh-tool-registry-ptc'
 import * as WorkingDirectoryContext from '@deepseek-ai/dsh-working-directory-context'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
 import * as CompactionBasic from '@deepseek-ai/dsh-compaction-basic'
@@ -54,10 +55,11 @@ async function boot(persistenceRoot?: string) {
   const patches = [
     ...loadOverlayPatches('tui-preset-test', join(root, '../base/cordis.patch.yml')),
     ...loadOverlayPatches('tui-preset-test', join(root, 'cordis.patch.yml')),
+    ...loadOverlayPatches('tui-preset-test', join(root, 'presets/ptc.patch.yml')),
     ...loadOverlayPatches('tui-preset-test', join(root, 'presets/standard.patch.yml')),
     ...loadOverlayPatches('tui-preset-test', join(root, 'presets/chat.patch.yml')),
   ]
-  const rows = composeEntries([patches]).filter(row => ['agent-preset-registry', 'preset-standard', 'preset-chat'].includes(row.id))
+  const rows = composeEntries([patches]).filter(row => ['agent-preset-registry', 'preset-ptc', 'preset-standard', 'preset-chat'].includes(row.id))
   writeFileSync(join(dir, 'cordis.yml'), stringifyEntryYaml(rows))
   const ctx = new Context()
   contexts.push(ctx)
@@ -66,13 +68,14 @@ async function boot(persistenceRoot?: string) {
     workingDirectory: true,
     systemPrompt: { personaPrefix: 'You are a coding agent powered by the {{model}} model.' },
   })
-  if (persistenceRoot !== undefined) await ctx.plugin(JsonlSessionPersistence, { root: persistenceRoot })
-  await ctx.plugin(AgentDefaultModelConfig, { provider: 'mock', model: 'mock' })
-  await ctx.plugin(TokenMeter, {})
-  await ctx.plugin(WebRuntime, {})
-  await ctx.plugin(CommandRuntime)
-  await ctx.plugin(AgentLoop, {})
-  await ctx.plugin(Loader)
+  if (persistenceRoot !== undefined) await ctx.use(JsonlSessionPersistence, { root: persistenceRoot })
+  await ctx.use(AgentDefaultModelConfig, { provider: 'mock', model: 'mock' })
+  ctx.provide('ptcRuntime', { language: 'typescript', programFormat: 'repl', retainsState: false } as never)
+  await ctx.use(TokenMeter, {})
+  await ctx.use(WebRuntime, {})
+  await ctx.use(CommandRuntime)
+  await ctx.use(AgentLoop, {})
+  await ctx.use(Loader)
   Object.assign(ctx.loader.builtins, { include: Include, group: Group })
   // Function plugins have no default export, so the fixture supplies their namespace,
   // which `unwrapExports` reads `apply`/`name` from.
@@ -82,6 +85,7 @@ async function boot(persistenceRoot?: string) {
     ['@deepseek-ai/dsh-persona', Persona],
     ['@deepseek-ai/dsh-latest-reminder', LatestReminder],
     ['@deepseek-ai/dsh-progress-updates', ProgressUpdates],
+    ['@deepseek-ai/dsh-tool-registry-ptc', PtcRegistry],
     ['@deepseek-ai/dsh-working-directory-context', WorkingDirectoryContext],
     ['@deepseek-ai/dsh-tool-web', ToolWeb],
     ['@deepseek-ai/dsh-compaction-basic', CompactionBasic],
@@ -137,9 +141,31 @@ function provideSessionQuery(ctx: Context): void {
 }
 
 describe('TUI agent presets through the Loader', () => {
-  it('lists standard and chat and gives chat the upstream persona, reminder, and only web tools', async () => {
+  it('opens in Agent Mode with terminal bindings behind run_code', async () => {
     const { ctx, adapter } = await boot()
-    expect((await ctx.agentPresets.list()).map(row => row.id)).toEqual(['standard', 'chat'])
+    ctx.tools.register(defineTool({
+      name: 'team_task_list', description: 'List team tasks.', parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: () => Promise.resolve('tasks'),
+    }))
+    const agent = await create(ctx)
+    expect(agent.session.header.agentPreset).toBe('ptc')
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    const request = adapter.requests[0]
+    expect(request?.tools?.map(tool => tool.name)).toEqual(['run_code'])
+    const prompt = JSON.stringify(request?.messages)
+    expect(prompt).toContain('team_task_list')
+    expect(prompt).toContain('Send the user a 1–2 sentence update')
+    const result = await executeModelToolFixture(ctx, {
+      agent, callId: ToolCallId('direct'), name: 'team_task_list', arguments: {}, signal: new AbortController().signal,
+    })
+    expect(result).toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
+  })
+
+  it('lists all terminal presets and gives chat the upstream persona, reminder, and only web tools', async () => {
+    const { ctx, adapter } = await boot()
+    expect((await ctx.agentPresets.list()).map(row => row.id)).toEqual(['ptc', 'standard', 'chat'])
     const agent = await create(ctx, 'chat')
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } }))
     await agent.whenIdle()
@@ -160,7 +186,7 @@ describe('TUI agent presets through the Loader', () => {
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
       execute: () => Promise.resolve('read'),
     }))
-    const agent = await create(ctx)
+    const agent = await create(ctx, 'standard')
     expect(ctx.tools.getAll(agent).map(tool => tool.name)).toContain('read')
     const assembly = await ctx.systemPrompt.assemble({ agent, scope: agent })
     expect(assembly.contexts.map(context => context.name)).toContain('working-directory:current')
@@ -183,11 +209,11 @@ describe('TUI agent presets through the Loader', () => {
     expect(result).toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
   })
 
-  it('restores the recorded chat preset on a real resume and carries it into a fork', async () => {
+  it.each(['standard', 'chat', 'ptc'])('restores the recorded %s preset on resume and fork', async (preset) => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-tui-preset-persistence-'))
     tempDirs.push(root)
     const first = await boot(root)
-    const agent = await create(first.ctx, 'chat')
+    const agent = await create(first.ctx, preset)
     const id = agent.session.id
     await first.ctx.sessions.flush(agent.session)
     agent.session.append('turn/start', { turn: 1 })
@@ -215,9 +241,9 @@ describe('TUI agent presets through the Loader', () => {
       sessions: resumedTree.ctx.sessions,
     }, process.cwd(), { btwTools: [...BTW_TOOLS], btwSandboxedTools: [...BTW_SANDBOXED_TOOLS] })
     const resumed = await resumedHost.resume(id)
-    expect(resumedTree.ctx.agentPresets.composedPreset(resumed.agent.ctx)).toBe('chat')
+    expect(resumedTree.ctx.agentPresets.composedPreset(resumed.agent.ctx)).toBe(preset)
     const restoredFork = await resumedHost.resume(forkId)
-    expect(restoredFork.agent.session.header.agentPreset).toBe('chat')
-    expect(resumedTree.ctx.agentPresets.composedPreset(restoredFork.agent.ctx)).toBe('chat')
+    expect(restoredFork.agent.session.header.agentPreset).toBe(preset)
+    expect(resumedTree.ctx.agentPresets.composedPreset(restoredFork.agent.ctx)).toBe(preset)
   })
 })

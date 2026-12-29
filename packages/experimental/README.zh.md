@@ -75,7 +75,7 @@ kind: "package-group"
 | [`client-ui-stats`](client-ui-stats/README.zh.md) | Web 端按轮次与步骤展示上下文、耗时、缓存与工具成本 | — |
 | [`client-ui-sidechat`](client-ui-sidechat/README.zh.md) | `/side` 把对话分出为右侧栏中的侧栏对话 | — |
 | [`tui-exec-host`](tui-exec-host/README.zh.md) | 面向终端 Session、由用户主动选择执行宿主 | — |
-| [`auto-review`](auto-review/README.zh.md) | 每个原生或 PTC inner 工具调用前使用同一模型审查；TUI profile 包含它，Web 需显式开启 | — |
+| [`auto-review`](auto-review/README.zh.md) | 在执行前一起审查同一条回复中的工具调用（包括完整的 `run_code` 程序）的 Auto 模式；TUI profile 包含它，Web 和 headless 需显式开启 | — |
 | [`subagent-oar`](subagent-oar/README.zh.md) | 通过 OAR 执行外部编程智能体的独立任务 | `ctx.subagents` |
 | [`tool-subagent-oar`](tool-subagent-oar/README.zh.md) | 为每项委派任务选择配置的外部智能体 | `ctx.tools` |
 | [`claude-code-mods`](claude-code-mods/README.zh.md) | 把 Claude Code 模组作为插件运行：钩子链落在 harness 扩展点上，并在提示框上方绘制横幅 | `ctx.claudeCodeMods` |

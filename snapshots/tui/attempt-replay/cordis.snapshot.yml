@@ -9,3 +9,6 @@
 - id: sandbox-apple-container
   config:
     backend: local
+- id: agent-preset-registry
+  config:
+    default: standard

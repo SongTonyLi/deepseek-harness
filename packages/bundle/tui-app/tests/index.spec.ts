@@ -103,9 +103,9 @@ interface Observed {
 
 /** Mount a real two-preset roster around the runner's scripted Agent factory. */
 async function mountPresetRoster(ctx: Context): Promise<void> {
-  await ctx.plugin(Loader)
+  await ctx.use(Loader)
   ctx.loader.builtins.chatPolicy = ChatPolicy
-  await ctx.plugin(ToolRuntime)
+  await ctx.use(ToolRuntime)
   ctx.tools.setRoot(new NativeToolRegistry())
   for (const name of ['web_search', 'web_fetch', 'read', 'bash']) {
     ctx.tools.register(defineTool({
@@ -116,10 +116,10 @@ async function mountPresetRoster(ctx: Context): Promise<void> {
       execute: () => Promise.resolve(`ran:${name}`),
     }))
   }
-  await ctx.plugin(AgentPresetRegistry, { default: 'standard' })
+  await ctx.use(AgentPresetRegistry, { default: 'standard' })
   expect(ctx.get('agentPresets')).toBeDefined()
   for (const id of ['standard', 'chat']) {
-    await ctx.plugin({
+    await ctx.use({
       inject: ['agentPresets'],
       async* apply(owner: Context) {
         yield await owner.agentPresets.register({
@@ -157,20 +157,20 @@ async function bench(
   const ctx = new Context()
   // What each seeded Session's data was created from, which the data itself does not report.
   const creations = new Map<SessionId, SessionDataCreateOptions>()
-  await ctx.plugin(class extends MemorySessionDataService {
+  await ctx.use(class extends MemorySessionDataService {
     protected override createData(header: SessionHeader, creation: SessionDataCreateOptions): Promise<SessionData> {
       creations.set(header.id, { ...creation, ...creation.seed === undefined ? {} : { seed: [...creation.seed] } })
       return super.createData(header, creation)
     }
   })
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.use(SessionStore)
+  await ctx.use(SessionProjectionRegistry)
   // The AgentLoop registers this projection in production; the scripted factory
   // reads the same durable route through a real AgentModel.
   const modelProjection = await ctx.sessionProjections.register(modelSelectionProjectionDefinition)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
-  await ctx.plugin(SystemPrompt)
+  await ctx.use(AgentRegistry)
+  await ctx.use(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
+  await ctx.use(SystemPrompt)
   ctx.systemPrompt.variable('provider', context => context.modelSelection?.provider ?? context.agent?.options.provider)
   ctx.systemPrompt.variable('model', context => context.modelSelection?.model ?? context.agent?.options.model)
   const terminal = new FakeTerminal()
@@ -1185,7 +1185,7 @@ describe('tui runner', () => {
       }),
     })
     const plugin = { name: 'tui-app', inject: ['agentDefaultModel', 'agents', 'sessions'] as const, apply }
-    const fiber = await ctx.plugin(plugin, config(operation === 'create' ? {} : { resume: 'session-old' }))
+    const fiber = await ctx.use(plugin, config(operation === 'create' ? {} : { resume: 'session-old' }))
     await entered.promise
     let disposeSettled = false
     const disposing = fiber.dispose().then(() => { disposeSettled = true })
@@ -1267,7 +1267,7 @@ describe('tui runner', () => {
     const effectLabels: string[] = []
     let sawUnloading = false
     const plugin = { name: 'tui-app', inject: ['agentDefaultModel', 'agents', 'sessions'] as const, apply }
-    const fiber = await ctx.plugin(plugin, config())
+    const fiber = await ctx.use(plugin, config())
     ctx.on('internal/status', (target) => {
       if (target !== fiber || target.state !== FiberState.UNLOADING) return
       sawUnloading = true
@@ -1344,7 +1344,7 @@ describe('tui runner', () => {
       },
     })
     const warn = vi.spyOn(ctx.logger, 'warn')
-    const fiber = await ctx.plugin(runner, config())
+    const fiber = await ctx.use(runner, config())
     await entered.promise
     const disposing = fiber.dispose()
     release.resolve()
@@ -1357,7 +1357,7 @@ describe('tui runner', () => {
 
   it('skips a redraw period that comes due while the plugin unloads', async () => {
     const { ctx, observed } = await bench()
-    const fiber = await ctx.plugin(runner, config())
+    const fiber = await ctx.use(runner, config())
     await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
     const session = ctx.agents.get(observed.created[0]!.sessionId)!.session
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
@@ -1383,7 +1383,7 @@ describe('tui runner', () => {
 
   it('quits on a hangup that arrives while the plugin unloads, without arming an interrupt listener', async () => {
     const { ctx, observed } = await bench()
-    const fiber = await ctx.plugin(runner, config())
+    const fiber = await ctx.use(runner, config())
     await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
     ctx.on('internal/status', (target) => {
       if (target !== fiber || target.state !== FiberState.UNLOADING) return
@@ -1691,10 +1691,10 @@ describe('TUI default permission', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
-    if (options.persistenceRoot !== undefined) await ctx.plugin(JsonlSessionPersistence, { root: options.persistenceRoot })
-    await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
-    await ctx.plugin(AgentLoop, {})
-    await ctx.plugin(ApprovalService, { policy: options.envMode === 'danger-full-access' ? 'never' : 'ask' })
+    if (options.persistenceRoot !== undefined) await ctx.use(JsonlSessionPersistence, { root: options.persistenceRoot })
+    await ctx.use(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
+    await ctx.use(AgentLoop, {})
+    await ctx.use(ApprovalService, { policy: options.envMode === 'danger-full-access' ? 'never' : 'ask' })
     ctx.provide('shell', {
       sandboxMode: options.envMode === 'danger-full-access' ? 'danger-full-access' : 'workspace-write',
       resolve() { throw new Error('permission host tests do not execute shell commands') },
@@ -1710,7 +1710,7 @@ describe('TUI default permission', () => {
         { source: 'project-env', path: '.env', values: { DSH_PERMISSION_MODE: options.envMode } },
       ]))
     }
-    await ctx.plugin(PermissionPresetService, {
+    await ctx.use(PermissionPresetService, {
       presets: {
         'read-only': { sandbox: 'read-only', approval: 'ask' },
         'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
@@ -1720,7 +1720,7 @@ describe('TUI default permission', () => {
     })
     const autoFiber = options.auto === false
       ? undefined
-      : await ctx.plugin(Object.assign((pluginCtx: Context) => {
+      : await ctx.use(Object.assign((pluginCtx: Context) => {
         pluginCtx.permissionPresets.registerAuto(() => {})
       }, { inject: ['permissionPresets'] }))
     const host = sessionHost(ctx, {

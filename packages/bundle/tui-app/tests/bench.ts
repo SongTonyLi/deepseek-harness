@@ -74,8 +74,8 @@ export function exportStubs(ctx: Context, id: SessionId, missing = false): void 
  * @param ctx - the bench context that owns the tool composition.
  */
 export async function mountBenchTools(ctx: Context): Promise<void> {
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
+  await ctx.use(SystemPrompt)
+  await ctx.use(ToolRuntime)
   ctx.tools.setRoot(new NativeToolRegistry())
 }
 
@@ -507,20 +507,20 @@ export async function bench(options: {
   before?(ctx: Context): Promise<void> | void
 } = {}): Promise<Bench> {
   const ctx = new Context()
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionStore)
   // The Agent registry reads a Session projection during activation. Mount it in
   // a scope whose `sessionProjections` resolves to a real registry, so a spec can
   // still replace the app-facing projection service with a stub or leave it out.
-  await ctx.plugin(SessionProjectionRegistry)
-  const agentRegistry = await ctx.plugin(AgentRegistry)
+  await ctx.use(SessionProjectionRegistry)
+  const agentRegistry = await ctx.use(AgentRegistry)
   // The Agent registry keeps the real projection service; the app reads through a
   // scope that a spec can point at a stub or leave empty.
   const appCtx = ctx.isolate('sessionProjections')
   if (options.projections === undefined) appCtx.provide('sessionProjections', ctx.sessionProjections)
   else if (options.projections !== 'none') appCtx.provide('sessionProjections', options.projections as never)
   if (options.saveDefaultModel === undefined) {
-    await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
+    await ctx.use(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
   } else {
     const saveSelection = options.saveDefaultModel
     ctx.provide('agentDefaultModel', {

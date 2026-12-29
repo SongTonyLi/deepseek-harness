@@ -21,3 +21,6 @@
         provider: snapshot-diagnostic
         toolName: subagent_codex
         maxDepth: provider-managed
+- id: agent-preset-registry
+  config:
+    default: standard

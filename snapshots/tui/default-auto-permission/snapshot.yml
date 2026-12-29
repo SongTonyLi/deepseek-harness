@@ -7,6 +7,4 @@ header:
   class: tui-default-auto-permission
   pin: true
   changes: 1
-  systemPromptSource: tui/attempt-replay
-  toolSchemasSource: tui/auto-review-temperature
 platform: posix

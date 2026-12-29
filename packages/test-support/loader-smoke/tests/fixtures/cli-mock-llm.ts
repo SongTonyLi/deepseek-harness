@@ -155,7 +155,7 @@ class CliMockAdapter extends LlmAdapter {
       yield { type: 'finish', reason: { kind: 'error', failure: { code: 'SERVER', message: 'CLI mock provider failed' } } }
       return
     }
-    if (options.system?.startsWith('REVIEW_POLICY\n')) {
+    if (options.purpose === 'auto-review') {
       if (process.env.DSH_CLI_MOCK_REJECT_REVIEW_TEMPERATURE === '1' && options.temperature !== undefined) {
         yield { type: 'finish', reason: { kind: 'error', failure: {
           code: 'PI_AI_ERROR', message: 'Codex error: Unsupported parameter: temperature',
@@ -166,13 +166,21 @@ class CliMockAdapter extends LlmAdapter {
       if (trace !== undefined) appendFileSync(trace, 'reviewed\n', { mode: 0o600 })
       const malformed = process.env.DSH_CLI_MOCK_MALFORMED_REVIEW_ONCE === '1' && !this.malformedReviewSent
       this.malformedReviewSent ||= malformed
-      const verdict = malformed
-        ? 'The pending bash call only prints a project-local marker.'
-        : '{"risk":"low","decision":"allow"}'
-      yield { type: 'block-start', index: 0, blockType: 'text' }
-      yield { type: 'text-delta', index: 0, text: verdict }
-      yield { type: 'block-end', index: 0, block: { type: 'text', text: verdict } }
-      yield { type: 'finish', reason: { kind: 'stop' } }
+      const id = brandString<ToolCallId>(malformed ? 'invalid-review' : 'cli-review')
+      // Verdict indices number the calls across the conversation; the reviewed ones are in the last agent step.
+      const step = options.messages
+        .flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+        .findLast(text => text.startsWith('<dsh-auto type="agent step"') && text.includes('<tool-call '))
+      if (step === undefined) throw new Error('CLI mock review request names no tool call')
+      const args = malformed ? '{' : JSON.stringify({
+        verdicts: Array.from(step.matchAll(/<tool-call name="[^"]*" index="(\d+)">/g), match => (
+          { index: Number(match[1]), risk: 'low', userApproval: 'direct', outcome: 'allow' }
+        )),
+      })
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield { type: 'tool-call-delta', index: 0, id, name: 'verdict', argumentsDelta: args }
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'verdict', arguments: args } }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
       return
     }
     if (options.purpose === 'compaction') {
@@ -210,13 +218,23 @@ class CliMockAdapter extends LlmAdapter {
     const toolResult = last?.role === 'tool' ? last : undefined
     if (toolResult === undefined) {
       const reasoning = 'Inspecting the task before the tool call.'
-      const { tool, args } = firstToolCall(workflow === undefined, options.messages)
+      const call = firstToolCall(workflow === undefined, options.messages)
+      const program = options.tools?.some(tool => tool.name === 'run_code')
+      const tool = program ? 'run_code' : call.tool
+      const args = program ? JSON.stringify({
+        description: `Run ${call.tool} for the CLI round trip`,
+        code: `inspect(await tools.${call.tool}(${call.args}))`,
+      }) : call.args
       yield { type: 'block-start', index: 0, blockType: 'reasoning' }
       yield { type: 'reasoning-delta', index: 0, text: reasoning }
       yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: reasoning } }
+      const priorCalls = options.messages.filter(message => message.role === 'assistant')
+        .flatMap(message => message.content.filter(block => block.type === 'tool-call' && block.id.startsWith('cli-smoke-call')))
+        .length
+      const callId = brandString<ToolCallId>(priorCalls === 0 ? 'cli-smoke-call' : `cli-smoke-call-${priorCalls + 1}`)
       yield { type: 'block-start', index: 1, blockType: 'tool-call' }
-      yield { type: 'tool-call-delta', index: 1, id: brandString<ToolCallId>('cli-smoke-call'), name: tool, argumentsDelta: args }
-      yield { type: 'block-end', index: 1, block: { type: 'tool-call', id: brandString<ToolCallId>('cli-smoke-call'), name: tool, arguments: args } }
+      yield { type: 'tool-call-delta', index: 1, id: callId, name: tool, argumentsDelta: args }
+      yield { type: 'block-end', index: 1, block: { type: 'tool-call', id: callId, name: tool, arguments: args } }
       yield { type: 'usage', usage: { inputTokens: 11, outputTokens: 3, cacheReadTokens: 2 } }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
       return

@@ -24,8 +24,8 @@ afterEach(async () => {
 async function cursorContext(): Promise<Context> {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(LlmCursor, { reuseInstalledCursorLogin: false })
+  await ctx.use(LlmRuntime)
+  await ctx.use(LlmCursor, { reuseInstalledCursorLogin: false })
   return ctx
 }
 

@@ -28,5 +28,5 @@ Stock `dsh tui` ships `@deepseek-ai/dsh-experimental-auto-review` enabled ([TUI 
 ## Related decisions
 
 - [Ship Auto review on the TUI profile](2026-09-24-tui-auto-review.md) — ships `@deepseek-ai/dsh-experimental-auto-review` on the stock `tui` template and attaches `rpcId` to TUI user messages.
-- [Auto review](2026-08-28-auto-review.md) — risk policy, admission lifecycle, and child inheritance.
-- [User-approval fallback](2026-09-24-auto-review-user-approval-fallback.md) — `ask` fallback on reviewer denial.
+- [Auto review](../../archived/feature/2026-08-28-auto-review.md) — risk policy, admission lifecycle, and child inheritance.
+- [User-approval fallback](../../archived/feature/2026-09-24-auto-review-user-approval-fallback.md) — `ask` fallback on reviewer denial.

@@ -583,7 +583,7 @@ async function run(ctx: Context, config: Config, host: TuiHost): Promise<() => P
   const core = coreServices(ctx)
   // Early process shutdown can dispose the tree while settlement is pending.
   // Before the first Agent opens, a child plugin fiber may still be LOADING.
-  const startupLive = ctx.fiber.uid !== null
+  const startupLive = !ctx.fiber.isDisposed
     && (ctx.fiber.state === FiberState.ACTIVE || ctx.fiber.state === FiberState.LOADING)
   if (!startupLive || core === undefined) return () => Promise.resolve()
   const cwd = process.cwd()

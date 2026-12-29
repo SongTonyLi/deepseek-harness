@@ -15,9 +15,9 @@ describe('/sandbox in the terminal', () => {
   it('cancels without logging, confirms through the shared command, and delegates typed arguments', async () => {
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(CommandRuntime)
-        await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write' })
-        await ctx.plugin(AppleContainerSandboxProvider, {
+        await ctx.use(CommandRuntime)
+        await ctx.use(SandboxPolicyService, { mode: 'workspace-write' })
+        await ctx.use(AppleContainerSandboxProvider, {
           backend: 'local',
           executable: './missing-test-container',
         })
@@ -73,13 +73,13 @@ describe('/sandbox in the terminal', () => {
     const host = { platform: process.platform, arch: process.arch }
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(CommandRuntime)
-        await ctx.plugin(SandboxPolicyService, { mode: 'danger-full-access' })
+        await ctx.use(CommandRuntime)
+        await ctx.use(SandboxPolicyService, { mode: 'danger-full-access' })
         // The provider decides once, at load, whether this host offers the container.
         try {
           Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
           Object.defineProperty(process, 'arch', { value: 'arm64', configurable: true })
-          await ctx.plugin(AppleContainerSandboxProvider, { backend: 'local', executable: process.execPath })
+          await ctx.use(AppleContainerSandboxProvider, { backend: 'local', executable: process.execPath })
         } finally {
           Object.defineProperty(process, 'platform', { value: host.platform, configurable: true })
           Object.defineProperty(process, 'arch', { value: host.arch, configurable: true })

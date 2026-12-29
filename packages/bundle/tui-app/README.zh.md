@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-`dsh-tui-app` 是 dsh 的终端表层：`dsh tui` 在没有浏览器、也没有服务器的情况下运行多轮会话。回复流式显示，工具调用变成可折叠的卡片，审批与提问出现在输入框上方，`/` 共用 Web 命令，`@` 补全引用。`/preset` 保留标准模式的编码工具或选用聊天模式的 persona。检视面板走遍对话记录；`Ctrl+G` 将其整屏读出。`/resume`、`/sessions`、`/new`、`/clear`、`/fork`、`/export` 与 `/import-chat` 管理会话，全新会话在未配置覆盖时默认以 `auto` 启动，并沿用 `dsh web` 的模型与工具配置。
+`dsh-tui-app` 是 dsh 的终端表层：`dsh tui` 在没有浏览器、也没有服务器的情况下运行多轮会话。回复流式显示，工具调用变成可折叠的卡片，审批与提问出现在输入框上方，`/` 共用 Web 命令，`@` 补全引用。`/preset` 默认以 Agent Mode（`ptc`，暴露 `run_code`）启动全新会话，也可保留标准模式的原生编码工具或选用聊天模式的 persona。检视面板走遍对话记录；`Ctrl+G` 将其整屏读出。`/resume`、`/sessions`、`/new`、`/clear`、`/fork`、`/export` 与 `/import-chat` 管理会话，全新会话在未配置覆盖时默认以 `auto` 启动，并沿用 `dsh web` 的模型与工具配置。
 
 ## 目录
 
@@ -36,7 +36,7 @@ dsh tui --resume <session-id>             # continue an earlier session
 dsh tui --no-open                         # print sign-in URLs without opening a browser
 ```
 
-一次退出保存会话之后，应用在 stderr 为当时绑定的根会话打印 `dsh: session <id> saved; resume with: dsh --profile tui --resume <id>`；[退出](#quitting)列出退出时打印的每一行。当 Auto review 存活且未设置 `DSH_PERMISSION_MODE` 与显式 `permission.defaultPreset` 时，全新会话——包括首次启动、`/new` 与 `/clear`——默认以 `auto` 权限预设启动；否则回退到配置或推断的预设（默认为 `workspace-write`）。恢复的会话会在接受输入前先重绘其持久化历史，并沿用该会话上次使用的模型与记录的 agent 预设；日志里还没有请求头或预设选择时则使用启动默认值。在终端内，`/resume` 与 `/sessions` 打开同一个选择器，按从新到旧列出当前会话以外的持久化根会话，并恢复选中的先前会话，`/new` 使用启动默认模型与标准预设开始新的空会话，而 `/clear` 开始新的空会话并保留当前模型和推理强度；先前会话仍留在磁盘上可用 `/resume` 恢复，`/fork` 把当前会话复制到其最后一个完成轮次并作为带有所记录预设的新会话，切割点与浏览器的 fork 相同。切换会释放先前的 Agent 并重绘下一个会话的对话记录。
+一次退出保存会话之后，应用在 stderr 为当时绑定的根会话打印 `dsh: session <id> saved; resume with: dsh --profile tui --resume <id>`；[退出](#quitting)列出退出时打印的每一行。当 Auto review 存活且未设置 `DSH_PERMISSION_MODE` 与显式 `permission.defaultPreset` 时，全新会话——包括首次启动、`/new` 与 `/clear`——默认以 `auto` 权限预设启动；否则回退到配置或推断的预设（默认为 `workspace-write`）。恢复的会话会在接受输入前先重绘其持久化历史，并沿用该会话上次使用的模型与记录的 agent 预设；日志里还没有请求头或预设选择时则使用启动默认值。在终端内，`/resume` 与 `/sessions` 打开同一个选择器，按从新到旧列出当前会话以外的持久化根会话，并恢复选中的先前会话，`/new` 使用启动默认模型与 Agent Mode（`ptc`）预设开始新的空会话，而 `/clear` 开始新的空会话并保留当前模型和推理强度；先前会话仍留在磁盘上可用 `/resume` 恢复，`/fork` 把当前会话复制到其最后一个完成轮次并作为带有所记录预设的新会话，切割点与浏览器的 fork 相同。切换会释放先前的 Agent 并重绘下一个会话的对话记录。手动切换到 `auto` 会打印一条非阻塞通知，列明解析出的审查模型、额外 token 开销与沙箱模式（不可用时为 `unavailable`）；全新会话的自动 `auto` 初始化不打印该通知。最终轮次失败通知会为已知错误码和 `HTTP_*` 状态附加终端下一步指引，并保持实时重试通知与最终失败分离。
 
 恢复或切换会话后，失败尝试中已保存的文本与推理仍会显示。这些诊断条目不会进入模型历史、添加未执行的工具卡片，也不会计入已提交的 token 总量。
 
@@ -312,7 +312,7 @@ runner 等待完整应用就绪（`ctx.get('loader')?.await()`），并在核心
 
 ### 基于 base 的 patch 面
 
-该 patch 叠加在 `dsh-base` 之上：在 base 的 `system-prompt` 行上设置编码 persona 前缀，继承 base 的工具执行器与 PTC 运行时，启用以标准模式为默认的 agent 预设注册表，并在独立的预设 patch 中声明标准与聊天模式。它把会话标题模型行设为 `primary`，使标题仍由对话所用模型生成，而不是交给共享辅助模型——后者在配置了 DeepSeek 登录或 API key 时会把会话内容发给 DeepSeek。标准模式在进程范围的 TUI 组合上添加 `progress-updates`。聊天模式将 persona、可选的工作目录上下文、latest-reminder、网页工具、压缩与执行器限制限定在该预设的作用域内。该 patch 还挂载由终端应答其问题的模型侧 `ask_user_question` 工具，挂载浏览器所组合的同一批 `@` 引用解析器（`file-reference-local`、`session-reference`）与 `present` 交付物工具，加入 `/outline` 与 `/status` 背后的 `session-turn-outline` 与 `session-stats` 投影行，挂载 `/import-chat` 背后的 `workspace`、`deepseek-chat-import` 与 `tui-chat-import` 行——本组合不挂载 Host、Remote 或 HTTP 服务器，因此导入器的浏览器路由不存在——并挂载启动提供方与 runner。base 的 agent 平面行（bash、文件系统、技能、目标、压缩、子 agent）保持启用，因为标准模式在进程范围内组合其 Agent。
+该 patch 叠加在 `dsh-base` 之上：在 base 的 `system-prompt` 行上设置编码 persona 前缀，继承 base 的工具执行器与 PTC 运行时，启用以 Agent Mode（`ptc`）为默认的 agent 预设注册表，并在独立的预设 patch 中声明 `ptc`、标准与聊天模式。它把会话标题模型行设为 `primary`，使标题仍由对话所用模型生成，而不是交给共享辅助模型——后者在配置了 DeepSeek 登录或 API key 时会把会话内容发给 DeepSeek。`ptc` 在进程范围的 TUI 组合上添加 `progress-updates` 与 `@deepseek-ai/dsh-tool-registry-ptc`（暴露 `run_code`，含 Agent Teams 工具，不挂载 Computer Use），标准模式添加 `progress-updates`。聊天模式将 persona、可选的工作目录上下文、latest-reminder、网页工具、压缩与执行器限制限定在该预设的作用域内。该 patch 还挂载由终端应答其问题的模型侧 `ask_user_question` 工具，挂载浏览器所组合的同一批 `@` 引用解析器（`file-reference-local`、`session-reference`）与 `present` 交付物工具，加入 `/outline` 与 `/status` 背后的 `session-turn-outline` 与 `session-stats` 投影行，挂载 `/import-chat` 背后的 `workspace`、`deepseek-chat-import` 与 `tui-chat-import` 行——本组合不挂载 Host、Remote 或 HTTP 服务器，因此导入器的浏览器路由不存在——并挂载启动提供方与 runner。base 的 agent 平面行（bash、文件系统、技能、目标、压缩、子 agent）保持启用，因为标准模式在进程范围内组合其 Agent。
 
 ### 源码地图
 
@@ -383,6 +383,7 @@ runner 等待完整应用就绪（`ctx.get('loader')?.await()`），并在核心
 | [`src/work-tree.ts`](src/work-tree.ts) | 以树表示的分工：共享任务及其负责人与负责人的 todo、本 agent 自己的分支、五种状态及其原因，以及从日志读取的任务修订 |
 | [`src/todos-page.ts`](src/todos-page.ts) | todos 页面：树栏与详情栏、它们的堆叠布局、按键，以及出现、展开与状态变化的动效 |
 | [`cordis.patch.yml`](cordis.patch.yml) | 基于 `dsh-base` 的终端 patch |
+| [`presets/ptc.patch.yml`](presets/ptc.patch.yml) | Agent Mode（`ptc`）预设声明：在全局 TUI 组合之上提供进度更新与 `run_code`（含 Agent Teams 工具），不挂载 Computer Use |
 | [`presets/standard.patch.yml`](presets/standard.patch.yml) | 在现有全局 TUI 组合之上的标准预设声明 |
 | [`presets/chat.patch.yml`](presets/chat.patch.yml) | 聊天预设声明：DeepSeek persona、latest-reminder、网页工具、压缩与仅网页执行器策略 |
 | — | 不发布运行时不变量伴随模块；应用只在一个 Agent 上注册监听器，不持有其他观察者可能与之矛盾的可变关系。 |

@@ -553,8 +553,8 @@ describe('queue, skills, and export', () => {
     }
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(SkillRegistry)
-        await ctx.plugin(SkillFileSystem, { dshHome: join(dir, 'dsh'), agentsHome: join(dir, 'user'), watch: false })
+        await ctx.use(SkillRegistry)
+        await ctx.use(SkillFileSystem, { dshHome: join(dir, 'dsh'), agentsHome: join(dir, 'user'), watch: false })
         ctx.provide('workingDirectory', { get: () => dir } as never)
       },
     })
@@ -1506,6 +1506,34 @@ describe('the permission command', () => {
     expect(empty.terminal.text()).toContain('unknown preset "auto"')
   })
 
+  it.each([
+    [{ provider: 'custom', model: 'judge' }, 'custom/judge'],
+    ['primary', 'test-provider/test-model'],
+    ['auxiliary', 'shared/reviewer'],
+  ] as const)('discloses the Auto reviewer %j, cost and sandbox on a manual switch', async (model, label) => {
+    const test = await bench({
+      before: (ctx) => {
+        ctx.provide('settings', { describe: () => [
+          { ns: 'auxiliary-model-auto-review', value: { model } },
+          { ns: 'auxiliary-model', value: { model: { provider: 'shared', model: 'reviewer' } } },
+        ] } as never)
+        ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write' }) } as never)
+        ctx.provide('permissionPresets', {
+          catalog: () => ({ options: [{ value: 'auto', name: 'Auto' }] }), current: () => 'auto',
+        } as never)
+        ctx.provide('commands', {
+          list: () => [], execute: async () => ({ result: { kind: 'success', text: 'preset auto' } }),
+        } as never)
+      },
+    })
+    typeLine(test.terminal, '/permission auto')
+    await test.settle()
+    const screen = test.terminal.text()
+    expect(screen).toContain(`Auto review model: ${label}`)
+    expect(screen).toContain('extra tokens')
+    expect(screen).toContain('sandbox: workspace-write')
+  })
+
   it('lists /permission once when the shared command is also registered', async () => {
     const test = await bench({
       before: (ctx) => { permissionServices(ctx) },
@@ -1534,5 +1562,58 @@ describe('the permission command', () => {
     await test.settle()
     expect(applied).toEqual(['auto'])
     expect(test.terminal.text()).toContain('preset auto')
+    expect(test.terminal.text()).toContain('Auto review model: test-provider/test-model')
+    expect(test.terminal.text()).toContain('sandbox: unavailable')
+  })
+
+  it('falls back cleanly when settings or sandbox resolution throws during Auto disclosure', async () => {
+    const test = await bench({
+      before: (ctx) => {
+        ctx.provide('settings', { describe: () => { throw new Error('settings unreadable') } } as never)
+        ctx.provide('sandboxPolicy', { resolve: () => { throw new Error('policy unavailable') } } as never)
+        ctx.provide('permissionPresets', {
+          catalog: () => ({ options: [{ value: 'auto', name: 'Auto' }] }), current: () => 'auto',
+        } as never)
+        ctx.provide('commands', {
+          list: () => [], execute: async () => ({ result: { kind: 'success', text: 'preset auto' } }),
+        } as never)
+      },
+    })
+    typeLine(test.terminal, '/permission auto')
+    await test.settle()
+    const screen = test.terminal.text()
+    expect(screen).toContain('Auto review model: test-provider/test-model')
+    expect(screen).toContain('sandbox: unavailable')
+  })
+
+  it('omits the Auto disclosure when a shared switch fails or selects another preset directly', async () => {
+    const failed = await bench({
+      before: (ctx) => {
+        ctx.provide('permissionPresets', {
+          catalog: () => ({ options: [{ value: 'auto', name: 'Auto' }] }), current: () => 'workspace-write',
+        } as never)
+        ctx.provide('commands', {
+          list: () => [], execute: async () => ({ result: { kind: 'error', text: 'denied' } }),
+        } as never)
+      },
+    })
+    typeLine(failed.terminal, '/permission auto')
+    await failed.settle()
+    expect(failed.terminal.text()).toContain('/permission: denied')
+    expect(failed.terminal.text()).not.toContain('Auto review model:')
+
+    const direct = await bench({
+      before: (ctx) => {
+        ctx.provide('permissionPresets', {
+          catalog: () => ({ options: [{ value: 'workspace-write', name: 'workspace-write' }] }),
+          current: () => 'auto',
+          set: () => {},
+        } as never)
+      },
+    })
+    typeLine(direct.terminal, '/permission workspace-write')
+    await direct.settle()
+    expect(direct.terminal.text()).toContain('preset workspace-write')
+    expect(direct.terminal.text()).not.toContain('Auto review model:')
   })
 })

@@ -253,6 +253,57 @@ export function formatUsage(totals: UsageTotals): string {
 }
 
 /**
+ * Next-step guidance appended to final turn-failure notices for known failure
+ * codes, adapted from Web `failure-copy.ts` for terminal commands. Unknown
+ * codes keep only their diagnostic line.
+ */
+const TURN_FAILURE_GUIDANCE: Readonly<Record<string, string>> = {
+  MISSING_CREDENTIAL: 'Set an API key or sign in with /login, or choose another model with /model.',
+  INVALID_CREDENTIAL: 'Check or replace the API key and send again.',
+  AUTH: 'Check the API key and provider base URL, or sign in again with /login.',
+  ACCOUNT_SIGN_IN_REQUIRED: 'Sign in with /login and send again, or check the provider base URL.',
+  ACCOUNT_TOKEN_INVALID: 'Sign in again with /login, then send again.',
+  QUOTA: 'Top up your balance with the model provider, or choose another model with /model.',
+  ACCOUNT_QUOTA: 'Check your account balance and top up, or choose another model with /model.',
+  TRANSPORT: 'Check your network, proxy, or firewall, then send again or use /retry.',
+  TIMEOUT: 'Try again later, or use /retry.',
+  STREAM_CLOSED: 'Send again or use /retry.',
+  RATE_LIMIT: 'Wait a moment, then send again or use /retry.',
+  SERVER: 'The provider had a temporary error; try again later or use /retry.',
+  EMPTY_RESPONSE: 'Send again or use /retry.',
+  INVALID_TOOL_ARGUMENTS: 'Send again or use /retry.',
+  MALFORMED_RESPONSE: 'Send again; if it keeps happening, check the provider base URL.',
+  INVALID_RESPONSE: 'Send again; if it keeps happening, check the provider base URL.',
+  PI_AI_ERROR: 'Send again, or choose another model with /model.',
+  NO_ADAPTER: 'Choose an available model with /model.',
+  UNKNOWN_MODEL: 'Choose another model with /model.',
+  MODEL_UNSUPPORTED: 'Choose another model with /model.',
+  CLIENT_UPGRADE_REQUIRED: 'Upgrade DeepSeek Harness, or choose another model with /model.',
+  UNSUPPORTED_REASONING_EFFORT: 'Choose another reasoning effort with /effort.',
+  INVALID_CONFIG: 'Check the model configuration and base URL.',
+  CONTEXT_WINDOW_EXCEEDED: 'Run /compact and send again, or start a new session with /new.',
+  MODEL_SWITCH_COMPACTION_FAILED: 'Send again, or choose a model with a larger context window using /model.',
+  CONTENT_REFUSED: 'Edit your message and send again.',
+  UNSUPPORTED_CONTENT: 'Remove unsupported content or choose another model with /model.',
+  FILES_API: 'Send again.',
+  IMAGE_OFFLOAD_REQUIRED: 'Remove some images, or start a new session with /new.',
+  INVALID_REQUEST: 'Choose another model with /model, or start a new session with /new.',
+}
+
+const HTTP_FAILURE_GUIDANCE = 'Check the provider base URL and model (/model), then try again.'
+
+/**
+ * Look up an actionable next step for a final turn failure code.
+ * @param code - failure code recorded on `turn/end`.
+ * @returns guidance for known codes and `HTTP_*` statuses; undefined otherwise.
+ */
+function turnFailureGuidance(code: string): string | undefined {
+  if (Object.hasOwn(TURN_FAILURE_GUIDANCE, code)) return TURN_FAILURE_GUIDANCE[code]
+  if (/^HTTP_\d+$/u.test(code)) return HTTP_FAILURE_GUIDANCE
+  return undefined
+}
+
+/**
  * The notice a closed turn earns, or undefined for an ordinary completion.
  * @param reason - the durable turn-end reason.
  * @returns the notice text.
@@ -265,8 +316,11 @@ export function turnEndNotice(reason: TurnEndReason): string | undefined {
       return 'turn stopped'
     case 'blocked':
       return 'turn blocked: the model produced nothing the loop could continue'
-    case 'error':
-      return `turn failed: ${reason.error.code}: ${reason.error.message}`
+    case 'error': {
+      const prefix = `turn failed: ${reason.error.code}: ${reason.error.message}`
+      const guidance = turnFailureGuidance(reason.error.code)
+      return guidance === undefined ? prefix : `${prefix} · ${guidance}`
+    }
     case 'max-tokens':
       return 'turn reached the output token ceiling'
     case 'interrupted':

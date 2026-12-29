@@ -9,3 +9,6 @@
   config:
     backend: local
     executable: './missing-snapshot-container'
+- id: agent-preset-registry
+  config:
+    default: standard

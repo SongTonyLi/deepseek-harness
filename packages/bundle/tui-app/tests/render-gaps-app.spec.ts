@@ -241,7 +241,7 @@ describe('approval outcomes', () => {
   })
 
   it('draws the outcome once when this terminal answers through the real approval service', async () => {
-    const test = await bench({ before: async (ctx) => { await ctx.plugin(ApprovalService) } })
+    const test = await bench({ before: async (ctx) => { await ctx.use(ApprovalService) } })
     try {
       test.session.append('turn/start', { turn: 1 })
       const outcome = test.ctx.approval.request({ agent: test.agent, toolName: 'bash', reason: 'writes outside the workspace' })

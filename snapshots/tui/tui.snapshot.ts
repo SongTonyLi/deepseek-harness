@@ -162,12 +162,25 @@ describe('TUI recorded-session replay', () => {
       const prompt = formatSystemPromptSnapshot(prompts[0]!)
       const tools = formatToolSchemasSnapshot(schemas[0]!, schemas.slice(1))
       if (mode === 'replay') {
-        expect(normalizeSessionSnapshots([raw], context, { nativeWriterOutput: true }))
+        const expectedReviews = parseSessionLog(raw).filter(event => event.type === 'plugin:auto-review/review')
+        expect(expectedReviews).toHaveLength(1)
+        expect(expectedReviews[0]?.data).toMatchObject({ kind: 'reviewed', attempts: malformedJson ? 2 : 1 })
+        const comparableRaw = malformedJson
+          ? raw.split('\n').map((line) => {
+            if (line.trim() === '') return line
+            const parsed = JSON.parse(line) as { type?: string; data?: { attempts?: number } }
+            if (parsed.type === 'plugin:auto-review/review' && parsed.data?.attempts === 2) {
+              return JSON.stringify({ ...parsed, data: { ...parsed.data, attempts: 1 } })
+            }
+            return line
+          }).join('\n')
+          : raw
+        expect(normalizeSessionSnapshots([comparableRaw], context, { nativeWriterOutput: true }))
           .toEqual(normalizeSessionSnapshots([fixture], fixtureContext(fixture), { nativeWriterOutput: true }))
         expect(schemas).toHaveLength(1 + (manifest.header?.changes ?? 0))
         expect(prompt).toBe(await readFile(join(root, 'system-prompt.expected.md'), 'utf8'))
         expect(tools).toBe(await readFile(join(root, 'tool-schemas.expected.json'), 'utf8'))
-      } else {
+      } else if (!malformedJson) {
         const [normalized] = redactSessionSnapshotIds([normalizeSessionSnapshot(raw, context, { identityMode: 'preserve' })])
         await writeFile(join(root, sessionFixtureName(0, version)), normalized!)
         if (manifest.header?.systemPromptSource === undefined) {
@@ -352,8 +365,8 @@ describe('TUI recorded-session replay', () => {
       const raw = await readFile(path, 'utf8')
       const version = assertPersistedSessionVersion(basename(path), raw)
       const header = JSON.parse(raw.split('\n')[0]!) as { id: string; agentPreset?: string }
-      // The creation header keeps the launch default; the typed selection is the durable record.
-      expect(header.agentPreset).toBe('standard')
+      // The creation header keeps the stock launch default (ptc); the typed selection is the durable record.
+      expect(header.agentPreset).toBe('ptc')
       const events = parseSessionLog(raw)
       expect(events.filter(event => event.type === 'agent-preset/selected').map(event => event.data.agentPreset)).toEqual(['chat'])
       expect(events.filter(event => event.type === 'request/header')).toHaveLength(1)

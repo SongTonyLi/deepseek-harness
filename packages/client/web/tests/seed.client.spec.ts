@@ -1,4 +1,5 @@
 import * as Cordis from '@deepseek-ai/cordis'
+import { createClientModuleSystem, type ClientModuleLoaderTarget } from '@deepseek-ai/dsh-client-modules/client'
 import type { ClientBundleRequire, DshClientModuleManifest } from '@deepseek-ai/dsh-package-manifest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Zod from 'zod'
@@ -28,11 +29,11 @@ async function seed(
 }
 
 describe('Web shell seed', () => {
-  it('registers Cordis, Zod, client-store, and credential-mask manifests, and no id of the React row', async () => {
+  it('registers Cordis under both names, Zod, client-store, and credential-mask manifests, and no id of the React row', async () => {
     const storeManifest: DshClientModuleManifest = { id: STORE, factory: () => ({}) }
     const maskManifest: DshClientModuleManifest = { id: CREDENTIAL_MASK, factory: () => ({}) }
     const seeded = await seed(storeManifest, maskManifest)
-    expect(seeded.map(module => module.id)).toEqual(['@deepseek-ai/cordis', 'zod', STORE, CREDENTIAL_MASK])
+    expect(seeded.map(module => module.id)).toEqual(['@deepseek-ai/cordis', 'cordis', 'zod', STORE, CREDENTIAL_MASK])
     const require: ClientBundleRequire = Object.assign(
       (specifier: string): unknown => { throw new Error(`a shell seed requires no module, got ${specifier}`) },
       {
@@ -41,13 +42,41 @@ describe('Web shell seed', () => {
       },
     )
     expect(seeded[0]?.factory(require)).toBe(Cordis)
-    expect(seeded[1]?.factory(require)).toBe(Zod)
-    expect(seeded[2]).toBe(storeManifest)
-    expect(seeded[3]).toBe(maskManifest)
+    expect(seeded[1]?.factory(require)).toBe(Cordis)
+    expect(seeded[2]?.factory(require)).toBe(Zod)
+    expect(seeded[3]).toBe(storeManifest)
+    expect(seeded[4]).toBe(maskManifest)
     // The other platform modules arrive from Client rows; a seeded `provides` would be rejected at registration.
     const rows = PLATFORM_MODULES.filter(id => !seeded.some(module => module.id === id))
     expect(rows).toEqual(expect.arrayContaining(['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@tanstack/react-virtual']))
     expect(seeded.every(module => module.provides === undefined)).toBe(true)
+  })
+
+  it('gives a bundle importing Cordis under either name one module instance', async () => {
+    const seeded = await seed({ id: STORE, factory: () => ({}) }, { id: CREDENTIAL_MASK, factory: () => ({}) })
+    const url = 'plugins/??consumer/client.js&rev=app'
+    const target: ClientModuleLoaderTarget = {
+      mode: 'queue',
+      pendingQueue: [],
+      load(registration) { target.pendingQueue.push(registration) },
+      create() { throw new Error('the test creates its module system directly') },
+    }
+    const system = createClientModuleSystem(target, { id: '@deepseek-ai/dsh-client-modules', exports: {} }, {
+      boot: {
+        rev: 'graph',
+        entries: [{ id: 'consumer', url: 'plugins/??consumer/client.js&rev=0', rev: '0' }],
+        batches: [{ phase: 'application', url, rev: 'app', entries: ['consumer'] }],
+      },
+      staticModules: seeded,
+      loadBundle: (loaded) => {
+        if (loaded !== url) throw new Error(`unexpected bundle ${loaded}`)
+        target.load({ id: 'consumer', factory: require => ({ upstream: require('cordis'), published: require('@deepseek-ai/cordis') }) })
+        return Promise.resolve()
+      },
+    })
+    const exports = await system.import('consumer') as { upstream: unknown; published: unknown }
+    expect(exports.upstream).toBe(exports.published)
+    expect(exports.upstream).toHaveProperty('Context')
   })
 
   it('rejects a staticLinked module that was not built with staticLinked', async () => {

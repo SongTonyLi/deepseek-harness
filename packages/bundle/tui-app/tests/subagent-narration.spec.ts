@@ -88,7 +88,7 @@ describe('subagent narration', () => {
   it('gives an in-process child the entry directly after its delegation statement, at a distinct order', async () => {
     const { ctx, loop } = await mount()
     const registrations = vi.spyOn(SystemPrompt.prototype, 'context')
-    await ctx.plugin(installSubagentNarration)
+    await ctx.use(installSubagentNarration)
     const parent = await loop.create(brandString<SessionId>('parent'))
     const child = await spawnChild(ctx, parent, 'child')
 
@@ -109,7 +109,7 @@ describe('subagent narration', () => {
 
   it('gives no narration entry to a top-level agent or to a /btw side agent', async () => {
     const { ctx, loop } = await mount()
-    await ctx.plugin(installSubagentNarration)
+    await ctx.use(installSubagentNarration)
     const parent = await loop.create(brandString<SessionId>('parent'))
     const side = await spawnSide(ctx, parent)
 
@@ -119,7 +119,7 @@ describe('subagent narration', () => {
 
   it('removes a child entry when that child is disposed and keeps the delegation statement', async () => {
     const { ctx, loop } = await mount()
-    await ctx.plugin(installSubagentNarration)
+    await ctx.use(installSubagentNarration)
     const parent = await loop.create(brandString<SessionId>('parent'))
     const child = await spawnChild(ctx, parent, 'child')
     expect(namesOf(await runtimeContextOf(ctx, child))).toContain(NARRATION_CONTEXT)
@@ -134,7 +134,7 @@ describe('subagent narration', () => {
 
   it('removes every entry and registers no new one when the installation is disposed', async () => {
     const { ctx, loop } = await mount()
-    const installed = await ctx.plugin(installSubagentNarration)
+    const installed = await ctx.use(installSubagentNarration)
     const parent = await loop.create(brandString<SessionId>('parent'))
     const first = await spawnChild(ctx, parent, 'first')
     expect(namesOf(await runtimeContextOf(ctx, first))).toContain(NARRATION_CONTEXT)
@@ -161,7 +161,7 @@ describe('subagent narration', () => {
   it('registers one narration entry when an agent is announced again', async () => {
     const { ctx, loop } = await mount()
     const registrations = vi.spyOn(SystemPrompt.prototype, 'context')
-    await ctx.plugin(installSubagentNarration)
+    await ctx.use(installSubagentNarration)
     const parent = await loop.create(brandString<SessionId>('parent'))
     const child = await spawnChild(ctx, parent, 'child')
 
@@ -174,7 +174,7 @@ describe('subagent narration', () => {
   it('ignores a disposal for an agent without a narration fiber, including a repeated disposal', async () => {
     const { ctx, loop } = await mount()
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
-    await ctx.plugin(installSubagentNarration)
+    await ctx.use(installSubagentNarration)
     const parent = await loop.create(brandString<SessionId>('parent'))
     const child = await spawnChild(ctx, parent, 'child')
 
@@ -196,7 +196,7 @@ describe('subagent narration', () => {
     const { ctx, loop } = await mount()
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     failNarrationDisposal(ctx, reason)
-    await ctx.plugin(installSubagentNarration)
+    await ctx.use(installSubagentNarration)
     const parent = await loop.create(brandString<SessionId>('parent'))
     const child = await spawnChild(ctx, parent, 'child')
 
@@ -214,7 +214,7 @@ describe('subagent narration', () => {
     const { ctx, loop } = await mount()
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     failNarrationDisposal(ctx, new Error('second cleanup failed'), agent => agent.id === brandString<SessionId>('second'))
-    const installed = await ctx.plugin(installSubagentNarration)
+    const installed = await ctx.use(installSubagentNarration)
     const parent = await loop.create(brandString<SessionId>('parent'))
     const first = await spawnChild(ctx, parent, 'first')
     const second = await spawnChild(ctx, parent, 'second')
@@ -231,7 +231,7 @@ describe('subagent narration', () => {
   it('registers the narration only for the child, never for the top-level agent', async () => {
     const { ctx, loop } = await mount()
     const registrations = vi.spyOn(SystemPrompt.prototype, 'context')
-    await ctx.plugin(installSubagentNarration)
+    await ctx.use(installSubagentNarration)
     const parent = await loop.create(brandString<SessionId>('parent'))
     const narrationRegistrations = (): number => registrations.mock.calls.filter(([entry]) => entry.name === NARRATION_CONTEXT).length
 

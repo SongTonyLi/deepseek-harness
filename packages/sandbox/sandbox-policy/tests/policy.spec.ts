@@ -25,16 +25,16 @@ import { WorkspaceReadSandbox } from '../../sandbox/tests/read-scope-sandbox.ts'
 
 async function mounted(config: { mode?: 'read-only' | 'workspace-write' | 'danger-full-access'; workspaceRoot?: string; additionalWritableRoots?: string[] } = {}) {
   const ctx = new Context()
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SandboxPolicyService, config)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SandboxPolicyService, config)
   return ctx
 }
 
 let fixtureCtx: Context
 beforeEach(async () => {
   fixtureCtx = new Context()
-  await fixtureCtx.plugin(MemorySessionDataService)
+  await fixtureCtx.use(MemorySessionDataService)
 })
 afterEach(async () => {
   await fixtureCtx.fiber.dispose()
@@ -79,9 +79,9 @@ describe('SandboxPolicyService', () => {
   it.each(['relative/workspace', '/invalid\0root'])('rejects an invalid deployment workspace root at load: %j', async (workspaceRoot) => {
     const ctx = new Context()
     try {
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await expect(ctx.plugin(SandboxPolicyService, { workspaceRoot }))
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await expect(ctx.use(SandboxPolicyService, { workspaceRoot }))
         .rejects.toThrow('sandbox-policy: workspace root must be an absolute execution-world path')
       expect(ctx.get('sandboxPolicy')).toBeUndefined()
     } finally {
@@ -125,9 +125,9 @@ describe('SandboxPolicyService', () => {
   it('rejects a relative additional writable root at load', async () => {
     const ctx = new Context()
     try {
-      await ctx.plugin(PersistedSessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await expect(ctx.plugin(SandboxPolicyService, { additionalWritableRoots: ['relative/extra'] }))
+      await ctx.use(PersistedSessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await expect(ctx.use(SandboxPolicyService, { additionalWritableRoots: ['relative/extra'] }))
         .rejects.toThrow('sandbox-policy: writable directories must be absolute execution-world paths without NUL bytes')
       expect(ctx.get('sandboxPolicy')).toBeUndefined()
     } finally {
@@ -202,10 +202,10 @@ describe('SandboxPolicyService', () => {
     const ctx = new Context()
     // Config validation runs when the fiber activates, and the policy seam
     // requires the projection registry (mandatory injection) to activate.
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.use(PersistedSessionDataService)
+    await ctx.use(SessionProjectionRegistry)
     // schemastery rejects the union violation when the plugin loads.
-    await expect(ctx.plugin(SandboxPolicyService, { mode: 'yolo' as never })).rejects.toThrow()
+    await expect(ctx.use(SandboxPolicyService, { mode: 'yolo' as never })).rejects.toThrow()
   })
 
   it('reports read confinement from the mounted provider under workspace-write, whatever mode the session logged', async () => {
@@ -213,7 +213,7 @@ describe('SandboxPolicyService', () => {
     const active = await session(fixtureCtx, 'sess-reads', '/ws')
     expect(ctx.sandboxPolicy.confinesReads(active)).toBe(false)
 
-    await ctx.plugin(WorkspaceReadSandbox)
+    await ctx.use(WorkspaceReadSandbox)
     expect(ctx.sandboxPolicy.confinesReads(active)).toBe(true)
     // Full access hides nothing, but the question is what the confined mode would hide.
     setSandboxMode(active, 'danger-full-access')
@@ -223,7 +223,7 @@ describe('SandboxPolicyService', () => {
 
   it('reports no read confinement for a provider that confines writes alone', async () => {
     const ctx = await mounted({ mode: 'workspace-write', workspaceRoot: '/ws' })
-    await ctx.plugin(WorkspaceReadSandbox)
+    await ctx.use(WorkspaceReadSandbox)
     const provider = ctx.sandbox as WorkspaceReadSandbox
     provider.confinesReads = false
     expect(ctx.sandboxPolicy.confinesReads(await session(fixtureCtx, 'sess-writes', '/ws'))).toBe(false)
@@ -231,10 +231,10 @@ describe('SandboxPolicyService', () => {
 
   it('disposes the service and context contribution from a child fiber (HMR safety)', async () => {
     const ctx = new Context()
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt)
-    const fiber = await ctx.plugin(SandboxPolicyService, {})
+    await ctx.use(PersistedSessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(SystemPrompt)
+    const fiber = await ctx.use(SandboxPolicyService, {})
     expect(ctx.sandboxPolicy).toBeDefined()
     expect(await policyContext(ctx, await session(fixtureCtx, 'sess-hmr'))).toContain('read-only')
     await fiber.dispose()
@@ -270,7 +270,7 @@ describe('session writable-root registrations', () => {
     const ctx = await mounted({ mode: 'workspace-write', additionalWritableRoots: ['/shared'] })
     onTestFinished(() => ctx.fiber.dispose())
     const active = await session(fixtureCtx, 'duplicates')
-    const fiber = await ctx.plugin({
+    const fiber = await ctx.use({
       inject: ['sandboxPolicy'],
       apply(scope: Context) {
         scope.sandboxPolicy.registerWritableRoot(active, '/memory')
@@ -304,7 +304,7 @@ describe('session writable-root registrations', () => {
   it('updates request context without changing read-only policy or the stable prompt', async ({ onTestFinished }) => {
     const ctx = await mounted({ mode: 'workspace-write' })
     onTestFinished(() => ctx.fiber.dispose())
-    await ctx.plugin(SystemPrompt)
+    await ctx.use(SystemPrompt)
     const active = await session(fixtureCtx, 'context', '/workspace')
     const before = await ctx.systemPrompt.assemble({ agent: agentFor(active) })
     const remove = ctx.sandboxPolicy.registerWritableRoot(active, '/memory')
@@ -324,10 +324,10 @@ describe('session writable-root registrations', () => {
 describe('sandbox:policy request context', () => {
   async function promptMounted(config: { mode?: 'read-only' | 'workspace-write' | 'danger-full-access'; workspaceRoot?: string; additionalWritableRoots?: string[] } = {}): Promise<Context> {
     const ctx = new Context()
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(SandboxPolicyService, config)
+    await ctx.use(PersistedSessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(SystemPrompt)
+    await ctx.use(SandboxPolicyService, config)
     return ctx
   }
 

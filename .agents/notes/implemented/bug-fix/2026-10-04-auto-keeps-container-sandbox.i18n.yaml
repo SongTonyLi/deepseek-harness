@@ -6,8 +6,8 @@
   en: 5f9a856372a9baf4
   zh: b14511bb19eff85d
 /agent-note-auto-keeps-the-sandbox-on-a-backend-that-confines-reads/problem:
-  en: c060aa009ad38ecd
-  zh: 59d5e4c4fe91c0e7
+  en: 4be677b056e9c9e9
+  zh: 569265d2dbfb3a23
 /agent-note-auto-keeps-the-sandbox-on-a-backend-that-confines-reads/decision:
   en: 58e340b4f29192b8
   zh: f751beb77b3560f5
@@ -18,5 +18,5 @@
   en: b0e9dc12ad3ec6d3
   zh: f81a740215f6486b
 /agent-note-auto-keeps-the-sandbox-on-a-backend-that-confines-reads/related-decisions:
-  en: 4f4f6a431a61f322
-  zh: 7c037a57829d8d76
+  en: a39e4a395f0e0511
+  zh: d1ca4e58c1c08bf1

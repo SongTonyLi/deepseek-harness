@@ -28,7 +28,7 @@ let session: Session
 
 beforeAll(async () => {
   ctx = new Context()
-  await ctx.plugin(MemorySessionDataService)
+  await ctx.use(MemorySessionDataService)
   session = await createUnpublishedSession(ctx, { id: SessionId('status-session') })
 })
 

@@ -455,9 +455,9 @@ describe('catalog commands', () => {
   it('completes shared commands with their input hint', async () => {
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(SystemPrompt)
-        await ctx.plugin(ToolRuntime)
-        await ctx.plugin(CommandRuntime)
+        await ctx.use(SystemPrompt)
+        await ctx.use(ToolRuntime)
+        await ctx.use(CommandRuntime)
         ctx.commands.register({ name: 'goal', description: 'Set the goal', input: { hint: '<objective>' }, handler: () => ({ kind: 'success' }) })
       },
     })

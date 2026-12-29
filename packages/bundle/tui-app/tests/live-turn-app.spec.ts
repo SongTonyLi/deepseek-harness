@@ -36,8 +36,8 @@ async function composeShell(ctx: Context): Promise<void> {
  */
 async function composeLiveShell(ctx: Context): Promise<void> {
   await composeShell(ctx)
-  await ctx.plugin(LocalJobRegistry)
-  await ctx.plugin(ToolJobs)
+  await ctx.use(LocalJobRegistry)
+  await ctx.use(ToolJobs)
 }
 
 /**

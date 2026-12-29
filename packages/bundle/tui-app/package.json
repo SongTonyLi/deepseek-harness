@@ -41,6 +41,7 @@
     "lib/index.js",
     "lib/startup.js",
     "cordis.patch.yml",
+    "presets/ptc.patch.yml",
     "presets/standard.patch.yml",
     "presets/chat.patch.yml",
     "lib/chat-import.js",
@@ -55,6 +56,7 @@
     "bundle": {
       "patch": [
         "./cordis.patch.yml",
+        "./presets/ptc.patch.yml",
         "./presets/standard.patch.yml",
         "./presets/chat.patch.yml"
       ]
@@ -87,6 +89,7 @@
     "@deepseek-ai/dsh-tool-ask-user": "workspace:*",
     "@deepseek-ai/dsh-tool-web": "workspace:*",
     "@deepseek-ai/dsh-tool-present": "workspace:*",
+    "@deepseek-ai/dsh-tool-registry-ptc": "workspace:*",
     "@deepseek-ai/dsh-tool-subagent": "workspace:*",
     "@deepseek-ai/dsh-user-questions": "workspace:*",
     "@deepseek-ai/dsh-util-credential-mask": "workspace:*",
