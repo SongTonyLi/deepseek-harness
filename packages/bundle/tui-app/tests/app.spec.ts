@@ -1231,6 +1231,37 @@ describe('TuiApp', () => {
     expect(test.quits).toHaveLength(1)
   })
 
+  it('groups every built-in command under a named heading', async () => {
+    const test = await bench()
+    typeLine(test.terminal, '/help')
+    await test.settle()
+    const lines = test.terminal.text().split('\n').map(line => line.trim())
+    for (const heading of ['Conversation', 'Sessions', 'Model and permissions', 'Work and team', 'Setup and files']) {
+      expect(lines, heading).toContain(heading)
+    }
+    expect(lines).not.toContain('Other')
+  })
+
+  it('answers /help <command> with that command alone and /help keys with the keys alone', async () => {
+    const one = await bench()
+    typeLine(one.terminal, '/help btw')
+    await one.settle()
+    expect(one.terminal.text()).toContain('/btw <question>')
+    expect(one.terminal.text()).not.toContain('Setup and files')
+    expect(one.terminal.text()).not.toContain('/theme')
+    typeLine(one.terminal, '/help /new')
+    typeLine(one.terminal, '/help nope')
+    await one.settle()
+    expect(one.terminal.text()).toContain('Start a new session')
+    expect(one.terminal.text()).toContain('unknown command /nope')
+    const keys = await bench()
+    typeLine(keys.terminal, '/help keys')
+    await keys.settle()
+    expect(keys.terminal.text()).toContain('Esc arms the stop · Esc again stops the turn')
+    expect(keys.terminal.text()).not.toContain('Setup and files')
+    expect(keys.terminal.text()).not.toContain('/theme')
+  })
+
   it('lists one /help row per focus state, in the words that state draws', async () => {
     const test = await bench()
     typeLine(test.terminal, '/help')

@@ -168,6 +168,7 @@ import { exportSessionZip } from './export.ts'
 import { CardFlow, StreamPacer } from './pace.ts'
 import { ViewBanner } from './view-banner.ts'
 import { BlockFadeClock, FadeRegistry, FadeTracker, buildFadeRamp, resolveFadeCapability, type FadeCapability, type FadeStyle } from './fade.ts'
+import { formatHelpCommand, HelpBlock } from './help.ts'
 import { InspectorPane, type InspectorView } from './inspector.ts'
 import {
   ESCAPE_HANDOFF_MS,
@@ -667,7 +668,7 @@ export interface TuiAppDeps {
 
 /** The terminal's own commands, handled before the shared command registry. */
 const LOCAL_COMMANDS: readonly CompletableCommand[] = [
-  { name: 'help', description: 'Show commands and keys' },
+  { name: 'help', description: 'Show commands and keys (/help <command>, /help keys)', hint: '[command|keys]' },
   { name: 'model', description: 'Pick the model and reasoning effort for the next request (/model provider/model, /model save)' },
   { name: 'effort', description: 'Pick the current model\'s reasoning effort for the next request (/effort <id>, /effort default)' },
   { name: 'preset', description: 'Pick the agent preset before the first turn (/preset <id>)', hint: '<id>' },
@@ -4638,7 +4639,7 @@ export class TuiApp {
     const argument = space === -1 ? '' : line.slice(space + 1).trim()
     switch (name) {
       case 'help':
-        this.showHelp()
+        this.showHelp(argument)
         return
       case 'btw':
         await this.openAside(argument)
@@ -4884,12 +4885,23 @@ export class TuiApp {
    * answers beside its name. Every legend is the one its own surface draws,
    * read from the module that owns it, so this list cannot name a key the
    * screen names differently.
+   * @param argument - empty for the grouped commands and keys, `keys` for the
+   * keys alone, or one command name for that command in full.
    */
-  private showHelp(): void {
+  private showHelp(argument: string): void {
     const palette = this.deps.palette
-    const rows = this.completableCommands()
-      .map(command => `/${command.name.padEnd(12)} ${paintKeys(palette, command.description, palette.dim, 'prose')}`)
-    this.chat.addChild(new Text([...rows, '', ...helpKeyLines().map(line => paintKeys(palette, line))].join('\n'), 0, 1))
+    if (argument === 'keys') {
+      this.showBlock(helpKeyLines().map(line => paintKeys(palette, line)))
+      return
+    }
+    if (argument !== '') {
+      const name = argument.replace(/^\//u, '')
+      const command = this.completableCommands().find(candidate => candidate.name === name)
+      if (command === undefined) this.notice(`unknown command /${name}`, 'error')
+      else this.showBlock(formatHelpCommand(command, palette))
+      return
+    }
+    this.chat.addChild(new HelpBlock(this.completableCommands(), helpKeyLines(), palette))
     this.tui.requestRender()
   }
 
