@@ -2486,7 +2486,7 @@ describe('working indicators', () => {
           name: 'bash',
           description: 'shell',
           parameters: { type: 'object', properties: { command: { type: 'string' }, description: { type: 'string' } } },
-          output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+          output: { schema: { type: 'string' }, render: (_args: unknown, value: unknown) => [{ type: 'text', text: String(value) }] },
           execute: () => Promise.resolve('ok'),
           presentCall: args => ({
             card: 'terminal',

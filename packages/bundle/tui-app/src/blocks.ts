@@ -1712,7 +1712,7 @@ interface ToolLayout {
   /** Leading blank line count (0 when stacked, 1 otherwise). */
   lead: number
   /** Line offset of the clickable fold row inside `lines`, when folded. */
-  foldLine?: number
+  foldLine?: number | undefined
   /** The visible columns of each line after the blank one, measured when the card first needs them. */
   widths?: number[]
 }
