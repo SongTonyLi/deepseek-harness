@@ -141,7 +141,7 @@ describe('TUI recorded-session replay', () => {
         expect(run.raw).toContain('\u001b[38;5;117mstatus\u001b[39m')
         expect(run.raw).toContain('\u001b[38;5;150m"CLI_TOOL_ROUND_TRIP"\u001b[39m')
       }
-      expect(run.stdout).toMatch(/[⠁⠈⠐⠠⢀⡀⠄⠂] calling bash/u)
+      expect(run.stdout).toMatch(/[⠁⠈⠐⠠⢀⡀⠄⠂] Prove the CLI tool round trip\. · \d+s/u)
       expect(run.stdout).toContain(`❯ ${task}`)
       expect(run.stdout).toContain('row 2/')
       expect(run.stdout).toContain('Sandbox backend')
@@ -195,7 +195,7 @@ describe('TUI recorded-session replay', () => {
     try {
       const run = await runTuiScript(cwd, ['--patch', join(defaultAutoRoot, 'cordis.snapshot.yml')], [
         { marker: 'cli-mock/cli-mock', keys: '\u001b[1;2B' },
-        { marker: 'permission auto', keys: '\u001b' },
+        { marker: 'effort default · auto', keys: '\u001b' },
         { marker: 'Shift+↑ read · Shift+↓ status', keys: '/permission\r' },
         { marker: 'Permission preset', keys: 'z'.repeat(140) },
         { marker: 'no row matches', keys: '\u001b' },
@@ -208,7 +208,7 @@ describe('TUI recorded-session replay', () => {
         ...mode === 'record' ? {} : { DSH_TUI_SNAPSHOT_SESSION: join(defaultAutoRoot, name) },
       })
       expect(run.exitCode, `${run.stderr}\n${run.stdout}`).toBe(0)
-      expect(run.stdout).toContain('permission auto')
+      expect(run.stdout).toContain('effort default · auto · ')
       expect(run.stdout).toMatch(/❯ [^\n]*auto[^\n]*✓/u)
       expect(run.stdout).toContain('no row matches')
       expect(run.stdout).toContain(`❯ ${task}`)
