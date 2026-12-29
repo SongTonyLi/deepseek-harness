@@ -51,8 +51,10 @@ describe('follow-up panel', () => {
     expect(one).toContain('↑↓ select · Enter steer · E edit · I inject · Esc input')
     expect(one).not.toContain('S steer · I inject · E edit')
     const narrow = renderQueuePanel(rows, { palette: createPalette(false), width: 8, masker, selected: 0 })
-    // The heading string (`follow-ups`) is 10 columns; every framed body/rule row fits width 8.
+    // The heading string (`follow-ups`) is 10 columns; every framed body/rule row fits width 8 without wrapping into blank rows.
     expect(narrow.split('\n').slice(1).every(line => visibleWidth(line) <= 8)).toBe(true)
+    const cjkNarrow = renderQueuePanel(queuePanelRows([message('中文测试')], []), { palette: createPalette(false), width: 8, masker, selected: 0 })
+    expect(cjkNarrow.split('\n').slice(1).filter(line => line.startsWith('│'))).toHaveLength(2)
   })
 
   it('wraps a long follow-up under the pending glyph', () => {

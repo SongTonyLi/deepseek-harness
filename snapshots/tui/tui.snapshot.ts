@@ -209,6 +209,7 @@ describe('TUI recorded-session replay', () => {
       })
       expect(run.exitCode, `${run.stderr}\n${run.stdout}`).toBe(0)
       expect(run.stdout).toContain('permission auto')
+      expect(run.stdout).toMatch(/❯ [^\n]*auto[^\n]*✓/u)
       expect(run.stdout).toContain('no row matches')
       expect(run.stdout).toContain(`❯ ${task}`)
       expect(run.stdout).toContain('CLI tool round trip complete: CLI_TOOL_ROUND_TRIP')

@@ -1275,7 +1275,7 @@ function turnRow(group: TurnGroup, open: boolean, look: ListLook): string {
 }
 
 /**
- * One section row of the list: `▸` on the section the reader holds, then the
+ * One section row of the list: `❯` on the section the reader holds, then the
  * glyph and the name its header in the panel carries.
  * @param cursor - the section.
  * @param blocks - the navigable blocks.

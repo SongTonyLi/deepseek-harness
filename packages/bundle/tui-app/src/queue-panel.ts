@@ -86,7 +86,8 @@ export function queuePanelRows(nextStep: readonly UserMessage[], nextTurn: reado
  * @returns one or more body contents, never wider than `room`.
  */
 function followUpLines(text: string, room: number, lead: string, paint: (text: string) => string): string[] {
-  const inner = Math.max(1, room - FOLLOW_UP_LEAD_WIDTH)
+  if (room <= FOLLOW_UP_LEAD_WIDTH) return [`${lead}${paint(text)}`]
+  const inner = room - FOLLOW_UP_LEAD_WIDTH
   return wrapTextWithAnsi(text, inner).map((line, index) => (
     index === 0 ? `${lead}${paint(line)}` : `${FOLLOW_UP_INDENT}${paint(line)}`
   ))

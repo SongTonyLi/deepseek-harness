@@ -47,9 +47,9 @@ export const TODOS_PAGE_HINTS: readonly [string, ...string[]] = [
 export const TODOS_PAGE_EMPTY = 'No todos or shared tasks yet — the list fills in when the agent plans its work.'
 
 /**
- * The glyph each state leads a row with. Delivered and pending share the todo
- * list's markers; `in_progress` does not, because the todo list's `▸` is the
- * folded marker of this tree.
+ * The glyph each state leads a row with. Delivered, pending, and in-progress
+ * share the todo list's markers from `src/markers.ts`; `▸` and `▾` stay
+ * reserved for folding.
  */
 export const WORK_GLYPH: Record<WorkState, string> = {
   delivered: TODO_GLYPH.completed,

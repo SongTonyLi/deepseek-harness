@@ -19,11 +19,11 @@
 import { visibleWidth, truncateToWidth } from '@earendil-works/pi-tui'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { fitLegend } from './frame.ts'
 import { paintKeys } from './key-chips.ts'
 import { HINTS } from './keys.ts'
 import { SELECTION_PREFIX, STATE_GLYPH, selectedPrefix } from './markers.ts'
-import type { MotionLevel } from './motion.ts'
 import type { Palette } from './style.ts'
 import { formatElapsed, formatTokens } from './transcript.ts'
 
@@ -122,12 +122,6 @@ export interface SubagentPanelRender {
   /** Index of the selected row; absent while the panel does not hold the keyboard. */
   selected?: number
   /**
-   * How far above its settled drawing the selected row is lifted right now,
-   * which is what makes the keyboard landing here visible; omitted and `0`
-   * both draw the settled row. The lift never changes the row count.
-   */
-  level?: MotionLevel
-  /**
    * Terminal columns the focused heading fits its legend into. A heading
    * wider than the terminal wraps, and a docked row the panel adds that way
    * raises the renderer's repaint boundary for good.
@@ -219,10 +213,10 @@ export function subagentPanelView(inputs: SubagentPanelInputs): SubagentPanelVie
  * Render the panel. Unfocused it is one dim summary line — the listed count
  * and the first child's key label. Focused it is the heading with navigation
  * keys, one line per drawn row, the overflow count, and the last listing
- * failure. The selected row is accented while the panel holds the keyboard,
- * and lifted above that accent while a landing is still moving.
+ * failure. The selected row draws `❯` and bold accent text at rest so it
+ * stays unmistakable with or without color.
  * @param view - the rows one draw produced.
- * @param render - the palette, the selected row, its lift, the width, and the listing failure.
+ * @param render - the palette, the selected row, the width, and the listing failure.
  * @returns the panel text, one line when unfocused and one line per row when focused.
  */
 export function renderSubagentPanel(view: SubagentPanelView, render: SubagentPanelRender): string {
@@ -242,10 +236,11 @@ export function renderSubagentPanel(view: SubagentPanelView, render: SubagentPan
     const isSelected = index === selected
     const indent = DEPTH_INDENT.repeat(Math.max(0, row.depth - 1))
     const marker = stateMarker(palette, row.state)
+    const rawBody = row.text.startsWith(indent) ? row.text.slice(indent.length) : row.text
     const bodyRoom = Math.max(1, render.width - visibleWidth(SELECTION_PREFIX) - indent.length - 2)
-    const body = truncateToWidth(row.text.trimStart(), bodyRoom, '…')
+    const body = truncateToWidth(rawBody, bodyRoom, '…')
     const painted = isSelected ? palette.bold(palette.accent(body)) : palette.dim(body)
-    lines.push(`${selectedPrefix(isSelected, palette)}${indent}${marker} ${painted}`)
+    lines.push(truncateToWidth(`${selectedPrefix(isSelected, palette)}${indent}${marker} ${painted}`, Math.max(1, render.width), '…'))
   }
   if (view.hidden > 0) lines.push(palette.dim(`+${String(view.hidden)} more${SEPARATOR}/subagents lists them all`))
   if (render.failure !== undefined) lines.push(palette.dim(`listing failed: ${render.failure}`))
@@ -270,5 +265,8 @@ function stateMarker(palette: Palette, state: SubagentRowState): string {
       return palette.warning(STATE_GLYPH.blocked)
     case 'idle':
       return palette.dim(STATE_GLYPH.pending)
+    /* v8 ignore next 2 -- closed-union exhaustiveness guard */
+    default:
+      return assertNever(state, 'subagent row state')
   }
 }

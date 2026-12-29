@@ -538,7 +538,7 @@ function subjectOf(block: SectionSource, part: SectionPart): string[] {
       const outcome = block.outcome
       if (outcome.kind === 'running') return [card, 'running']
       if (outcome.kind === 'done') return [card, partLabel(part.kind)]
-      return [card, toolOutcomePresentation(outcome).readerSuffix.slice(3)]
+      return [card, toolOutcomePresentation(outcome).label]
     }
     case 'context':
       return part.label === undefined || part.label === block.title

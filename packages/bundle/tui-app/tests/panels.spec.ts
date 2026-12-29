@@ -972,11 +972,12 @@ describe('the lift under the editor', () => {
     await test.settle()
     // The panel draws its text when something changes it rather than once per
     // frame, so the fade tick is what walks its lift back down.
-    expect(await repaint(test)).toContain(`${PEAK}session-kid`)
+    expect(await repaint(test)).toContain('\u001b[1m\u001b[38;5;111m❯\u001b[39m\u001b[22m')
+    expect(await repaint(test)).toContain('\u001b[1m\u001b[38;5;111msession-kid')
     test.runTick(FADE_TICK_MS, LANDING_TICKS * FADE_TICK_MS)
     await test.settle()
     const settled = await repaint(test)
-    expect(settled).toContain('\u001b[38;5;111msession-kid')
+    expect(settled).toContain('\u001b[1m\u001b[38;5;111msession-kid')
     expect(settled).not.toContain(PEAK)
     expect(test.tickArmed(FADE_TICK_MS)).toBe(false)
   })

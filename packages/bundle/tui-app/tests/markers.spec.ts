@@ -55,12 +55,12 @@ describe('markers', () => {
 
   it('maps every tool outcome variant to its glyph, palette role, and suffixes', () => {
     const cases: readonly [ToolOutcome, ReturnType<typeof toolOutcomePresentation>][] = [
-      [{ kind: 'running' }, { glyph: '●', role: 'warning', suffix: '', readerSuffix: ' · running' }],
-      [{ kind: 'done' }, { glyph: '◆', role: 'success', suffix: '', readerSuffix: '' }],
-      [{ kind: 'failed' }, { glyph: '✗', role: 'error', suffix: ' · failed', readerSuffix: ' · failed' }],
-      [{ kind: 'exit', code: 2 }, { glyph: '◆', role: 'warning', suffix: ' · exit 2', readerSuffix: ' · exit 2' }],
-      [{ kind: 'signal', name: 'SIGTERM' }, { glyph: '◆', role: 'warning', suffix: ' · signal SIGTERM', readerSuffix: ' · signal SIGTERM' }],
-      [{ kind: 'background' }, { glyph: '◇', role: 'accent', suffix: ' · background', readerSuffix: ' · background' }],
+      [{ kind: 'running' }, { glyph: '●', role: 'warning', label: 'running', suffix: '', readerSuffix: ' · running' }],
+      [{ kind: 'done' }, { glyph: '◆', role: 'success', label: '', suffix: '', readerSuffix: '' }],
+      [{ kind: 'failed' }, { glyph: '✗', role: 'error', label: 'failed', suffix: ' · failed', readerSuffix: ' · failed' }],
+      [{ kind: 'exit', code: 2 }, { glyph: '◆', role: 'warning', label: 'exit 2', suffix: ' · exit 2', readerSuffix: ' · exit 2' }],
+      [{ kind: 'signal', name: 'SIGTERM' }, { glyph: '◆', role: 'warning', label: 'signal SIGTERM', suffix: ' · signal SIGTERM', readerSuffix: ' · signal SIGTERM' }],
+      [{ kind: 'background' }, { glyph: '◇', role: 'accent', label: 'background', suffix: ' · background', readerSuffix: ' · background' }],
     ]
     for (const [outcome, expected] of cases) {
       expect(toolOutcomePresentation(outcome)).toEqual(expected)

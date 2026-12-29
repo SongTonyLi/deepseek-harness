@@ -23,7 +23,7 @@ import {
   type ReaderState,
 } from '../src/reader.ts'
 import { GONE, source, transcript } from './section-source.ts'
-import { createPalette, type CodeHighlighter } from '../src/style.ts'
+import { createPalette, type CodeHighlighter, type Palette } from '../src/style.ts'
 
 /** A palette that returns its text unchanged, so a spec reads the drawn columns. */
 const PLAIN = createPalette(false)
@@ -769,13 +769,14 @@ describe('the turn panel\'s styling', () => {
     expect(draw({ block: 0, part: 0 }, {}, COLOR).join('\n')).toContain(COLOR.dim('⎿ Result'))
   })
 
-  it('draws failed, exit, signal, and background outcomes distinctly in headers, outline, and live cache updates', () => {
-    let outcome: 'running' | 'failed' | 'exit' | 'signal' | 'background' = 'running'
+  it('draws failed, exit, signal, and background outcomes distinctly in resting headers, held headers, outline, and live cache updates', () => {
+    let outcome: 'running' | 'done' | 'failed' | 'exit' | 'signal' | 'background' = 'running'
     const currentOutcome = () => outcome === 'exit'
       ? { kind: 'exit' as const, code: 2 }
       : outcome === 'signal'
         ? { kind: 'signal' as const, name: 'SIGTERM' }
         : { kind: outcome }
+    const promptBlock = source('user', [{ kind: 'user', rows: ['check tool outcomes'] }], { turn: 0 })
     const dynamicBlock = {
       navigable: true as const,
       blockKind: 'tool' as const,
@@ -788,25 +789,34 @@ describe('the turn panel\'s styling', () => {
         : [{ kind: 'call' as const, rows: ['$ pnpm test'] }, { kind: 'result' as const, rows: ['done'] }],
       setHighlight: () => {},
     }
-    const groups = turnGroups([dynamicBlock])
+    const blocks = [promptBlock, dynamicBlock]
+    const groups = turnGroups(blocks)
     const cache = new ReaderCache()
-    const render = (palette: Palette, column: 'list' | 'pane' = 'pane'): string => readerRows(
-      { cursor: { block: 0, part: 0 }, column, offset: 0 },
+    const render = (palette: Palette, cursor: TranscriptCursor = { block: 0, part: 0 }, column: 'list' | 'pane' = 'pane'): string => readerRows(
+      { cursor, column, offset: 0 },
       groups,
-      { palette, blocks: [dynamicBlock], width: 100, rows: 18, minColumns: READER_MIN_COLUMNS, totalTurns: 1, cache },
+      { palette, blocks, width: 100, rows: 18, minColumns: READER_MIN_COLUMNS, totalTurns: 1 },
+      undefined,
+      cache,
     ).join('\n')
 
-    expect(render(COLOR)).toContain('● bash pnpm test · running')
+    const header = (glyph: string, role: 'warning' | 'success' | 'error' | 'accent', suffix: string): string =>
+      `${COLOR[role](glyph)} ${COLOR.bold(COLOR.tool('bash'))} ${COLOR.subject('pnpm test')}${suffix === '' ? '' : COLOR[role](suffix)}`
+
+    expect(render(COLOR)).toContain(header('●', 'warning', ' · running'))
+    outcome = 'done'
+    expect(render(COLOR)).toContain(header('◆', 'success', ''))
     outcome = 'failed'
-    expect(render(COLOR)).toContain('✗ bash pnpm test · failed')
-    expect(render(COLOR, 'list')).toContain('❯ ✗ bash pnpm test')
+    expect(render(COLOR)).toContain(header('✗', 'error', ' · failed'))
+    expect(render(COLOR, { block: 1, part: 0 }, 'list')).toContain('❯ ✗ bash pnpm test')
+    expect(render(COLOR, { block: 1, part: 0 }, 'pane')).toContain(COLOR.bold(COLOR.accent('✗ bash pnpm test · failed')))
     expect(render(createPalette(false))).toContain('✗ bash pnpm test · failed')
     outcome = 'exit'
-    expect(render(COLOR)).toContain('◆ bash pnpm test · exit 2')
+    expect(render(COLOR)).toContain(header('◆', 'warning', ' · exit 2'))
     outcome = 'signal'
-    expect(render(COLOR)).toContain('◆ bash pnpm test · signal SIGTERM')
+    expect(render(COLOR)).toContain(header('◆', 'warning', ' · signal SIGTERM'))
     outcome = 'background'
-    expect(render(COLOR)).toContain('◇ bash pnpm test · background')
+    expect(render(COLOR)).toContain(header('◇', 'accent', ' · background'))
   })
 
   it('floats out the whole turn, or only the section a step landed on, without moving a row', () => {

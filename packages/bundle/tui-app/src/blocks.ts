@@ -1033,11 +1033,6 @@ interface AssistantLayout {
 }
 
 /**
- * Lifecycle of one tool card. `background` is a call the user moved to a
- * background job: the call's own result only names the job, and the job's
- * outcome arrives later as a completion notice.
- */
-/**
  * A tool call card: the outcome glyph and suffix, the bold tool name, the
  * headline in the link colour, then a foldable body.
  *
@@ -1073,7 +1068,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   /** The facts a folded subagent card draws as one row; absent for every other tool. */
   private subagent: SubagentRowFacts | undefined
   private expanded = false
-  /** The glyph a running card draws right now; absent draws {@link TOOL_GLYPH}. */
+  /** The glyph a running card draws right now; absent draws {@link STATE_GLYPH.running}. */
   private spinner: (() => string) | undefined
   /** First line of this card either fade may still recolor. */
   private repaintFloor = 0
@@ -1501,13 +1496,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     return { call, result, lines: ['', ...call, ...result], marker: cut ? rows(shown.length - 1, shown.length).length : 0 }
   }
 
-  /**
-   * The call rows with the header's running glyph replaced by the spinner's
-   * current frame. The kept layout draws the static glyph, so a spinner frame
-   * rewrites one prefix instead of laying the card out again.
-   * @param call - the header and call rows as the kept layout draws them.
-   * @returns `call` itself when nothing spins, or a copy with the frame drawn.
-   */
+  /** Stable cache-key fragment for {@link toolOutcome}. */
   private outcomeKey(): string {
     switch (this.toolOutcome.kind) {
       case 'exit':
@@ -1519,6 +1508,13 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     }
   }
 
+  /**
+   * The call rows with the header's running glyph replaced by the spinner's
+   * current frame. The kept layout draws the static glyph, so a spinner frame
+   * rewrites one prefix instead of laying the card out again.
+   * @param call - the header and call rows as the kept layout draws them.
+   * @returns `call` itself when nothing spins, or a copy with the frame drawn.
+   */
   private spun(call: string[]): string[] {
     if (this.spinner === undefined || !this.spinning()) return call
     const palette = this.theme.palette
@@ -1554,7 +1550,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
         ? palette.accent('[background]')
         : started
           ? palette.dim('[started]')
-          : palette[presentation.role](this.toolOutcome.kind === 'done' ? '[done]' : `[${presentation.readerSuffix.slice(3)}]`)
+          : palette[presentation.role](this.toolOutcome.kind === 'done' ? '[done]' : `[${presentation.label}]`)
     const glyph = started ? palette.dim(STATE_GLYPH.deferred) : palette[presentation.role](presentation.glyph)
     const left = `${glyph} ${palette.dim(facts.description === '' ? this.toolName : facts.description)}${meta}`
     const cut = truncateToWidth(left, Math.max(1, width - visibleWidth(tag) - 1), '…')

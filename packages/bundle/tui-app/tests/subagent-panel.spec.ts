@@ -1,9 +1,9 @@
 /** The live subagent panel's rows, its overflow, and the two ways it is drawn. */
 
+import { visibleWidth } from '@earendil-works/pi-tui'
 import { describe, expect, it } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
-import type { MotionLevel } from '../src/motion.ts'
 import { createPalette } from '../src/style.ts'
 import {
   SUBAGENT_PANEL_MAX_ROWS,
@@ -167,7 +167,7 @@ describe('renderSubagentPanel', () => {
       child('done'),
       child('stop'),
       child('wait'),
-      { kind: 'diagnostic', id: 'bad' as SessionId, reason: 'corrupt', parentId: 'session-root' as SessionId, depth: 1 } as SubagentDescendantListEntry,
+      { kind: 'diagnostic', id: 'bad' as SessionId, reason: 'corrupt', parentId: 'session-root' as SessionId, depth: 1 },
     ], {
       run: { running: true },
       done: { running: false, lastTurnCompleted: true },
@@ -191,15 +191,14 @@ describe('renderSubagentPanel', () => {
     for (const width of [WIDE, 50]) expect(heading(width).length).toBeLessThanOrEqual(width)
   })
 
-  it('lifts the selected row while the landing is still moving and settles back onto the accent', () => {
-    const built = view([child('session-kid'), child('session-other')])
+  it('draws the selected row in bold accent at rest and clamps deep narrow rows to width', () => {
+    const built = view([child('session-kid'), child('session-other', { depth: 3 }), child('session-deep', { depth: 4 })])
     const styled = createPalette(true)
-    const rows = (level: MotionLevel): string[] =>
-      renderSubagentPanel(built, { palette: styled, selected: 1, level, width: WIDE }).split('\n')
-    expect(rows(2)[2]).toContain('\u001b[1m\u001b[38;5;111m❯')
-    expect(rows(0)[2]).toContain('\u001b[1m\u001b[38;5;111msession-other')
-    // The lift never changes what the panel takes on the screen.
-    expect(rows(2)).toHaveLength(rows(0).length)
+    const rows = renderSubagentPanel(built, { palette: styled, selected: 1, width: WIDE }).split('\n')
+    expect(rows[2]).toContain('\u001b[1m\u001b[38;5;111m❯\u001b[39m\u001b[22m')
+    expect(rows[2]).toContain('\u001b[1m\u001b[38;5;111msession-other')
+    const narrow = renderSubagentPanel(built, { palette, selected: 1, width: 8 }).split('\n').slice(1)
+    expect(narrow.every(line => visibleWidth(line) <= 8)).toBe(true)
   })
 
   it('counts the rows it did not draw and carries the last listing failure', () => {

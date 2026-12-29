@@ -56,6 +56,8 @@ export interface ToolOutcomePresentation {
   readonly glyph: string
   /** Semantic palette role for the glyph and suffix. */
   readonly role: ToolOutcomeRole
+  /** Short outcome label without separator; empty for `done`. */
+  readonly label: string
   /** Suffix appended to a transcript card header; empty when none applies. */
   readonly suffix: string
   /** Suffix appended to a reader, outline, or inspector heading. */
@@ -94,21 +96,23 @@ export function toolOutcomeFromResult(
 export function toolOutcomePresentation(outcome: ToolOutcome): ToolOutcomePresentation {
   switch (outcome.kind) {
     case 'running':
-      return { glyph: STATE_GLYPH.running, role: 'warning', suffix: '', readerSuffix: ' · running' }
+      return { glyph: STATE_GLYPH.running, role: 'warning', label: 'running', suffix: '', readerSuffix: ' · running' }
     case 'done':
-      return { glyph: TOOL_GLYPH, role: 'success', suffix: '', readerSuffix: '' }
+      return { glyph: TOOL_GLYPH, role: 'success', label: '', suffix: '', readerSuffix: '' }
     case 'failed':
-      return { glyph: STATE_GLYPH.failed, role: 'error', suffix: ' · failed', readerSuffix: ' · failed' }
+      return { glyph: STATE_GLYPH.failed, role: 'error', label: 'failed', suffix: ' · failed', readerSuffix: ' · failed' }
     case 'exit': {
-      const suffix = ` · exit ${String(outcome.code)}`
-      return { glyph: TOOL_GLYPH, role: 'warning', suffix, readerSuffix: suffix }
+      const label = `exit ${String(outcome.code)}`
+      const suffix = ` · ${label}`
+      return { glyph: TOOL_GLYPH, role: 'warning', label, suffix, readerSuffix: suffix }
     }
     case 'signal': {
-      const suffix = ` · signal ${outcome.name}`
-      return { glyph: TOOL_GLYPH, role: 'warning', suffix, readerSuffix: suffix }
+      const label = `signal ${outcome.name}`
+      const suffix = ` · ${label}`
+      return { glyph: TOOL_GLYPH, role: 'warning', label, suffix, readerSuffix: suffix }
     }
     case 'background':
-      return { glyph: STATE_GLYPH.background, role: 'accent', suffix: ' · background', readerSuffix: ' · background' }
+      return { glyph: STATE_GLYPH.background, role: 'accent', label: 'background', suffix: ' · background', readerSuffix: ' · background' }
     /* v8 ignore next 2 -- closed-union exhaustiveness guard */
     default:
       return assertNever(outcome, 'tool outcome')

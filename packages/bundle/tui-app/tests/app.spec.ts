@@ -2433,7 +2433,7 @@ describe('working indicators', () => {
         name: 'bash',
         description: 'shell',
         parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
-        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] },
         execute: () => Promise.resolve('unused'),
         presentCall: args => ({ card: 'terminal', command: (args as { command: string }).command, title: (args as { command: string }).command }),
         presentResult: (_args, result) => {

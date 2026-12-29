@@ -514,4 +514,38 @@ describe('the reader pane cache isolation', () => {
     paneA.render(95)
     expect(askedA).toEqual(['const a = 1'])
   })
+
+  it('repaints an already-open reader when a running tool settles into failed, exit, or background', () => {
+    let outcome: 'running' | 'failed' | 'exit' | 'background' = 'running'
+    const block: SectionSource = {
+      navigable: true,
+      blockKind: 'tool',
+      turn: 1,
+      name: 'bash',
+      title: 'pnpm test',
+      get outcome() {
+        return outcome === 'exit' ? { kind: 'exit' as const, code: 2 } : { kind: outcome }
+      },
+      parts: () => outcome === 'running'
+        ? [{ kind: 'call', rows: ['$ pnpm test'] }]
+        : [{ kind: 'call', rows: ['$ pnpm test'] }, { kind: 'result', rows: ['done'] }],
+      setHighlight: () => {},
+    }
+    const pane = new ReaderPane({
+      palette: createPalette(false),
+      blocks: () => [block],
+      rows: () => 20,
+      minColumns: READER_MIN_COLUMNS,
+      cursor: { block: 0, part: 0 },
+      cache: new ReaderCache(),
+      onExit: () => {},
+    })
+    expect(pane.render(100).join('\n')).toContain('● bash pnpm test · running')
+    outcome = 'failed'
+    expect(pane.render(100).join('\n')).toContain('✗ bash pnpm test · failed')
+    outcome = 'exit'
+    expect(pane.render(100).join('\n')).toContain('◆ bash pnpm test · exit 2')
+    outcome = 'background'
+    expect(pane.render(100).join('\n')).toContain('◇ bash pnpm test · background')
+  })
 })

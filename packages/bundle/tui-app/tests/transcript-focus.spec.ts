@@ -214,7 +214,7 @@ describe('walking the transcript', () => {
     const reading = await test.screen()
     expect(reading).toContain(' ● READER ')
     // The walk had reached the reasoning, which is the section the reader opens on.
-    expect(reading).toContain('▸ ✻ Thinking')
+    expect(reading).toContain('❯ ✻ Thinking')
     test.terminal.type(KEY.ctrlG)
     await test.settle()
     const back = await test.screen()

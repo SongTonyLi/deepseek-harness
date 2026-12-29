@@ -994,8 +994,6 @@ export class TuiApp {
   private toast: { handle: OverlayHandle; clock: ToastClock } | undefined
   /** The chrome motion running right now, and how much of the focused surface it lifts. */
   private chrome: { motion: Motion; scope: MotionScope } | undefined
-  /** The lift the subagent panel's text was last built with, which only a repaint changes. */
-  private panelLift: MotionLevel = 0
   /** The reader on the alternate screen right now, while one is open. */
   private reader: { pane: ReaderPane } | undefined
   /** Instance-owned measurement and drawn-row cache for the reader. */
@@ -2387,18 +2385,14 @@ export class TuiApp {
       this.panelSelection = undefined
       if (this.focus === 'panel') this.setFocus('editor')
       if (mounted) this.panelSlot.removeChild(this.panel)
-      // A panel with no row draws no mark, so it holds no lift either; the
-      // fade tick compares against this to know when to build the text again.
-      this.panelLift = 0
     } else {
       if (!mounted) this.panelSlot.addChild(this.panel)
       const selected = this.panelSelectionIndex(view.rows)
       this.panelSelection = view.rows[selected]?.id
-      this.panelLift = this.panelLiftNow()
       this.panel.setText(renderSubagentPanel(view, {
         palette: this.deps.palette,
         width: this.contentWidth(),
-        ...this.focus === 'panel' ? { selected, level: this.panelLift } : {},
+        ...this.focus === 'panel' ? { selected } : {},
         ...this.listingFailure === undefined ? {} : { failure: this.listingFailure },
       }))
     }
@@ -6033,18 +6027,6 @@ export class TuiApp {
   }
 
   /**
-   * The lift the subagent panel's selected row is drawn with. The panel's
-   * text is built when something changes it rather than once per frame, so
-   * this is also what the fade tick compares against to know it must build it
-   * again.
-   * @returns the level, and the settled one whenever the panel does not hold
-   * the keyboard.
-   */
-  private panelLiftNow(): MotionLevel {
-    return this.focus === 'panel' ? this.markLift() : 0
-  }
-
-  /**
    * Arm the fade tick while streamed text or a card still draws below the last
    * brightness level and disarm it otherwise, so a session that is not
    * streaming runs no fade timer. Exactly one runs at a time, and a stopped
@@ -6145,10 +6127,6 @@ export class TuiApp {
     this.reasoningTail?.tick()
     this.blockFades.tick()
     if (this.toast?.clock.expired() === true) this.hideToast()
-    // The panel's text is built when something changes it, so its own lift is
-    // what tells this period to build it again; every other surface reads the
-    // level while it renders.
-    if (this.panelLift !== this.panelLiftNow()) this.refreshSubagentPanel()
     if (this.activitySlot.children.length > 0) this.refreshActivityBoard()
     this.contextUsageBlock?.tick()
     if (this.contextUsageBlock?.needsRepaint() === false) this.contextUsageBlock = undefined
