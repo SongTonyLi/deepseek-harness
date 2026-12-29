@@ -70,10 +70,12 @@ function scriptBootstrap(
     if (result === undefined) throw new Error(`PTC runtime bootstrap is unavailable in the subprocess execution world: ${path}`)
     return result
   }
-  /* v8 ignore next 4 -- built-lib.e2e.ts executes the bundled provider and sibling process.js under plain Node. */
+  /* v8 ignore next 5 -- built-lib.e2e.ts executes the bundled provider and sibling process.js under plain Node. */
   if (!new URL(import.meta.url).pathname.endsWith('.ts')) {
     const script = mapped(fileURLToPath(new URL('./process.js', import.meta.url)))
-    return { args: [script, String(maxMessageBytes)], readPaths: [dirname(script)] }
+    // Node reads the enclosing package.json to resolve ESM mode under a Seatbelt read fence.
+    const packageJson = mapped(fileURLToPath(new URL('../package.json', import.meta.url)))
+    return { args: [script, String(maxMessageBytes)], readPaths: [dirname(script), packageJson] }
   }
   const entry = mapped(fileURLToPath(new URL('./process.ts', import.meta.url)))
   const subprocess = dirname(fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-subprocess/package.json')))

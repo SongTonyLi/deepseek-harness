@@ -28,5 +28,5 @@ Status: implemented
 ## Related decisions
 
 - [在 TUI profile 中随附 Auto review](2026-09-24-tui-auto-review.zh.md)——在随附 `tui` 模板中挂载 `@deepseek-ai/dsh-experimental-auto-review` 并为 TUI 用户消息附加 `rpcId`。
-- [Auto review](2026-08-28-auto-review.zh.md)——风险策略、准入生命周期与子会话继承。
-- [User-approval 回退](2026-09-24-auto-review-user-approval-fallback.zh.md)——reviewer 拒绝时回退为 `ask`。
+- [Auto review](../../archived/feature/2026-08-28-auto-review.md)——风险策略、准入生命周期与子会话继承。
+- [User-approval 回退](../../archived/feature/2026-09-24-auto-review-user-approval-fallback.md)——reviewer 拒绝时回退为 `ask`。

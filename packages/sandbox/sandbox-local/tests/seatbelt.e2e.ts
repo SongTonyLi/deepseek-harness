@@ -45,7 +45,7 @@ async function tempDir(base: string): Promise<string> {
 
 async function provider(): Promise<LocalSandboxProvider> {
   ctx = new Context()
-  await ctx.plugin(LocalSandboxProvider, {})
+  await ctx.use(LocalSandboxProvider, {})
   const sandbox = ctx.sandbox as LocalSandboxProvider
   sandbox.internals = { probeBwrap: () => false, probeLandlock: () => 'unusable' }
   return sandbox
@@ -93,7 +93,7 @@ describe.skipIf(!seatbeltUsable)('sandbox-local: real Seatbelt confinement throu
     writeFileSync(join(outside, 'secret.txt'), 'secret\n')
     symlinkSync(join(outside, 'secret.txt'), join(workdir, 'alias.txt'))
     ctx = new Context()
-    await ctx.plugin(FencingSandbox, {})
+    await ctx.use(FencingSandbox, {})
     const sandbox = ctx.sandbox as FencingSandbox
     sandbox.internals = { probeBwrap: () => false, probeLandlock: () => 'unusable' }
     const fence = { deniedRoots: [realpathSync.native(homedir())], readableRoots: [workdir], hiddenNames: ['.env'] }

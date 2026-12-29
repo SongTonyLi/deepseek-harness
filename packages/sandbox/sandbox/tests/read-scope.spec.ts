@@ -62,7 +62,7 @@ describe('SandboxProvider.readScope', () => {
       }
     }
     const ctx = new Context()
-    await ctx.plugin(Passthrough)
+    await ctx.use(Passthrough)
     expect(ctx.sandbox.readScope({ mode: 'read-only', workspaceRoot: '/ws' })).toBeUndefined()
     expect(ctx.sandbox.protectedWriteRoots({ mode: 'workspace-write', workspaceRoot: '/ws' })).toEqual([])
     expect(ctx.sandbox.escalationNote({ mode: 'read-only', workspaceRoot: '/ws' }, 'danger-full-access')).toBeUndefined()
@@ -80,7 +80,7 @@ describe('SandboxProvider.confineHostBound', () => {
       }
     }
     const ctx = new Context()
-    await ctx.plugin(Recording)
+    await ctx.use(Recording)
     const policy: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: '/ws' }
     const signal = new AbortController().signal
     const confined = await ctx.sandbox.confineHostBound(['node', 'boot.js'], policy, { runtimePaths: ['/runtime'] }, signal)

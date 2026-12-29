@@ -41,10 +41,10 @@ async function setup(code: BuiltinLlmFailureCode = 'SERVER') {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop)
+  await ctx.use(AgentLoop)
   const adapter = new ContinuationAdapter(code)
   ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
-  const fiber = await ctx.plugin(SessionContinuation)
+  const fiber = await ctx.use(SessionContinuation)
   const agent = await createTestAgent(ctx, SessionId('continuation-test'), { provider: 'mock', model: 'mock' })
   return { ctx, fiber, agent, adapter }
 }
@@ -128,8 +128,8 @@ it('restores the projection from its checkpoint and unregisters it on disposal',
   expect(checkpoint.conversationContinuation?.ver).toBe(4)
   const replayCtx = new Context()
   onTestFinished(() => replayCtx.fiber.dispose())
-  await replayCtx.plugin(MemorySessionDataService)
-  await replayCtx.plugin(SessionProjectionRegistry)
+  await replayCtx.use(MemorySessionDataService)
+  await replayCtx.use(SessionProjectionRegistry)
   await replayCtx.sessionProjections.register(continuationProjectionDefinition)
   const log = { header: agent.session.header, events, inheritedEventCount: agent.session.inheritedEventCount, eventState: 'shared-frozen' as const }
   const restored = restoreCheckpoint(replayCtx, checkpoint, log)

@@ -8,9 +8,9 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LAUNCHER_FAILURE_EXIT } from '@deepseek-ai/node-addon-system/landlock-run'
@@ -34,7 +34,7 @@ afterEach(() => {
 
 async function setup(config: Config = {}, internals: LocalSandboxProvider['internals'] = {}) {
   const ctx = new Context()
-  await ctx.plugin(LocalSandboxProvider, config)
+  await ctx.use(LocalSandboxProvider, config)
   const sandbox = ctx.sandbox as LocalSandboxProvider
   sandbox.internals = internals
   return { ctx, sandbox }
@@ -80,7 +80,7 @@ class FencingSandbox extends LocalSandboxProvider {
 async function fencing(config: Config = {}, internals: LocalSandboxProvider['internals'] = {}): Promise<FencingSandbox> {
   const ctx = new Context()
   tempDirs.push(mkdtempSync(join(tmpdir(), 'dsh-fencing-')))
-  await ctx.plugin(FencingSandbox, config)
+  await ctx.use(FencingSandbox, config)
   const sandbox = ctx.sandbox as FencingSandbox
   sandbox.internals = internals
   return sandbox
@@ -388,6 +388,24 @@ describe('the platform chains', () => {
 })
 
 describe('the default landlock probe (launcher CLI contract)', () => {
+  it('probes and runs the packaged launcher beside the executable', async () => {
+    const launcher = fakeLauncher()
+    const execPath = process.execPath
+    try {
+      process.execPath = join(dirname(launcher), 'runtime')
+      const sidecar = `${process.execPath}-landlock-run`
+      renameSync(launcher, sidecar)
+      Reflect.defineProperty(process, 'pkg', { configurable: true, value: {} })
+      const { sandbox } = await setup({}, { platform: 'linux', probeBwrap: () => false })
+      const confined = await sandbox.confine(['true'], RO)
+      expect(confined.argv[0]).toBe(sidecar)
+      expect(confined.enforcement).toBe('full')
+    } finally {
+      Reflect.deleteProperty(process, 'pkg')
+      process.execPath = execPath
+    }
+  })
+
   it('parses a fully-enforced probe report as full enforcement', async () => {
     const { sandbox } = await setup({}, { platform: 'linux', probeBwrap: () => false, landlockLauncher: fakeLauncher() })
     expect((await sandbox.confine(['true'], RO)).enforcement).toBe('full')
@@ -412,7 +430,7 @@ describe('the default landlock probe (launcher CLI contract)', () => {
 describe('probeTimeoutMs config', () => {
   it('rejects 0 at construction: Node treats a 0 spawnSync timeout as UNBOUNDED, the opposite of the field', async () => {
     const ctx = new Context()
-    await expect(ctx.plugin(LocalSandboxProvider, { probeTimeoutMs: 0 }))
+    await expect(ctx.use(LocalSandboxProvider, { probeTimeoutMs: 0 }))
       .rejects.toThrow(/probeTimeoutMs must be a positive finite number/)
   })
 

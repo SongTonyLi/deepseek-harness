@@ -77,8 +77,8 @@ async function mount(options: Options = {}): Promise<Fixture> {
       )
     },
   } as never)
-  await ctx.plugin(CommandRuntime)
-  await ctx.plugin(HostCommand)
+  await ctx.use(CommandRuntime)
+  await ctx.use(HostCommand)
   const progress: string[] = []
   ctx.on('commands/progress', ({ text }) => { progress.push(text) })
   const agent = { id: 'host-command-owner', session: { id: 'host-command-owner' } } as unknown as Agent

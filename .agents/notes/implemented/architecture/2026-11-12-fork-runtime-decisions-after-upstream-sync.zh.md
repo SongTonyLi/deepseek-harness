@@ -30,7 +30,7 @@ Status: implemented
 
 ### 终端 profile 保留 interrupt_agent 启用
 
-终端 profile（`packages/bundle/tui-app`）不在上游中。它的 [tool-subagent-control 行](../../../../packages/bundle/tui-app/cordis.patch.yml)设置 `config.interrupt: true`，因此终端的工具集包含 `interrupt_agent`。已发布的 base（[行](../../../../packages/bundle/base/cordis.patch.yml)）以及 Web 的 [`standard`](../../../../packages/bundle/web-app/presets/standard.patch.yml)、[`cordis`](../../../../packages/bundle/web-app/presets/cordis.patch.yml)、[`ptc`](../../../../packages/bundle/web-app/presets/ptc.patch.yml) 预设都设置 `interrupt: false`。在 `packages/bundle` 中，只有终端行启用它。[插件](../../../../packages/subagent/tool-subagent-control/src/index.ts)对省略该设置的组合默认为 `true`。
+终端 profile（`packages/bundle/tui-app`）不在上游中。它的 [tool-subagent-control 行](../../../../packages/bundle/tui-app/cordis.patch.yml)设置 `config.interrupt: true`，因此终端的工具集包含 `interrupt_agent`。已发布的 base（[行](../../../../packages/bundle/base/cordis.patch.yml)）以及 Web 的 [`standard`](../../../../packages/bundle/web-app/presets/standard.patch.yml) 与 [`ptc`](../../../../packages/bundle/web-app/presets/ptc.patch.yml) 预设都设置 `interrupt: false`。在 `packages/bundle` 中，只有终端行启用它。[插件](../../../../packages/subagent/tool-subagent-control/src/index.ts)对省略该设置的组合默认为 `true`。
 
 终端 profile 默认启用 Agent Teams（[行](../../../../packages/bundle/tui-app/cordis.patch.yml)）。Team 功能通过标准控制工具接触 teammate，其中包括 `interrupt_agent`（[tool-agent-team](../../../../packages/team/tool-agent-team/README.zh.md)）。内置配置默认关闭该工具（[agent-team](../../../../packages/team/agent-team/README.zh.md)）。
 

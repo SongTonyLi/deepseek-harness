@@ -19,8 +19,8 @@ function typeLine(terminal: { type(data: string): void }, text: string): void {
 /** Mount the tool runtime, the local job registry, and the model-facing job tools with their completion notices. */
 async function composeJobs(ctx: Context): Promise<void> {
   await mountBenchTools(ctx)
-  await ctx.plugin(LocalJobRegistry)
-  await ctx.plugin(ToolJobs)
+  await ctx.use(LocalJobRegistry)
+  await ctx.use(ToolJobs)
 }
 
 /** One call of a tool that runs until the spec settles it or its signal aborts. */
@@ -319,7 +319,7 @@ describe('TuiApp Ctrl+B background handoff', () => {
       // No job tools: no controller serves the owner, so the registry refuses to start its jobs.
       before: async (ctx) => {
         await mountBenchTools(ctx)
-        await ctx.plugin(LocalJobRegistry)
+        await ctx.use(LocalJobRegistry)
       },
     })
     const held = heldTool(test.ctx, 'slow')

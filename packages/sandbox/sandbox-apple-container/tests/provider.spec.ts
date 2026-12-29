@@ -68,13 +68,13 @@ async function mounted(options: { config?: Config; policy?: 'read-only' | 'works
   const root = tempDir('dsh-provider-ws-')
   const ctx = new Context()
   cleanups.push(() => ctx.fiber.dispose())
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(CommandRuntime)
-  if (options.prompt === true) await ctx.plugin(SystemPrompt, {})
-  if (options.policy !== undefined) await ctx.plugin(SandboxPolicyService, { mode: options.policy, workspaceRoot: root })
-  await ctx.plugin(AppleContainerSandboxProvider, { executable: fake.executable, ...options.config })
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(CommandRuntime)
+  if (options.prompt === true) await ctx.use(SystemPrompt, {})
+  if (options.policy !== undefined) await ctx.use(SandboxPolicyService, { mode: options.policy, workspaceRoot: root })
+  await ctx.use(AppleContainerSandboxProvider, { executable: fake.executable, ...options.config })
   return {
     ctx,
     fake,
@@ -87,7 +87,7 @@ async function mounted(options: { config?: Config; policy?: 'read-only' | 'works
 /** Mint a scoped agent over a live session, the command executor's addressing input. */
 async function agentFor(ctx: Context, session: Session): Promise<Agent> {
   const agent = { id: session.id, session, inject: vi.fn<Agent['inject']>() } as Partial<Agent> as Agent
-  await ctx.plugin(Object.assign((inner: Context) => { createScope(inner, agent) }, { inject: ['commands'] }))
+  await ctx.use(Object.assign((inner: Context) => { createScope(inner, agent) }, { inject: ['commands'] }))
   return agent
 }
 
@@ -239,10 +239,10 @@ describe('AppleContainerSandboxProvider', () => {
     fake.answer('list', { stdout: JSON.stringify([{ configuration: { id: 'stale', labels: { 'dsh.pid': '2147483646' } } }]) })
     const ctx = new Context()
     cleanups.push(() => ctx.fiber.dispose())
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(AppleContainerSandboxProvider, { executable: fake.executable })
+    await ctx.use(SessionStore)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(AppleContainerSandboxProvider, { executable: fake.executable })
     await called(fake, call => call[0] === 'delete' && call[2] === 'stale')
   })
 
@@ -263,10 +263,10 @@ describe('AppleContainerSandboxProvider', () => {
     try {
       const ctx = new Context()
       cleanups.push(() => ctx.fiber.dispose())
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(MemorySessionDataService)
-      await ctx.plugin(SessionProjectionRegistry)
-      await ctx.plugin(AppleContainerSandboxProvider, { executable: fake.executable })
+      await ctx.use(SessionStore)
+      await ctx.use(MemorySessionDataService)
+      await ctx.use(SessionProjectionRegistry)
+      await ctx.use(AppleContainerSandboxProvider, { executable: fake.executable })
       await vi.waitFor(() => { expect(existsSync(deadDir)).toBe(false) })
       expect(existsSync(ownDir)).toBe(true)
       expect(existsSync(legacyDir)).toBe(true)
@@ -280,11 +280,11 @@ describe('AppleContainerSandboxProvider', () => {
     const ctx = new Context()
     cleanups.push(() => ctx.fiber.dispose())
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SandboxPolicyService, { mode: 'read-only', workspaceRoot: tempDir('dsh-provider-warn-') })
-    await ctx.plugin(AppleContainerSandboxProvider, { backend: 'container', executable: '/nonexistent/container' })
+    await ctx.use(SessionStore)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(SandboxPolicyService, { mode: 'read-only', workspaceRoot: tempDir('dsh-provider-warn-') })
+    await ctx.use(AppleContainerSandboxProvider, { backend: 'container', executable: '/nonexistent/container' })
     await vi.waitFor(() => { expect(warn).toHaveBeenCalledTimes(2) })
     expect(warn.mock.calls.map(call => String(call[0])).sort()).toEqual([
       expect.stringContaining('removing stale containers failed: cannot run "/nonexistent/container"'),
@@ -412,20 +412,20 @@ describe('AppleContainerSandboxProvider', () => {
   it('rejects invalid configuration at load', async () => {
     const ctx = new Context()
     cleanups.push(() => ctx.fiber.dispose())
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await expect(ctx.plugin(AppleContainerSandboxProvider, { backend: 'local', envDenylist: ['A,B'] }))
+    await ctx.use(SessionStore)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await expect(ctx.use(AppleContainerSandboxProvider, { backend: 'local', envDenylist: ['A,B'] }))
       .rejects.toThrow('envDenylist entries must be non-empty and contain no comma')
-    await expect(ctx.plugin(AppleContainerSandboxProvider, { backend: 'local', cpus: 0 }))
+    await expect(ctx.use(AppleContainerSandboxProvider, { backend: 'local', cpus: 0 }))
       .rejects.toThrow('cpus must be positive')
-    await expect(ctx.plugin(AppleContainerSandboxProvider, { backend: 'local', readOnlyMounts: ['relative/skills'] }))
+    await expect(ctx.use(AppleContainerSandboxProvider, { backend: 'local', readOnlyMounts: ['relative/skills'] }))
       .rejects.toThrow('readOnlyMounts entries must be absolute paths without a comma')
     for (const protectedPaths of [['../escape'], ['/abs'], [''], ['a,b']]) {
-      await expect(ctx.plugin(AppleContainerSandboxProvider, { backend: 'local', protectedPaths }))
+      await expect(ctx.use(AppleContainerSandboxProvider, { backend: 'local', protectedPaths }))
         .rejects.toThrow('protectedPaths entries must be workspace-relative paths')
     }
-    await expect(ctx.plugin(AppleContainerSandboxProvider, { backend: 'local', hostBoundUnreadableRoots: ['Users'] }))
+    await expect(ctx.use(AppleContainerSandboxProvider, { backend: 'local', hostBoundUnreadableRoots: ['Users'] }))
       .rejects.toThrow('hostBoundUnreadableRoots entries must be absolute paths')
   })
 

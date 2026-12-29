@@ -27,8 +27,8 @@ async function logged(estimate: (tokens: number) => number | undefined = () => 4
 }> {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionStore)
   const session = await createLiveSession(ctx, { id: 'session-compaction' as SessionId })
   const ledger = new CompactionLedger(message => estimate(message.content.length))
   const outcomes: CompactionOutcome[] = []

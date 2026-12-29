@@ -34,9 +34,9 @@ async function harness(config: Config = {}, options: { goals?: boolean } = {}): 
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop)
-  if (options.goals === true) await ctx.plugin(GoalService)
-  await ctx.plugin(NoProgressReminder, Object.assign({ providers: ['mock'] }, config))
+  await ctx.use(AgentLoop)
+  if (options.goals === true) await ctx.use(GoalService)
+  await ctx.use(NoProgressReminder, Object.assign({ providers: ['mock'] }, config))
   ctx.tools.register(defineContentToolFixture({
     name: 'todo_write',
     description: 't',
@@ -457,8 +457,8 @@ describe('HMR safety', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop)
-    const fiber = await ctx.plugin(NoProgressReminder, { idleTurns: 1, requireGoal: false })
+    await ctx.use(AgentLoop)
+    const fiber = await ctx.use(NoProgressReminder, { idleTurns: 1, requireGoal: false })
     ctx.tools.register(defineContentToolFixture({
       name: 'todo_write',
       description: 't',
@@ -486,23 +486,23 @@ describe('config validation fails loud', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop)
+    await ctx.use(AgentLoop)
     return ctx
   }
 
   it('rejects idleTurns below 1', async () => {
     const ctx = await spine()
-    await expect(ctx.plugin(NoProgressReminder, { idleTurns: 0 })).rejects.toThrow(/idleTurns/)
+    await expect(ctx.use(NoProgressReminder, { idleTurns: 0 })).rejects.toThrow(/idleTurns/)
   })
 
   it('rejects a non-integer idleTurns', async () => {
     const ctx = await spine()
-    await expect(ctx.plugin(NoProgressReminder, { idleTurns: 1.5 })).rejects.toThrow(/integer >= 1/)
+    await expect(ctx.use(NoProgressReminder, { idleTurns: 1.5 })).rejects.toThrow(/integer >= 1/)
   })
 
   it('rejects an empty providers entry', async () => {
     const ctx = await spine()
-    await expect(ctx.plugin(NoProgressReminder, { providers: [''] })).rejects.toThrow(/providers/)
+    await expect(ctx.use(NoProgressReminder, { providers: [''] })).rejects.toThrow(/providers/)
   })
 })
 
@@ -511,8 +511,8 @@ describe('Cursor subscription route', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop)
-    await ctx.plugin(NoProgressReminder, { idleTurns: 1, requireGoal: false })
+    await ctx.use(AgentLoop)
+    await ctx.use(NoProgressReminder, { idleTurns: 1, requireGoal: false })
     ctx.tools.register(defineContentToolFixture({
       name: 'todo_write',
       description: 't',

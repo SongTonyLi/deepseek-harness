@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.4.1-alpha.1/tui-default-ptc-preset/guide.md
+/:
+  en: 512d029106b8f07c
+  zh: f5ab40d54757b2be
+/dsh-tui-defaults-to-agent-mode-ptc-and-response-level-auto-review:
+  en: b2b95a429ac5ba1a
+  zh: 857553bc7fc21dc4
+/dsh-tui-defaults-to-agent-mode-ptc-and-response-level-auto-review/change:
+  en: 32842c44dbedc5bb
+  zh: 5d4d1cbc66c1b2f9
+/dsh-tui-defaults-to-agent-mode-ptc-and-response-level-auto-review/migration:
+  en: 56d75d9a5c4aa027
+  zh: 36d5a02c425f44f5

@@ -151,7 +151,7 @@ describe('staged attachments', () => {
     const seen: CommandInvocation['attachments'][] = []
     await withApp(async (ctx) => {
       ctx.provide('attachments', harness.store)
-      await ctx.plugin(CommandRuntime)
+      await ctx.use(CommandRuntime)
       for (const name of ['plan', 'goal'] as const) {
         ctx.commands.register({
           name,
@@ -210,7 +210,7 @@ describe('staged attachments', () => {
     try {
       await withApp(async (ctx) => {
         ctx.provide('attachments', harness.store)
-        await ctx.plugin(CommandRuntime)
+        await ctx.use(CommandRuntime)
         ctx.commands.register({
           name: 'plan',
           description: 'Record a plan',
@@ -280,7 +280,7 @@ describe('staged attachments', () => {
     let compactions = 0
     await withApp(async (ctx) => {
       ctx.provide('attachments', harness.store)
-      await ctx.plugin(CommandRuntime)
+      await ctx.use(CommandRuntime)
       ctx.commands.register({
         name: 'compact',
         description: 'Compact older conversation history',
@@ -308,7 +308,7 @@ describe('staged attachments', () => {
     let calls = 0
     await withApp(async (ctx) => {
       ctx.provide('attachments', harness.store)
-      await ctx.plugin(CommandRuntime)
+      await ctx.use(CommandRuntime)
       ctx.commands.register({
         name: 'plan',
         description: 'Record a plan',
@@ -344,7 +344,7 @@ describe('staged attachments', () => {
     try {
       await withApp(async (ctx) => {
         ctx.provide('attachments', harness.store)
-        await ctx.plugin(CommandRuntime)
+        await ctx.use(CommandRuntime)
         ctx.commands.register({
           name: 'plan',
           description: 'Record a plan',
@@ -464,7 +464,7 @@ describe('staged attachments', () => {
         current: () => 'workspace-write',
         set: () => {},
       } as never)
-      await ctx.plugin(CommandRuntime)
+      await ctx.use(CommandRuntime)
       ctx.commands.register({
         name: 'permission',
         description: 'Switch the permission preset',

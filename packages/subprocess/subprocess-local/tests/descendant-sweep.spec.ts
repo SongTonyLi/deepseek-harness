@@ -430,7 +430,7 @@ describe.skipIf(!POSIX)('LocalSubprocessRuntime descendant sweep reporting', () 
   it('warns once per provider through the plugin logger', async () => {
     const ctx = new Context()
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
-    const fiber = await ctx.plugin(LocalSubprocessRuntime)
+    const fiber = await ctx.use(LocalSubprocessRuntime)
     const runtime = ctx.subprocess as LocalSubprocessRuntime
     const failure = new Error('ps: operation not permitted')
     runtime.internals = { platform: 'darwin', processInspector: () => { throw failure } }

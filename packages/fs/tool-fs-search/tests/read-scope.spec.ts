@@ -59,14 +59,14 @@ beforeEach(async () => {
   current = ws
   ctx = new Context()
   ctx.provide('workingDirectory', { get: () => current, ensure: () => Promise.resolve(current) })
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(LocalSubprocessRuntime)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: ws })
-  await ctx.plugin(ToolFsSearch, { sampleOverCapGlobResults: true })
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SystemPrompt)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(LocalSubprocessRuntime)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: ws })
+  await ctx.use(ToolFsSearch, { sampleOverCapGlobResults: true })
 })
 
 afterEach(async () => {
@@ -83,7 +83,7 @@ describe('search read fence', () => {
   })
 
   it('refuses outside paths and never searches hidden files', async () => {
-    await ctx.plugin(WorkspaceReadSandbox)
+    await ctx.use(WorkspaceReadSandbox)
     for (const name of ['grep', 'glob']) {
       const refused = await call(name, name === 'grep' ? { pattern: 'needle', path: outside } : { pattern: '*', path: outside })
       expect(refused.isError).toBe(true)
@@ -99,14 +99,14 @@ describe('search read fence', () => {
   })
 
   it('scopes a pathless search to the calling session workspace', async () => {
-    await ctx.plugin(WorkspaceReadSandbox)
+    await ctx.use(WorkspaceReadSandbox)
     expect(text(await call('grep', { pattern: 'needle' }, await agentIn(ws)))).toContain('a.txt')
     const agentless = await call('grep', { pattern: 'needle' })
     expect(text(agentless)).toContain('grep cannot search ".": the sandbox hides this path from this session')
   })
 
   it('fences the directory the search runs in, not the workspace the session started in', async () => {
-    await ctx.plugin(WorkspaceReadSandbox)
+    await ctx.use(WorkspaceReadSandbox)
     const agent = await agentIn(ws)
     await mkdir(join(ws, 'sub'))
     await writeFile(join(ws, 'sub', 'b.txt'), 'needle in the subdirectory\n')

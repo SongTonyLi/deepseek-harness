@@ -154,11 +154,22 @@ describe('transcript', () => {
     })
   })
 
+  it.each([
+    ['MISSING_CREDENTIAL', 'API key'], ['ACCOUNT_QUOTA', 'balance'], ['TRANSPORT', 'network'],
+    ['RATE_LIMIT', 'Wait'], ['CONTEXT_WINDOW_EXCEEDED', '/compact'], ['UNKNOWN_MODEL', '/model'],
+    ['UNSUPPORTED_REASONING_EFFORT', '/effort'], ['CONTENT_REFUSED', 'Edit'], ['HTTP_502', 'provider'],
+  ])('keeps the %s diagnostic and adds a next step to the final failure', (code, action) => {
+    const notice = turnEndNotice({ kind: 'error', error: { code, message: 'details' } })
+    expect(notice).toContain(`turn failed: ${code}: details`)
+    expect(notice).toContain(action)
+  })
+
   it('maps every turn-end reason to a notice', () => {
     expect(turnEndNotice({ kind: 'completed' })).toBeUndefined()
     expect(turnEndNotice({ kind: 'aborted', reason: { kind: 'user' } })).toBe('turn stopped')
     expect(turnEndNotice({ kind: 'blocked' })).toContain('blocked')
     expect(turnEndNotice({ kind: 'error', error: { code: 'X', message: 'why' } })).toBe('turn failed: X: why')
+    expect(turnEndNotice({ kind: 'error', error: { code: 'toString', message: 'why' } })).toBe('turn failed: toString: why')
     expect(turnEndNotice({ kind: 'max-tokens' })).toContain('ceiling')
     expect(turnEndNotice({ kind: 'interrupted' })).toContain('interrupted')
     // TurnEndReason is merge-extensible: a backend-added kind still names itself.

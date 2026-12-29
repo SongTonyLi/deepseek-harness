@@ -32,9 +32,9 @@ interface Harness {
 /** A context with the record store, the seam, and the controller. */
 async function harness(provider: typeof MemoryCredentials = MemoryCredentials): Promise<Harness> {
   const ctx = new Context()
-  await ctx.plugin(provider)
-  await ctx.plugin(AuthorizationService)
-  await ctx.plugin(AuthorizationController)
+  await ctx.use(provider)
+  await ctx.use(AuthorizationService)
+  await ctx.use(AuthorizationController)
   return { ctx, controller: ctx.authorizationController }
 }
 
@@ -110,8 +110,8 @@ describe('the authorization Remote namespace a configuration surface calls', () 
 
   it('lists nothing to sign into while the authorization seam is absent', async () => {
     const ctx = new Context()
-    await ctx.plugin(MemoryCredentials)
-    await ctx.plugin(AuthorizationController)
+    await ctx.use(MemoryCredentials)
+    await ctx.use(AuthorizationController)
     await expect(ctx.authorizationController.list()).resolves.toEqual([])
     const opened = await failure(ctx.authorizationController, { key: KEY })
     expect(remoteErrorOf(opened)).toMatchObject({
@@ -124,7 +124,7 @@ describe('the authorization Remote namespace a configuration surface calls', () 
 
   it('reports the actionable configuration error while no credential provider is mounted', async () => {
     const ctx = new Context()
-    await ctx.plugin(AuthorizationController)
+    await ctx.use(AuthorizationController)
     const refused = await ctx.authorizationController.signOut(KEY).catch((error: unknown) => error)
     expect(remoteErrorOf(refused)).toMatchObject({
       code: 'gateway/internal',

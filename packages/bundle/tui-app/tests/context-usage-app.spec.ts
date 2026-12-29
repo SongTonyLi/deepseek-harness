@@ -52,7 +52,7 @@ function hotTokens(screen: string): number {
 
 describe('/context', () => {
   it('reports the measured surface by category, with the newest turn as the hot region', async () => {
-    const test = await bench({ before: async (ctx) => { await ctx.plugin(TokenMeter) } })
+    const test = await bench({ before: async (ctx) => { await ctx.use(TokenMeter) } })
     history(test.session)
     typeLine(test.terminal, '/context')
     await test.settle()
@@ -69,7 +69,7 @@ describe('/context', () => {
   })
 
   it('animates on a terminal with motion, re-reads while a turn runs, and settles once it ends', async () => {
-    const test = await bench({ color: true, background: 'rgb:0000/0000/0000', before: async (ctx) => { await ctx.plugin(TokenMeter) } })
+    const test = await bench({ color: true, background: 'rgb:0000/0000/0000', before: async (ctx) => { await ctx.use(TokenMeter) } })
     await test.settle()
     history(test.session)
     test.session.append('turn/start', { turn: 2 })
@@ -104,7 +104,7 @@ describe('/context', () => {
   })
 
   it('settles the previous report when another one opens', async () => {
-    const test = await bench({ color: true, background: 'rgb:0000/0000/0000', before: async (ctx) => { await ctx.plugin(TokenMeter) } })
+    const test = await bench({ color: true, background: 'rgb:0000/0000/0000', before: async (ctx) => { await ctx.use(TokenMeter) } })
     await test.settle()
     history(test.session)
     typeLine(test.terminal, '/context')

@@ -1,0 +1,13 @@
+# Agent Mode (ptc): exposes `run_code` as the sole directly callable tool over
+# the existing global TUI tool composition, including Agent Teams tools.
+- insert:
+    - id: preset-ptc
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ptc
+        order: 0
+        plugins:
+          - id: progress-updates
+            name: '@deepseek-ai/dsh-progress-updates'
+          - id: tool-registry-ptc
+            name: '@deepseek-ai/dsh-tool-registry-ptc'

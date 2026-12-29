@@ -6,7 +6,7 @@ English | [中文](2026-10-04-auto-keeps-container-sandbox.zh.md)
 
 ## Problem
 
-[Auto review](../feature/2026-08-28-auto-review.md) bundles the Full access sandbox mode, `danger-full-access`, with its per-call reviewer. Every enforcing consumer skips confinement under that mode, so on the terminal profile's [Apple container backend](../feature/2026-10-01-apple-container-sandbox-backend.md) selecting Auto ran commands on the host and let the file tools read the whole host. The model-based reviewer became the only barrier, and the isolation the user had chosen was dropped without a prompt or a notice.
+[Auto review](../../archived/feature/2026-08-28-auto-review.md) bundles the Full access sandbox mode, `danger-full-access`, with its per-call reviewer. Every enforcing consumer skips confinement under that mode, so on the terminal profile's [Apple container backend](../feature/2026-10-01-apple-container-sandbox-backend.md) selecting Auto ran commands on the host and let the file tools read the whole host. The model-based reviewer became the only barrier, and the isolation the user had chosen was dropped without a prompt or a notice.
 
 ## Decision
 
@@ -48,6 +48,6 @@ Unit tests pin the mode resolution, the stored-identity match, the answer and it
 
 ## Related decisions
 
-- [Auto review](../feature/2026-08-28-auto-review.md) — the reviewer, its authority, and the earlier Full access sandbox value.
-- [Auto asks the user after a denial](../feature/2026-09-24-auto-review-user-approval-fallback.md) — the approval policy Auto writes.
+- [Auto review](../../archived/feature/2026-08-28-auto-review.md) — the reviewer, its authority, and the earlier Full access sandbox value.
+- [Auto asks the user after a denial](../../archived/feature/2026-09-24-auto-review-user-approval-fallback.md) — the approval policy Auto writes.
 - [Apple container sandbox backend](../feature/2026-10-01-apple-container-sandbox-backend.md) — the backend that confines reads.

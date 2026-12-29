@@ -62,7 +62,7 @@ describe('pi-ai to pi-ai recovery after a failed turn', () => {
       const ctx = new Context()
       onTestFinished(() => ctx.fiber.dispose())
       await mountAgentLoopTestDependencies(ctx)
-      await ctx.plugin(LlmPiAi, { providers: {
+      await ctx.use(LlmPiAi, { providers: {
         anthropic: {
           apiKeyEnv: 'PI_SWITCH_KEY', baseURL: source.baseURL,
           models: [{ id: 'claude-sonnet-4-5', contextWindow: 100_000, maxTokens: 1024 }],
@@ -72,8 +72,8 @@ describe('pi-ai to pi-ai recovery after a failed turn', () => {
           models: [{ id: 'gpt-4.1', contextWindow: 100_000, maxTokens: 1024 }],
         },
       } })
-      await ctx.plugin(TokenMeter)
-      const fiber = await ctx.plugin(BasicCompactionEngine, {
+      await ctx.use(TokenMeter)
+      const fiber = await ctx.use(BasicCompactionEngine, {
         headroomTokens: 0, maxTokens: 256, retainTokens: 20,
         modelPolicies: [{ provider: 'openai', model: 'gpt-4.1', thresholdRatio: mode === 'history' ? 0.8 : 0.005 }],
       })

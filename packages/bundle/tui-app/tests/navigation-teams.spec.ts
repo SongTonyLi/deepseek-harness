@@ -121,7 +121,7 @@ describe('live descendant listings', () => {
   it('keeps a local listing if its provider unloads before root address discovery', async () => {
     const listing = Promise.withResolvers<SubagentDescendantListEntry[]>()
     const test = await start({ async before(ctx) {
-      await ctx.plugin({
+      await ctx.use({
         apply(owner: Context) {
           owner.provide('subagents', {
             listDescendants: async () => {

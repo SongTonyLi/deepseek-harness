@@ -21,8 +21,8 @@ async function harness(oauth: Parameters<typeof registerCursorFlow>[1], onAuthor
   const dir = await mkdtemp(join(tmpdir(), 'dsh-cursor-login-'))
   dirs.push(dir)
   const ctx = new Context()
-  await ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
-  await ctx.plugin(AuthorizationService)
+  await ctx.use(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
+  await ctx.use(AuthorizationService)
   registerCursorFlow(ctx, oauth, onAuthorized)
   return ctx
 }

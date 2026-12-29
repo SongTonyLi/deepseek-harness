@@ -75,7 +75,7 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`client-ui-stats`](client-ui-stats/README.md) | Per-turn and per-step context, timing, cache, and tool cost for Web | — |
 | [`client-ui-sidechat`](client-ui-sidechat/README.md) | `/side` forks the conversation into a side conversation in the right Sidebar | — |
 | [`tui-exec-host`](tui-exec-host/README.md) | Opt-in human execution-host selection for a terminal Session | — |
-| [`auto-review`](auto-review/README.md) | Same-model review before each native or PTC inner tool call; included in the TUI profile and opt-in on Web | — |
+| [`auto-review`](auto-review/README.md) | Auto mode that reviews a response’s tool calls together, including the full `run_code` program; included in the TUI profile and opt-in on Web and headless | — |
 | [`subagent-oar`](subagent-oar/README.md) | Run standalone external coding-agent tasks through OAR | `ctx.subagents` |
 | [`tool-subagent-oar`](tool-subagent-oar/README.md) | Select a configured external agent for each delegated task | `ctx.tools` |
 | [`claude-code-mods`](claude-code-mods/README.md) | Run Claude Code mods as plugins: their hook chains on harness extension points and a band above the prompt | `ctx.claudeCodeMods` |

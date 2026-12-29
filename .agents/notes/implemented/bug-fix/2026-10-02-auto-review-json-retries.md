@@ -6,13 +6,13 @@ English | [中文](2026-10-02-auto-review-json-retries.zh.md)
 
 ## Problem
 
-The Auto reviewer can return explanatory prose despite its JSON instructions. Parsing that prose immediately fails an ordinary tool call before its body executes. The [original Auto decision](../feature/2026-08-28-auto-review.md) excludes retries, so a temporary formatting failure interrupts authorized project work.
+The Auto reviewer can return explanatory prose despite its JSON instructions. Parsing that prose immediately fails an ordinary tool call before its body executes. The [original Auto decision](../../archived/feature/2026-08-28-auto-review.md) excludes retries, so a temporary formatting failure interrupts authorized project work.
 
 ## Decision
 
 The reviewer retries only a completed response whose single final text block fails JSON parsing. The package's `maxJsonRetries` setting is a non-negative safe integer, defaults to `1`, and accepts `0` to disable retries. Each attempt uses the same frozen action facts, route, sampling settings, and cancellation signal. Every request ends with a fixed review task after the pending action that restates the reviewer's role and JSON output, because a long retained history ends with instructions addressed to the reviewed agent and a reviewer can answer them instead of classifying the action. A retry appends a fixed JSON formatting reminder to that final task; the malformed response supplies neither instructions nor authorization and is not sent back to the reviewer.
 
-Every attempt must pass the complete stream and risk/decision validation before its result can authorize execution. Valid denials, invalid decision objects, duplicate JSON members, provider failures, invalid stream completion, and cancelled reviews are not retried. Exhaustion returns a reviewer failure with `auto-review: reviewer output must be valid JSON`; it never executes the tool body. The [user-approval fallback](../feature/2026-09-24-auto-review-user-approval-fallback.md) still owns valid denials.
+Every attempt must pass the complete stream and risk/decision validation before its result can authorize execution. Valid denials, invalid decision objects, duplicate JSON members, provider failures, invalid stream completion, and cancelled reviews are not retried. Exhaustion returns a reviewer failure with `auto-review: reviewer output must be valid JSON`; it never executes the tool body. The [user-approval fallback](../../archived/feature/2026-09-24-auto-review-user-approval-fallback.md) still owns valid denials.
 
 ## Alternatives considered
 

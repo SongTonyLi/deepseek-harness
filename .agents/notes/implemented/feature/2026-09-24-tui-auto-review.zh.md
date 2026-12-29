@@ -6,7 +6,7 @@ Status: implemented
 
 ## Problem
 
-[Auto review](2026-08-28-auto-review.zh.md) 是可选的 Web bundle。终端有同样的权限选择器与审批提示，但原样的 TUI profile 不会挂上这一层，而且在终端输入的 prompt 是没有 `rpcId` 的 `source.kind === 'user'`，reviewer 不会把它当作人的指令。
+[Auto review](../../archived/feature/2026-08-28-auto-review.md) 是可选的 Web bundle。终端有同样的权限选择器与审批提示，但原样的 TUI profile 不会挂上这一层，而且在终端输入的 prompt 是没有 `rpcId` 的 `source.kind === 'user'`，reviewer 不会把它当作人的指令。
 
 ## Decision
 
@@ -28,7 +28,7 @@ Status: implemented
 
 ## Related decisions
 
-- [Auto review](2026-08-28-auto-review.zh.md) — 权威、生命周期与 `rpcId` 检查。
+- [Auto review](../../archived/feature/2026-08-28-auto-review.md) — 权威、生命周期与 `rpcId` 检查。
 - [在 TUI 模板中选中 Agent Teams](2026-10-22-tui-agent-teams.zh.md) — 同一模板上随后选中的可选组合包。
 - [可选 bundle](../architecture/2026-09-21-experimental-capabilities-as-optional-bundles.zh.md) — Web 仍从插件页开启这一层。
 - [TUI 新会话默认启用 Auto 权限](2026-12-13-tui-default-permission-auto.zh.md)——使 TUI 新会话默认启用 `auto`，同时保持配置默认值不含 Auto。

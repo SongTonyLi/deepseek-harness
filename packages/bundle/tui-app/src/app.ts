@@ -72,6 +72,7 @@ import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-title'
+import type { SettingsDescriptor } from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-shell'
 import type {} from '@deepseek-ai/dsh-skill'
 // Carries the subagent lifecycle events, the descendant listing, and the
@@ -159,7 +160,7 @@ import { BarCursorEditor, SET_BLINKING_BAR_CURSOR, SET_TERMINAL_DEFAULT_CURSOR }
 import { parseUserShellLine, userShellContextText, userShellTranscriptRows } from './shell-line.ts'
 import { PROVIDER_DEFAULT, effortHint, effortItems, effortLabel, matchEffort } from './effort.ts'
 import { SEARCH_ROUTE_ITEMS, applySearchRoute, currentSearchRoute, type SearchRoute } from './search-route.ts'
-import { AUTO_PRESET_ID, matchPermission, permissionHint, permissionItems } from './permission.ts'
+import { AUTO_PRESET_ID, autoReviewNotice, matchPermission, permissionHint, permissionItems } from './permission.ts'
 import { agentPresetItems, selectAgentPreset } from './preset.ts'
 import { SandboxPrompt } from './sandbox.ts'
 import { exportSessionZip } from './export.ts'
@@ -4966,32 +4967,40 @@ export class TuiApp {
    * @param line - the complete slash-command line.
    * @param name - the lowercase command name, for the notices.
    * @param signal - cancels the run; a run nothing cancels passes none.
+   * @returns true when the command executed and completed without error on the bound session.
    */
-  private async runSharedCommand(line: string, name: string, signal = new AbortController().signal): Promise<void> {
+  private async runSharedCommand(line: string, name: string, signal = new AbortController().signal): Promise<boolean> {
     const registry = this.deps.ctx.get('commands')
     if (registry === undefined) {
       this.notice(`unknown command /${name}`, 'error')
-      return
+      return false
     }
     const bound = this.bound
     try {
       const execution = await registry.execute(this.agent, line, [], signal)
-      if (this.stopped || this.bound !== bound) return
+      if (this.stopped || this.bound !== bound) return false
       if (execution === undefined) {
         this.notice(`unknown command /${name}`, 'error')
-        return
+        return false
       }
       const result = execution.result
-      if (result.kind === 'error') this.notice(`/${name}: ${result.text}`, 'error')
-      else if (result.sourceEventSeq === undefined || result.sourceEventSeq !== this.drawnCompaction) {
+      if (result.kind === 'error') {
+        this.notice(`/${name}: ${result.text}`, 'error')
+        this.refreshFooter()
+        return false
+      }
+      if (result.sourceEventSeq === undefined || result.sourceEventSeq !== this.drawnCompaction) {
         this.notice(result.text === undefined ? `/${name} done` : `/${name}: ${result.text}`, 'success')
       }
     } catch (error: unknown) {
-      if (this.stopped || this.bound !== bound) return
+      if (this.stopped || this.bound !== bound) return false
       if (signal.aborted) this.notice(`/${name} cancelled`)
       else this.notice(`/${name} failed: ${describeFailure(error)}`, 'error')
+      this.refreshFooter()
+      return false
     }
     this.refreshFooter()
+    return true
   }
 
   /**
@@ -5486,18 +5495,44 @@ export class TuiApp {
 
   /**
    * Switch to `name` through the shared `/permission` command when a
-   * registry is composed, otherwise through the permission service.
+   * registry is composed, otherwise through the permission service. A manual
+   * switch to Auto emits a non-blocking disclosure notice.
    * @param presets - the composed permission service.
    * @param name - a catalog value.
    */
   private async applyPermission(presets: Context['permissionPresets'], name: string): Promise<void> {
     if (this.deps.ctx.get('commands') !== undefined) {
-      await this.runSharedCommand(`/permission ${name}`, 'permission')
+      const applied = await this.runSharedCommand(`/permission ${name}`, 'permission')
+      if (applied && name === AUTO_PRESET_ID) this.notice(this.autoReviewDisclosure())
       return
     }
     presets.set(this.agent.session, name)
     this.notice(`preset ${name}`, 'success')
+    if (name === AUTO_PRESET_ID) this.notice(this.autoReviewDisclosure())
     this.refreshFooter()
+  }
+
+  /** Read optional settings and sandbox policy for the manual Auto review notice. */
+  private autoReviewDisclosure(): string {
+    const settings = this.deps.ctx.get('settings')
+    const policy = this.deps.ctx.get('sandboxPolicy')
+    let descriptors: readonly SettingsDescriptor[] = []
+    if (settings !== undefined) {
+      try {
+        descriptors = settings.describe({ redactSecrets: true })
+      } catch (_settingsUnavailable) {
+        // Optional disclosure falls back to the active session model when settings cannot be read.
+      }
+    }
+    let sandboxMode: string | undefined
+    if (policy !== undefined) {
+      try {
+        sandboxMode = policy.resolve({ session: this.agent.session }).mode
+      } catch (_policyUnavailable) {
+        // Optional disclosure reports sandbox unavailable when policy resolution fails.
+      }
+    }
+    return autoReviewNotice(descriptors, this.currentSelection(), sandboxMode)
   }
 
   private async modelItems(): Promise<PickItem[]> {

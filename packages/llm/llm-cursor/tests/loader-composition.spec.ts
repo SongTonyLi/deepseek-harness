@@ -59,7 +59,7 @@ async function loadComposition(extraConfig: readonly string[] = [], entryId = 'l
   const ctx = new Context()
   context = ctx
   ctx.baseUrl = `${pathToFileURL(root).href}/`
-  await ctx.plugin(Loader)
+  await ctx.use(Loader)
   ctx.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-llm', LlmRuntime],
@@ -96,8 +96,8 @@ async function loadComposition(extraConfig: readonly string[] = [], entryId = 'l
     installAnchor: join(root, 'package.json'), cwd: root, home: root, overlayPaths: [], telemetryDisabledEnv: undefined,
   }
   ctx.provide('profileContext', profile)
-  await ctx.plugin(ConfigEditor)
-  await ctx.plugin(Settings)
+  await ctx.use(ConfigEditor)
+  await ctx.use(Settings)
   await mountRootInclude(ctx, join(dir, 'cordis.yml'), readProfilePatches('test', profile))
   await ctx.loader.await()
   return ctx

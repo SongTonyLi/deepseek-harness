@@ -68,7 +68,7 @@ describe('catalog supplement', () => {
       api: 'openai-completions',
       contextWindow: 1048576,
       maxTokens: 943718,
-      cost: { input: 0.034, output: 0.6, cacheRead: 0.0165 },
+      cost: { input: 0.02, output: 0.1, cacheRead: 0.018 },
       thinkingLevelMap: { off: 'none', low: 'low', high: 'high', max: 'max' },
     })
   })

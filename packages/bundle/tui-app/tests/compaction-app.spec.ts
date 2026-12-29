@@ -113,7 +113,7 @@ describe('/compact', () => {
     const compact = gatedCompact()
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(CommandRuntime)
+        await ctx.use(CommandRuntime)
         compact.register(ctx)
       },
     })
@@ -165,7 +165,7 @@ describe('/compact', () => {
     const compact = gatedCompact()
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(CommandRuntime)
+        await ctx.use(CommandRuntime)
         compact.register(ctx)
       },
     })
@@ -186,7 +186,7 @@ describe('/compact', () => {
   })
 
   it('waits for the running turn, and quitting mid-compaction prints nothing more', async () => {
-    const running = await bench({ running: true, before: async (ctx) => { await ctx.plugin(CommandRuntime) } })
+    const running = await bench({ running: true, before: async (ctx) => { await ctx.use(CommandRuntime) } })
     typeLine(running.terminal, '/compact')
     await running.settle()
     expect(running.terminal.text()).toContain('/compact runs between turns: let this turn finish, or stop it (Esc twice)')
@@ -194,7 +194,7 @@ describe('/compact', () => {
     const compact = gatedCompact()
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(CommandRuntime)
+        await ctx.use(CommandRuntime)
         compact.register(ctx)
       },
     })
@@ -213,7 +213,7 @@ describe('/compact', () => {
     const gates: { resolve: () => void; reject: (error: Error) => void }[] = []
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(CommandRuntime)
+        await ctx.use(CommandRuntime)
         ctx.commands.register({
           name: 'slow',
           description: 'Settle when the spec says so',
@@ -259,8 +259,8 @@ describe('compaction from the log', () => {
   it('replays a manual and an automatic compaction as blocks, a failed /compact as a notice, and no failed automatic attempt', async () => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())
-    await ctx.plugin(MemorySessionDataService)
-    await ctx.plugin(SessionStore)
+    await ctx.use(MemorySessionDataService)
+    await ctx.use(SessionStore)
     const session = await createLiveSession(ctx, { id: 'session-replayed' as SessionId })
     const history: SessionEvent[] = []
     ctx.on('session/event', (_session: Session, event: SessionEvent) => { history.push(event) })

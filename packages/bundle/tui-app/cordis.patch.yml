@@ -21,13 +21,14 @@
   config:
     model: primary
 
-# The terminal's standard preset is an empty revision over the existing global
-# TUI composition. Chat declares its isolated rows in presets/chat.patch.yml.
+# Agent Mode (ptc) is the default preset for new sessions. Standard keeps
+# native tools over the global TUI composition, and Chat isolates web-only
+# rows in presets/chat.patch.yml.
 - id: agent-preset-registry
   name: '@deepseek-ai/dsh-agent-preset-registry'
   disabled: false
   config:
-    default: standard
+    default: ptc
 
 - id: tool-subagent
   config:

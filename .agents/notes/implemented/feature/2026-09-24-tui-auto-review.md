@@ -6,7 +6,7 @@ English | [中文](2026-09-24-tui-auto-review.zh.md)
 
 ## Problem
 
-[Auto review](2026-08-28-auto-review.md) is an optional Web bundle. The terminal has the same permission picker and approval prompt, but a stock TUI profile never mounts the layer, and a prompt typed there has `source.kind === 'user'` with no `rpcId`, so the reviewer does not treat it as a human instruction.
+[Auto review](../../archived/feature/2026-08-28-auto-review.md) is an optional Web bundle. The terminal has the same permission picker and approval prompt, but a stock TUI profile never mounts the layer, and a prompt typed there has `source.kind === 'user'` with no `rpcId`, so the reviewer does not treat it as a human instruction.
 
 ## Decision
 
@@ -28,7 +28,7 @@ Each prompt the person submits from the terminal stores `{ kind: 'user', rpcId }
 
 ## Related decisions
 
-- [Auto review](2026-08-28-auto-review.md) — authority, lifecycle, and the `rpcId` check.
+- [Auto review](../../archived/feature/2026-08-28-auto-review.md) — authority, lifecycle, and the `rpcId` check.
 - [Agent Teams on the TUI template](2026-10-22-tui-agent-teams.md) — the following optional bundle on the same template.
 - [Optional bundles](../architecture/2026-09-21-experimental-capabilities-as-optional-bundles.md) — Web still switches the layer on from the Plugins page.
 - [Default fresh TUI sessions to Auto permission](2026-12-13-tui-default-permission-auto.md) — defaults fresh TUI sessions to `auto` while keeping configured settings defaults free of Auto.

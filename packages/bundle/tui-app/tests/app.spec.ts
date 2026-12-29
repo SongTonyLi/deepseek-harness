@@ -1143,7 +1143,7 @@ describe('TuiApp', () => {
     const progress = Promise.withResolvers<undefined>()
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(CommandRuntime)
+        await ctx.use(CommandRuntime)
         ctx.commands.register({
           name: 'probe', description: 'Probe progress',
           handler: async ({ agent }) => {
@@ -1172,7 +1172,7 @@ describe('TuiApp', () => {
   it('answers /help, /quit, /model, and unknown commands locally', async () => {
     const test = await bench({
       before: async (ctx) => {
-        await ctx.plugin(CommandRuntime)
+        await ctx.use(CommandRuntime)
         ctx.commands.register({
           name: 'echo',
           description: 'echo the input',
@@ -2540,8 +2540,8 @@ describe('working indicators', () => {
       reducedMotion: true,
       before: async (ctx) => {
         await mountBenchTools(ctx)
-        await ctx.plugin(LocalJobRegistry)
-        await ctx.plugin(ToolJobs)
+        await ctx.use(LocalJobRegistry)
+        await ctx.use(ToolJobs)
         ctx.tools.register({
           name: 'bash',
           description: 'shell',
@@ -2682,8 +2682,8 @@ function unending(): JobHooks {
  */
 async function composeShellCalls(ctx: Context): Promise<void> {
   await mountBenchTools(ctx)
-  await ctx.plugin(LocalJobRegistry)
-  await ctx.plugin(ToolJobs)
+  await ctx.use(LocalJobRegistry)
+  await ctx.use(ToolJobs)
   ctx.tools.register(defineTool({
     name: 'bash',
     description: 'Held shell.',

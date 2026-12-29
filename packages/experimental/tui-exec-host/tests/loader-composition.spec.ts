@@ -61,7 +61,7 @@ it('selects an execution host for one Session through the human command without 
   const ctx = new Context()
   context = ctx
   ctx.baseUrl = pathToFileURL(root).href + '/'
-  await ctx.plugin(Loader)
+  await ctx.use(Loader)
   ctx.loader.builtins.include = Include
   Object.assign(ctx.loader.builtins, {
     'session-data': PersistedSessionDataService, 'session-projection': SessionProjectionRegistry,

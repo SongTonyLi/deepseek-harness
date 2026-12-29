@@ -6,7 +6,7 @@ Status: implemented
 
 ## 问题
 
-[Auto review](../feature/2026-08-28-auto-review.zh.md)把 Full access 沙箱模式 `danger-full-access` 与它的逐调用 reviewer 捆绑在一起。所有执行强制的消费方在该模式下都跳过限制，因此在终端 profile 的 [Apple container 后端](../feature/2026-10-01-apple-container-sandbox-backend.zh.md)上，选择 Auto 会让命令在宿主机上运行，并让文件工具读取整个宿主机。基于模型的 reviewer 成了唯一的屏障，而用户选定的隔离在没有任何提示或通知的情况下被丢弃。
+[Auto review](../../archived/feature/2026-08-28-auto-review.md)把 Full access 沙箱模式 `danger-full-access` 与它的逐调用 reviewer 捆绑在一起。所有执行强制的消费方在该模式下都跳过限制，因此在终端 profile 的 [Apple container 后端](../feature/2026-10-01-apple-container-sandbox-backend.zh.md)上，选择 Auto 会让命令在宿主机上运行，并让文件工具读取整个宿主机。基于模型的 reviewer 成了唯一的屏障，而用户选定的隔离在没有任何提示或通知的情况下被丢弃。
 
 ## 决策
 
@@ -48,6 +48,6 @@ Reviewer 的错误仍可能让一次提权的调用获得宿主机访问，这�
 
 ## 相关决策
 
-- [Auto review](../feature/2026-08-28-auto-review.zh.md)——reviewer、其授权，以及此前的 Full access 沙箱值。
-- [Auto 在拒绝后询问用户](../feature/2026-09-24-auto-review-user-approval-fallback.zh.md)——Auto 写入的审批策略。
+- [Auto review](../../archived/feature/2026-08-28-auto-review.md)——reviewer、其授权，以及此前的 Full access 沙箱值。
+- [Auto 在拒绝后询问用户](../../archived/feature/2026-09-24-auto-review-user-approval-fallback.md)——Auto 写入的审批策略。
 - [Apple container 沙箱后端](../feature/2026-10-01-apple-container-sandbox-backend.zh.md)——限制读取的后端。
