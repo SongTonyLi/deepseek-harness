@@ -146,6 +146,23 @@ describe('prompts', () => {
     expect(absent.render(40).join('\n')).not.toContain('✓')
   })
 
+  it('marks the selected picker row with ❯ in color and NO_COLOR without altering literal arrows', () => {
+    const items = [
+      { value: 'migrate', label: 'Migrate → v2', description: 'Map legacy → current' },
+      { value: 'keep', label: 'Keep v1', description: 'Stay on legacy' },
+    ]
+    const plain = new PickPrompt(createPalette(false), 'Schema', items, { current: 'migrate' })
+    const plainRow = plain.render(60).find(line => line.includes('Migrate'))
+    expect(plainRow).toContain('❯ Migrate → v2 ✓')
+    expect(plainRow).toContain('Map legacy → current')
+    expect(plainRow?.startsWith('→ ')).toBe(false)
+
+    const colorPalette = createPalette(true)
+    const colored = new PickPrompt(colorPalette, 'Schema', items, { current: 'migrate' })
+    const coloredRow = colored.render(60).find(line => line.includes('Migrate'))
+    expect(coloredRow).toBe(colorPalette.bold(colorPalette.accent(plainRow ?? '')))
+  })
+
   describe('detail page', () => {
     /** Keys the page scrolls with, as the raw bytes a terminal sends. */
     const PAGE_UP = '\u001b[5~'

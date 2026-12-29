@@ -215,11 +215,12 @@ describe('the theme picker', () => {
     let rows = 40
     const palette = createPalette(true, false, 'truecolor', DEFAULT_THEME)
     const prompt = new ThemePrompt(palette, DEFAULT_THEME, (selection) => { palette.setTheme(selection) }, () => rows)
-    const highlighted = (): string | undefined => prompt.render(80).find(line => line.includes('→'))
+    const highlighted = (): string | undefined => prompt.render(80).find(line => line.includes('❯'))
     // Up from the first preset reaches `Customize colors…`; then move to the third role.
     for (const key of [KEY.up, KEY.enter, KEY.down, KEY.down]) prompt.handleInput(key)
     const before = highlighted()
     expect(before).toBeDefined()
+    expect(before).toContain('██')
     const tall = prompt.render(80).length
 
     rows = 10
