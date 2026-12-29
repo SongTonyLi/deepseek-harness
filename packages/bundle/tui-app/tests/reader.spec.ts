@@ -359,7 +359,7 @@ describe('readerRows', () => {
     // markers, and the section the reader holds is marked under it.
     expect(lines).toContain('│ ❯ 1  fix the fade… ✻¶◆1│')
     expect(lines).toContain('│     ✻ Thinking         │')
-    expect(lines).toContain('│   ▸ ¶ Reply            │')
+    expect(lines).toContain('│   ❯ ¶ Reply            │')
     expect(lines).toContain('│   0  session start   ⬡1│')
     // The held section carries the conversation walk's own gutter.
     expect(lines).toContain('│ ┃ ¶ Reply')
@@ -449,7 +449,7 @@ describe('readerRows', () => {
     expect(lines).toHaveLength(40)
     // The turn row stands, and the section row under it names nothing.
     expect(lines.join('\n')).toContain('❯ 9  gone')
-    expect(lines[2]).toBe(`│   ▸${' '.repeat(20)}│ ${' '.repeat(66)} │`)
+    expect(lines[2]).toBe(`│   ❯${' '.repeat(20)}│ ${' '.repeat(66)} │`)
 
     const current = source('user', [{ kind: 'user', rows: ['current prompt'] }])
     const groups = turnGroups([current]).map(group => ({
@@ -575,7 +575,7 @@ describe('the turn panel\'s styling', () => {
       '        same',
     ])
     // A tool whose result has not landed says it is still running.
-    expect(pane[19]).toBe('  ◆ grep · running')
+    expect(pane[19]).toBe('  ● grep · running')
   })
 
   it('paints a diff\'s rows green and red, on bands the width of the panel', () => {
@@ -760,13 +760,53 @@ describe('the turn panel\'s styling', () => {
     const lines = draw({ block: 2, part: 1 }, {}, COLOR).join('\n')
     expect(lines).toContain(`${COLOR.accent('┃ ')}${RESULT_INDENT}${COLOR.bold(COLOR.accent('⎿ Result'))}`)
     // A call's glyph takes its status color: green once answered, yellow while it runs.
-    expect(lines).toContain(`${COLOR.success('◆')} ${COLOR.bold(COLOR.tool('edit'))}${COLOR.subject(' src/api/checkout.ts')}`)
-    expect(lines).toContain(`${COLOR.warning('◆')} ${COLOR.bold(COLOR.tool('grep'))}${COLOR.subject(' · running')}`)
+    expect(lines).toContain(`${COLOR.success('◆')} ${COLOR.bold(COLOR.tool('edit'))} ${COLOR.subject('src/api/checkout.ts')}`)
+    expect(lines).toContain(`${COLOR.warning('●')} ${COLOR.bold(COLOR.tool('grep'))}${COLOR.warning(' · running')}`)
     expect(lines).toContain(`${COLOR.accent('¶')} Reply`)
     expect(lines).toContain(`${COLOR.accent('❯')} ${COLOR.bold('patch checkout')}`)
     const prompt = draw({ block: 0, part: 0 }, {}, COLOR).join('\n')
     expect(prompt).toContain(`${COLOR.bold(COLOR.accent('❯'))} ${COLOR.bold('patch checkout')}`)
     expect(draw({ block: 0, part: 0 }, {}, COLOR).join('\n')).toContain(COLOR.dim('⎿ Result'))
+  })
+
+  it('draws failed, exit, signal, and background outcomes distinctly in headers, outline, and live cache updates', () => {
+    let outcome: 'running' | 'failed' | 'exit' | 'signal' | 'background' = 'running'
+    const currentOutcome = () => outcome === 'exit'
+      ? { kind: 'exit' as const, code: 2 }
+      : outcome === 'signal'
+        ? { kind: 'signal' as const, name: 'SIGTERM' }
+        : { kind: outcome }
+    const dynamicBlock = {
+      navigable: true as const,
+      blockKind: 'tool' as const,
+      turn: 1,
+      name: 'bash',
+      title: 'pnpm test',
+      get outcome() { return currentOutcome() },
+      parts: () => outcome === 'running'
+        ? [{ kind: 'call' as const, rows: ['$ pnpm test'] }]
+        : [{ kind: 'call' as const, rows: ['$ pnpm test'] }, { kind: 'result' as const, rows: ['done'] }],
+      setHighlight: () => {},
+    }
+    const groups = turnGroups([dynamicBlock])
+    const cache = new ReaderCache()
+    const render = (palette: Palette, column: 'list' | 'pane' = 'pane'): string => readerRows(
+      { cursor: { block: 0, part: 0 }, column, offset: 0 },
+      groups,
+      { palette, blocks: [dynamicBlock], width: 100, rows: 18, minColumns: READER_MIN_COLUMNS, totalTurns: 1, cache },
+    ).join('\n')
+
+    expect(render(COLOR)).toContain('● bash pnpm test · running')
+    outcome = 'failed'
+    expect(render(COLOR)).toContain('✗ bash pnpm test · failed')
+    expect(render(COLOR, 'list')).toContain('❯ ✗ bash pnpm test')
+    expect(render(createPalette(false))).toContain('✗ bash pnpm test · failed')
+    outcome = 'exit'
+    expect(render(COLOR)).toContain('◆ bash pnpm test · exit 2')
+    outcome = 'signal'
+    expect(render(COLOR)).toContain('◆ bash pnpm test · signal SIGTERM')
+    outcome = 'background'
+    expect(render(COLOR)).toContain('◇ bash pnpm test · background')
   })
 
   it('floats out the whole turn, or only the section a step landed on, without moving a row', () => {

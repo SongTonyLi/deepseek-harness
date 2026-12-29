@@ -91,12 +91,12 @@ describe('the reader pane', () => {
     const listed = test.type(KEY.left)
     expect(listed).toContain('sections · ')
     expect(listed).toContain('❯ 1  fix the fade…')
-    expect(listed).toContain('▸ ¶ Reply')
+    expect(listed).toContain('❯ ¶ Reply')
     // Up and Down walk the sections, crossing into the turn either side.
-    expect(test.type(KEY.up)).toContain('▸ ✻ Thinking')
-    expect(test.type(KEY.up)).toContain('▸ ❯ Prompt')
+    expect(test.type(KEY.up)).toContain('❯ ✻ Thinking')
+    expect(test.type(KEY.up)).toContain('❯ ❯ Prompt')
     const crossed = test.type(KEY.up)
-    expect(crossed).toContain('▸ ⬡ system prompt')
+    expect(crossed).toContain('❯ ⬡ system prompt')
     expect(crossed).toContain('❯ 0  session start')
     // Page steps a whole turn, and Home and End reach the conversation's ends.
     expect(test.type(KEY.pageDown)).toContain('❯ 1  fix the fade…')
@@ -281,8 +281,8 @@ describe('the reader pane', () => {
     expect(test.type('[')).toContain('turn 2 of 3')
     // In the list: j and k step sections, g and G reach the conversation's ends.
     test.pane.handleInput(KEY.left)
-    expect(test.type('k')).toContain('▸ ⬡ system prompt')
-    expect(test.type('j')).toContain('▸ ❯ Prompt')
+    expect(test.type('k')).toContain('❯ ⬡ system prompt')
+    expect(test.type('j')).toContain('❯ ❯ Prompt')
     expect(test.type('G')).toContain('❯ 2  run the tests')
     expect(test.type('g')).toContain('❯ 0  session start')
     expect(test.type(']')).toContain('turn 2 of 3')

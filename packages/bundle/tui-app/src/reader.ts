@@ -28,6 +28,7 @@ import { mixFadeColor, nearestAnsi256, recolorLines, type FadeStyle } from './fa
 import { bottomRule, chip, fitLegend, legendRule, ruleRoom, topRule } from './frame.ts'
 import { paintJsonRows, type JsonRowStyle } from './json-tree.ts'
 import { paintKeys } from './key-chips.ts'
+import { SELECTION_MARK, toolOutcomePresentation } from './markers.ts'
 import {
   cursorAt,
   sectionLabel,
@@ -80,7 +81,7 @@ const ELLIPSIS = '…'
 const SIDE = '│'
 
 /** Marks the listed section the keyboard holds. */
-const LIST_MARK = '▸'
+const LIST_MARK = SELECTION_MARK
 
 /** The gutter beside every row of the section the reader holds: the conversation walk's own mark. */
 const HELD_GUTTER = '┃ '
@@ -384,7 +385,7 @@ function sectionGlyph(block: SectionSource, part: SectionPart): string {
     case 'assistant':
       return part.kind === 'reasoning' ? '✻' : '¶'
     case 'tool':
-      return part.kind === 'result' ? '⎿' : '◆'
+      return part.kind === 'result' ? '⎿' : toolOutcomePresentation(block.outcome).glyph
     /* v8 ignore next 2 -- closed-union exhaustiveness guard */
     default:
       return assertNever(block, 'tui reader block kind')
@@ -392,19 +393,10 @@ function sectionGlyph(block: SectionSource, part: SectionPart): string {
 }
 
 /**
- * Whether a tool's result has landed.
- * @param block - the tool's block.
- * @returns true once the block carries its result section.
- */
-function settledTool(block: SectionSource): boolean {
-  return block.parts().some(candidate => candidate.kind === 'result')
-}
-
-/**
  * What a section is named after its glyph: `Prompt`, `Thinking`, and `Reply`
  * for a message, the tool and its headline for a call, `Result` for its
- * answer, and the injected context's own label. A tool whose result has not
- * landed says it is still running.
+ * answer, and the injected context's own label. A tool call appends its
+ * outcome suffix (`· running`, `· failed`, `· exit N`, `· signal S`, `· background`).
  * @param block - the block the section belongs to.
  * @param part - the section.
  * @returns the name, unstyled.
@@ -420,7 +412,7 @@ function sectionName(block: SectionSource, part: SectionPart): string {
     case 'tool': {
       if (part.kind === 'result') return 'Result'
       const card = block.title === '' ? block.name : `${block.name} ${block.title}`
-      return settledTool(block) ? card : `${card} · running`
+      return `${card}${toolOutcomePresentation(block.outcome).readerSuffix}`
     }
     /* v8 ignore next 2 -- closed-union exhaustiveness guard */
     default:
@@ -430,9 +422,9 @@ function sectionName(block: SectionSource, part: SectionPart): string {
 
 /**
  * One section's header as it is drawn at rest, styled the way the
- * conversation draws that kind of block: a call's `◆` in its status color
- * with the tool name in bold and its headline in the link blue, and a
- * reasoning, a result, and an injected context recessed.
+ * conversation draws that kind of block: a call's glyph and suffix in its
+ * outcome role with the tool name in bold and its headline in the link blue,
+ * and a reasoning, a result, and an injected context recessed.
  * @param block - the block the section belongs to.
  * @param part - the section.
  * @param palette - the palette the header is styled with.
@@ -442,8 +434,11 @@ function restingHeader(block: SectionSource, part: SectionPart, palette: Palette
   const glyph = sectionGlyph(block, part)
   const name = sectionName(block, part)
   if (block.blockKind === 'tool' && part.kind === 'call') {
-    const status = settledTool(block) ? palette.success : palette.warning
-    return `${status(glyph)} ${palette.bold(palette.tool(block.name))}${palette.subject(name.slice(block.name.length))}`
+    const presentation = toolOutcomePresentation(block.outcome)
+    const paint = palette[presentation.role]
+    const title = block.title === '' ? '' : ` ${palette.subject(block.title)}`
+    const suffix = presentation.readerSuffix === '' ? '' : paint(presentation.readerSuffix)
+    return `${paint(glyph)} ${palette.bold(palette.tool(block.name))}${title}${suffix}`
   }
   if (block.blockKind === 'assistant' && part.kind === 'reply') return `${palette.accent(glyph)} ${name}`
   return palette.dim(`${glyph} ${name}`)
