@@ -360,6 +360,16 @@ describe('renderFooter', () => {
     expect(seenDrops).toEqual(expectedOrder)
   })
 
+  it('draws the entry keys whole or not at all when the model and running turn leave them no room', () => {
+    const built = buildFooterSegments(crowded())
+    for (let width = 30; width <= 72; width += 1) {
+      const [line = ''] = renderFooter(built, { palette, width })
+      expect(visibleWidth(line), String(width)).toBeLessThanOrEqual(width)
+      expect(line, String(width)).toContain('turn 1m12s')
+      if (line.includes('Shift')) expect(line, String(width)).toMatch(/(Shift\+↑↓ nav|Shift\+↓ status)$/u)
+    }
+  })
+
   it('omits the overflow token when nothing is folded', () => {
     const [line = ''] = renderFooter(buildFooterSegments(inputs()), { palette, width: WIDE })
     expect(line.startsWith('deepseek-chat · /work')).toBe(true)

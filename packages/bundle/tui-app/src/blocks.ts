@@ -28,7 +28,7 @@
  * @module @deepseek-ai/dsh-tui-app/blocks
  */
 
-import { Markdown, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from '@earendil-works/pi-tui'
+import { Markdown, Text, stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from '@earendil-works/pi-tui'
 import type { CredentialMasker } from '@deepseek-ai/dsh-util-credential-mask'
 import { sliceColumns } from './columns.ts'
 import { fadeInSlice, recolorLines, recolorTail, type FadeSpan, type FadeStyle } from './fade.ts'
@@ -465,6 +465,8 @@ export class ContextBlock implements Component, ContextSection, Foldable {
   /** How far above its settled accent the focus mark is drawn right now. */
   private highlightLevel: MotionLevel = 0
   private expanded = false
+  /** Line offset of the fold row in the last render; absent while nothing is folded. */
+  private lastFoldLine: number | undefined
   /** The wrapped block, by width, fold, and whether the gutter narrowed it. */
   private readonly drawn = new LastDrawn<ContextLayout>()
 
@@ -509,6 +511,15 @@ export class ContextBlock implements Component, ContextSection, Foldable {
   }
 
   /**
+   * Line offset inside the last `render(width)` output holding this block's
+   * clickable fold row.
+   * @returns 0-based line offset, or undefined when nothing is folded.
+   */
+  foldLine(): number | undefined {
+    return this.lastFoldLine
+  }
+
+  /**
    * Fold or unfold the body under the title.
    * @param expanded - whether every row is shown.
    */
@@ -528,6 +539,7 @@ export class ContextBlock implements Component, ContextSection, Foldable {
       () => this.layout(inner, marked),
     )
     const { lines, head, ranges, cut, kept, body } = layout
+    this.lastFoldLine = cut ? head + kept : undefined
     if (this.highlight === undefined) return lines
     const section = ranges[this.highlight]
     if (section === undefined) return withGutter(palette, lines, () => true, this.highlightLevel)
@@ -772,14 +784,15 @@ export class AssistantBlock implements Component, AssistantSection {
    * reasoning as it was streamed or committed, and the reply as Markdown
    * source rather than the rendering the transcript draws.
    * @returns the reasoning part while the message has reasoning, then the
-   * reply once visible text has arrived. An empty reply is kept only while the
-   * message has no reasoning, so a tool-call step does not add a blank section.
+   * reply once visible text has arrived. A message still waiting for either,
+   * or cut short with neither, reports an empty reply; a {@link blank} one
+   * reports no part, so the keyboard never stops on a message that draws no row.
    */
   parts(): readonly SectionPart[] {
     if (this.sections?.revision === this.revision) return this.sections.parts
     const parts: SectionPart[] = []
     if (this.reasoning.trim() !== '') parts.push({ kind: 'reasoning', rows: this.reasoning.split('\n') })
-    if (this.text !== '' || parts.length === 0) parts.push({ kind: 'reply', rows: this.text.split('\n') })
+    if (this.text.trim() !== '' || (parts.length === 0 && !this.blank())) parts.push({ kind: 'reply', rows: this.text.split('\n') })
     this.sections = { revision: this.revision, parts }
     return parts
   }
@@ -913,15 +926,25 @@ export class AssistantBlock implements Component, AssistantSection {
   }
 
   /**
+   * Whether this message draws no row: settled with no visible text, reasoning,
+   * or interrupt mark, as a step that only calls tools commits.
+   * @returns true while the block takes no line of the transcript.
+   */
+  blank(): boolean {
+    return !this.streaming && this.text.trim() === '' && this.reasoning.trim() === '' && !this.interrupted
+  }
+
+  /**
    * Stack the reasoning, under its {@link REASONING_TITLE} header and
    * indented, over the reply, each through its own tail.
    * @param inner - the columns the message lays out in.
    * @returns the lines, gutter not yet applied, and where each section falls.
    */
   private compose(inner: number): AssistantLayout {
-    const lines: string[] = ['']
     const reasoning = { from: 0, to: 0 }
     const reply = { from: 0, to: 0 }
+    if (this.blank()) return { lines: [], reasoning, reply }
+    const lines: string[] = ['']
     if (this.reasoning.trim() !== '') {
       const palette = this.theme.palette
       reasoning.from = lines.length
@@ -932,7 +955,7 @@ export class AssistantBlock implements Component, AssistantSection {
       reasoning.to = lines.length
       lines.push('')
     }
-    if (this.text !== '') {
+    if (this.text.trim() !== '') {
       reply.from = lines.length
       lines.push(...this.renderText(inner, lines.length))
       reply.to = lines.length
@@ -1077,6 +1100,12 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   private liveElapsed: string | undefined
   /** Fixed three-row output tail window drawn on running shell cards when `jobs.readAt` is available. */
   private liveShellTail: readonly string[] | undefined
+  /** Set once the header can no longer be repainted: the elapsed time stays as drawn. */
+  private elapsedFrozen = false
+  /** Set once the live rows can no longer be repainted: the output tail stays as drawn. */
+  private tailFrozen = false
+  /** Line offset of the first loading or tail row in the last render; past the end when there is none. */
+  private liveRow = Number.POSITIVE_INFINITY
   /** Line offset of the clickable fold row in the last render; absent when unfolded or empty. */
   private lastFoldLine: number | undefined
   /** The facts a folded subagent card draws as one row; absent for every other tool. */
@@ -1181,26 +1210,31 @@ export class ToolBlock implements Component, ToolSection, Foldable {
    * @param elapsed - formatted duration such as `4s`, or undefined to omit it.
    */
   setLiveElapsed(elapsed: string | undefined): void {
-    if (this.liveElapsed === elapsed) return
+    if (this.elapsedFrozen || this.liveElapsed === elapsed) return
     this.liveElapsed = elapsed
-    this.revision += 1
-    this.measured = false
+    this.showLiveChange()
   }
 
   /**
    * Replace the running placeholder row on a shell card with a fixed
    * three-row live output tail window (empty rows hold height steady).
-   * @param lines - latest output rows (newest last), or undefined to restore `…`.
+   * @param lines - latest output rows, newest last.
    */
-  setLiveShellTail(lines: readonly string[] | undefined): void {
-    const next = lines?.slice(-LIVE_SHELL_TAIL_ROWS)
-    if (this.liveShellTail === undefined && next === undefined) return
-    if (this.liveShellTail !== undefined && next !== undefined
-      && this.liveShellTail.length === next.length
-      && this.liveShellTail.every((line, index) => line === next[index])) {
-      return
-    }
+  setLiveShellTail(lines: readonly string[]): void {
+    if (this.tailFrozen) return
+    const next = lines.slice(-LIVE_SHELL_TAIL_ROWS)
+    if (this.liveShellTail?.length === next.length && this.liveShellTail.every((line, index) => line === next[index])) return
     this.liveShellTail = next
+    this.showLiveChange()
+  }
+
+  /**
+   * Take a change to the running card's clock or output. A card that had
+   * flowed out whole draws it at once, since no frame tick is left to reveal
+   * it; one still flowing catches it up.
+   */
+  private showLiveChange(): void {
+    if (this.flow !== undefined && this.columns > 0 && this.flow.shown() >= this.columns) this.flow.settle()
     this.revision += 1
     this.measured = false
   }
@@ -1275,6 +1309,9 @@ export class ToolBlock implements Component, ToolSection, Foldable {
    */
   setRepaintFloor(floor: number): boolean {
     const headerLine = this.stacked ? 0 : 1
+    // A row above the floor that changes erases the scrollback to redraw it.
+    if (floor > headerLine) this.elapsedFrozen = true
+    if (floor > this.liveRow) this.tailFrozen = true
     // A spinner redrawing above the floor would force a full redraw on every frame.
     if (this.spinning() && floor > headerLine) {
       this.spinner = undefined
@@ -1447,10 +1484,12 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     const visible = this.flow === undefined ? full : this.flowed(full, widths, lead)
     this.drawnLines = visible.length
     this.lastFoldLine = layout.foldLine !== undefined && layout.foldLine < visible.length ? layout.foldLine : undefined
+    this.liveRow = layout.liveRow ?? Number.POSITIVE_INFINITY
     if (this.highlight === undefined) return visible
     const sections = layout.markerAtEnd ? full.length - layout.marker : full.length
     const focused = this.parts()[this.highlight]
-    const section = focused?.kind === 'result'
+    // A folded summary or subagent card draws neither a result row nor a fold marker, so its header stands for the result too.
+    const section = focused?.kind === 'result' && (layout.result.length > 0 || layout.marker > 0)
       ? { from: lead + layout.call.length, to: full.length }
       : { from: lead, to: lead + layout.call.length }
     const held = layout.markerAtEnd
@@ -1520,10 +1559,13 @@ export class ToolBlock implements Component, ToolSection, Foldable {
       const foldLine = this.resultLines.length > 0 ? lead : undefined
       return { call, result: [], lines: [...prefix, ...call], marker: 0, markerAtEnd: false, lead, foldLine }
     }
+    const inner = Math.max(1, outer - 4)
     const streamingTail = this.toolOutcome.kind === 'running' && this.liveShellTail !== undefined
     const paddedTail = streamingTail
       ? [
-        ...(this.liveShellTail as readonly string[]).slice(-LIVE_SHELL_TAIL_ROWS),
+        // One terminal row each, so the window keeps its height whatever the command prints.
+        ...(this.liveShellTail as readonly string[]).slice(-LIVE_SHELL_TAIL_ROWS)
+          .map(line => visibleWidth(line) > inner ? stripTerminalSequences(truncateToWidth(line, inner, '…')) : line),
         ...new Array<string>(Math.max(0, LIVE_SHELL_TAIL_ROWS - (this.liveShellTail as readonly string[]).length)).fill(''),
       ]
       : undefined
@@ -1611,7 +1653,6 @@ export class ToolBlock implements Component, ToolSection, Foldable {
       ? painted
       : painted.map((line, index) => index === markerIndex ? palette.dim(kept[index] as string) : line)
     const callCount = Math.min(callBody.length, shown.length)
-    const inner = Math.max(1, outer - 4)
     const rows = (from: number, to: number): string[] =>
       bandDiffRows(shown.slice(from, to), kept.slice(from, to), marks.slice(from, to), inner, palette)
         .map(part => `  ${palette.dim('│')} ${part}`)
@@ -1622,6 +1663,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     const foldLine = markerIndex === undefined
       ? undefined
       : lead + wrappedHeader.length + rows(0, markerIndex).length
+    const liveRow = loading.length === 0 ? undefined : lead + wrappedHeader.length + rows(0, this.call.lines.length).length
     return {
       call,
       result,
@@ -1630,6 +1672,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
       markerAtEnd,
       lead,
       foldLine,
+      liveRow,
     }
   }
 
@@ -1713,6 +1756,8 @@ interface ToolLayout {
   lead: number
   /** Line offset of the clickable fold row inside `lines`, when folded. */
   foldLine?: number | undefined
+  /** Line offset of the first loading or tail row inside `lines`, while the card runs. */
+  liveRow?: number | undefined
   /** The visible columns of each line after the blank one, measured when the card first needs them. */
   widths?: number[]
 }

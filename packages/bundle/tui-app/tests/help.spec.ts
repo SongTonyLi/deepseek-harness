@@ -65,6 +65,8 @@ describe('HelpBlock', () => {
   it('draws the commands then the keys, and cuts them again for a new width', () => {
     const block = new HelpBlock(COMMANDS, ['editor  Enter sends'], palette)
     const row = (width: number): string => plain(block.render(width)).find(line => line.startsWith('  /plugins')) ?? ''
+    // Nothing is cached, so invalidating changes no row.
+    block.invalidate()
     expect(row(40)).toMatch(/…$/u)
     expect(visibleWidth(row(40))).toBe(40)
     expect(visibleWidth(row(80))).toBe(80)

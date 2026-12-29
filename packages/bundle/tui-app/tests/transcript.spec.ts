@@ -426,7 +426,7 @@ describe('transcript', () => {
     expect(toolResultBody({ card: 'read', path: 'a.ts', offset: 0, totalLines: 4, lines: [{ number: 1, text: 'a' }, { number: 2, text: 'b' }] }, text).summary).toBe(' · 2 lines')
     expect(toolResultBody({ card: 'read', path: 'a.ts', offset: 0, totalLines: 1, lines: [{ number: 1, text: 'a' }] }, text).summary).toBe(' · 1 line')
     expect(toolResultBody({ card: 'search', shape: 'matches', truncated: false, total: 3, files: [{ path: 'a.ts', matches: [{ lineNumber: 1, line: 'x' }, { lineNumber: 2, line: 'y' }, { lineNumber: 3, line: 'z' }] }] }, text).summary).toBe(' · 3 matches')
-    expect(toolResultBody({ card: 'search', shape: 'matches', truncated: true, total: 9, files: [{ path: 'a.ts', matches: [{ lineNumber: 1, line: 'x' }] }] }, text).summary).toBe(' · 9+ matches')
+    expect(toolResultBody({ card: 'search', shape: 'matches', truncated: true, total: 9, files: [{ path: 'a.ts', matches: [{ lineNumber: 1, line: 'x' }] }] }, text).summary).toBe(' · 9 matches')
     expect(toolResultBody({ card: 'search', shape: 'paths', truncated: false, total: 1, paths: ['a.ts'] }, text).summary).toBe(' · 1 file')
     expect(toolResultBody({ card: 'search', shape: 'paths', truncated: false, total: 2, paths: ['a.ts', 'b.ts'] }, text).summary).toBe(' · 2 files')
     expect(toolResultBody({ card: 'diff', diffs: [{ path: 'a.ts', oldText: 'old', newText: 'new' }] }, text, false, 'a.ts').lines).toEqual(['- old', '+ new'])
@@ -435,6 +435,48 @@ describe('transcript', () => {
       card: 'diff',
       diffs: [{ path: 'a.ts', oldText: 'old', newText: 'new' }, { path: 'b.ts', oldText: '1', newText: '2' }],
     }, text, false, 'a.ts').lines).toEqual(['a.ts', '- old', '+ new', 'b.ts', '- 1', '+ 2'])
+  })
+
+  it('names a repeated file once, whatever form its path takes, and separates its hunks', () => {
+    const hunks = [{ path: '/work/src/a.ts', oldText: 'old', newText: 'new' }, { path: '/work/src/a.ts', oldText: '1', newText: '2' }]
+    const content = [{ type: 'text' as const, text: 'done' }]
+    const body = toolResultBody({ card: 'diff', diffs: hunks }, content, false, 'src/a.ts')
+    expect(body.lines).toEqual(['- old', '+ new', '  …', '- 1', '+ 2'])
+    expect(body.diff).toHaveLength(body.lines.length)
+    expect(body.code).toHaveLength(body.lines.length)
+    // Numbered hunks share one line-number width, and the gap row indents past it.
+    const numbered = [{ ...hunks[0]!, oldStart: 3, newStart: 3 }, { ...hunks[1]!, oldStart: 40, newStart: 40 }]
+    expect(toolResultBody({ card: 'diff', diffs: numbered }, content, false, 'src/a.ts').lines)
+      .toEqual([' 3 - old', ' 3 + new', '     …', '40 - 1', '40 + 2'])
+    expect(toolResultBody({ card: 'search', shape: 'matches', truncated: false, total: 1, files: [{ path: 'a.ts', matches: [{ lineNumber: 1, line: 'x' }] }] }, content).summary)
+      .toBe(' · 1 match')
+    // A headline that names some other file keeps the path, once.
+    expect(toolResultBody({ card: 'diff', diffs: hunks }, content, false, 'rc/a.ts').lines)
+      .toEqual(['/work/src/a.ts', '- old', '+ new', '  …', '- 1', '+ 2'])
+    // A path written relative to the working directory names the same file.
+    for (const headline of ['./src/a.ts', 'src/a.ts']) {
+      expect(toolResultBody({ card: 'diff', diffs: [hunks[0]!] }, content, false, headline).lines).toEqual(['- old', '+ new'])
+    }
+    expect(toolResultBody({ card: 'diff', diffs: [{ path: 'C:\\work\\a.ts', oldText: 'old', newText: 'new' }] }, content, false, '.\\a.ts').lines)
+      .toEqual(['- old', '+ new'])
+  })
+
+  it('draws one gap row between two hunks of a file that each trim their context', () => {
+    const side = (changed: string): string => ['c1', 'c2', 'c3', changed, 'c4', 'c5', 'c6'].join('\n')
+    const diffs = [
+      { path: 'a.ts', oldText: side('old'), newText: side('new'), oldStart: 1, newStart: 1 },
+      { path: 'a.ts', oldText: side('1'), newText: side('2'), oldStart: 40, newStart: 40 },
+    ]
+    expect(toolResultBody({ card: 'diff', diffs }, [{ type: 'text', text: 'done' }], false, 'a.ts').lines).toEqual([
+      '     …', ' 2   c2', ' 3   c3', ' 4 - old', ' 4 + new', ' 5   c4', ' 6   c5',
+      '     …', '41   c2', '42   c3', '43 - 1', '43 + 2', '44   c4', '45   c5', '     …',
+    ])
+  })
+
+  it('keeps every path where no headline is drawn above the diff', () => {
+    const view = { card: 'diff' as const, title: 'Edit f.ts', diffs: [{ path: 'f.ts', oldText: 'a', newText: 'b' }] }
+    expect(toolCallText('{}', view, 'edit').lines).toEqual(['- a', '+ b'])
+    expect(toolCallText('{}', view, 'edit', 'standalone').lines).toEqual(['f.ts', '- a', '+ b'])
   })
 
   it('names the subagent tools by the browser\'s rule', () => {

@@ -170,7 +170,7 @@ describe('blocks', () => {
   it('draws reasoning, text, and the interrupted marker as they arrive', () => {
     const trimmed = (lines: string[]): string[] => lines.map(line => line.trimEnd())
     const block = new AssistantBlock(theme, 1)
-    expect(block.render(40)).toEqual([''])
+    expect(block.render(40)).toEqual([])
     block.appendReasoning('thinking ')
     block.appendReasoning('hard\n')
     expect(trimmed(block.render(40))).toEqual(['', '✻ Thinking', '  thinking hard', ''])
@@ -194,6 +194,49 @@ describe('blocks', () => {
     failed.setResult(['boom'], true)
     expect(failed.render(40)).toEqual(['', '✗ bash · failed', '  │ boom'])
     failed.invalidate()
+  })
+
+  it('marks the header of a folded summary or subagent card while its empty result section is held', () => {
+    const read = new ToolBlock(theme, 'read', { title: 'a.ts', lines: [] }, 1)
+    read.setResult(['   1│ a'], false, undefined, undefined, { summary: ' · 1 line' })
+    const child = new ToolBlock(theme, 'subagent', { title: '', lines: [] }, 1)
+    child.setSubagent({ description: 'Rank', meta: [] })
+    child.setResult(['answer'], false)
+    for (const block of [read, child]) {
+      block.setHighlight(block.parts().length - 1)
+      expect(block.render(60)[1]?.startsWith('┃ ◆')).toBe(true)
+    }
+  })
+
+  it('offers no fold row on a summary card whose result has no line', () => {
+    const empty = new ToolBlock(theme, 'search', { title: 'TODO', lines: [] }, 1)
+    empty.setResult([], false, undefined, undefined, { summary: ' · 0 matches' })
+    expect(empty.render(60)).toEqual(['', '◆ search TODO · 0 matches'])
+    expect(empty.foldLine()).toBeUndefined()
+  })
+
+  it('draws shell JSON short enough to keep whole as a tree, with no fold row', () => {
+    const tree = jsonTreeText('{"a":1}')
+    if (tree === undefined) throw new Error('expected JSON tree')
+    const shell = new ToolBlock({ ...theme, toolPreviewLines: 8 }, 'bash', { title: '', lines: ['$ cat a.json'] }, 1)
+    shell.setResult(tree.lines, false, undefined, undefined, { json: tree.json, shellOutput: true })
+    expect(shell.render(60)).toEqual(['', '◆ bash', '  │ $ cat a.json', '  │ ╰─ a: 1'])
+    expect(shell.foldLine()).toBeUndefined()
+  })
+
+  it('tags a settled subagent row with its outcome label when it neither finished nor failed', () => {
+    const block = new ToolBlock(theme, 'subagent', { title: '', lines: [] }, 1)
+    block.setSubagent({ description: 'Rank', meta: [] })
+    block.setResult(['exit 2'], false, undefined, undefined, {}, { kind: 'exit', code: 2 })
+    expect(block.render(40)[1]?.endsWith('[exit 2]')).toBe(true)
+  })
+
+  it('draws nothing for a committed message with no text, reasoning, or interrupt mark', () => {
+    const block = new AssistantBlock(theme, 1)
+    block.commit('', '', false)
+    expect(block.render(40)).toEqual([])
+    block.commit('', '', true)
+    expect(block.render(40).map(line => line.trimEnd())).toEqual(['', '[interrupted]'])
   })
 
   it('collapses read and search cards to one summary line, keeps shell tail, and stacks consecutive cards', () => {
@@ -230,6 +273,10 @@ describe('blocks', () => {
       '  │ ',
       '  │ ',
     ])
+    // A tail that reads the same leaves the card as measured.
+    const drawn = shell.render(60)
+    shell.setLiveShellTail(['line 1'])
+    expect(shell.render(60)).toBe(drawn)
     shell.setLiveShellTail(['line 1', 'line 2', 'line 3', 'line 4'])
     expect(shell.render(60)).toEqual([
       '',
@@ -573,9 +620,29 @@ describe('navigable sections', () => {
     expect(block.parts()).toEqual([{ kind: 'user', rows: ['read the spec', 'then fix it'] }])
   })
 
+  it('gives a settled message with only white space no row and no section', () => {
+    const block = new AssistantBlock(theme, 2)
+    block.appendText('\n\n')
+    block.commit('\n\n', '', false)
+    expect(block.blank()).toBe(true)
+    expect(block.render(40)).toEqual([])
+    expect(block.parts()).toEqual([])
+    block.commit('', '  \n', false)
+    expect(block.render(40)).toEqual([])
+    expect(block.parts()).toEqual([])
+  })
+
+  it('draws the reasoning of a step alone when its reply is only white space', () => {
+    const block = new AssistantBlock(theme, 2)
+    block.commit('\n\n', 'weighing it up', false)
+    expect(block.parts()).toEqual([{ kind: 'reasoning', rows: ['weighing it up'] }])
+    expect(block.render(40).at(-1)).toBe('')
+    expect(block.render(40).filter(line => line === '')).toHaveLength(2)
+  })
+
   it('reports a message as its reasoning and its Markdown source, reasoning only once it has some', () => {
     const block = new AssistantBlock(theme, 2)
-    expect(block.parts()).toEqual([{ kind: 'reply', rows: [''] }])
+    expect(block.parts()).toEqual([])
     block.appendReasoning('weighing it\nup')
     expect(block.parts()).toEqual([{ kind: 'reasoning', rows: ['weighing it', 'up'] }])
     block.appendText('# done')

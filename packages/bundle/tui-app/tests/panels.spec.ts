@@ -11,7 +11,7 @@ import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { FADE_TICK_MS } from '../src/fade.ts'
 import { ENTRY_HINTS, HINTS, widestHint } from '../src/keys.ts'
 import { LANDING_TICKS, SEGMENT_TICKS } from '../src/motion.ts'
-import { BENCH_SPINNER_MS, KEY, bench, spinning, type Bench } from './bench.ts'
+import { BENCH_SPINNER_MS, KEY, bench, mountBenchTools, spinning, type Bench } from './bench.ts'
 import { observedCut } from './observation-stub.ts'
 
 function typeLine(terminal: { type(data: string): void }, text: string): void {
@@ -902,6 +902,33 @@ describe('the status bar ends and the region cycle', () => {
 })
 
 describe('approval detail', () => {
+  it('names the file an edit approval is about', async () => {
+    const test = await bench({
+      before: async (ctx) => {
+        await mountBenchTools(ctx)
+        ctx.tools.register({
+          name: 'edit',
+          description: 'edit',
+          parameters: { type: 'object', properties: {} },
+          output: { schema: { type: 'string' }, render: (_args: unknown, value: unknown) => [{ type: 'text', text: String(value) }] },
+          execute: () => Promise.resolve('unused'),
+          presentCall: () => ({ card: 'diff', title: 'Edit src/secrets.ts', diffs: [{ path: 'src/secrets.ts', oldText: 'a', newText: 'b' }] }),
+        })
+      },
+    })
+    test.appendToolCall('call-edit', 'edit', {})
+    await test.settle()
+    test.terminal.output = ''
+    void test.ctx.waterfall(
+      'approval/request',
+      { agent: test.agent, toolName: 'edit', callId: 'call-edit' as ToolCallId },
+      () => Promise.resolve<ApprovalOutcome>('unavailable'),
+    )
+    await test.settle()
+    const screen = await test.screen()
+    expect(screen.slice(screen.indexOf('Allow edit?'))).toContain('src/secrets.ts')
+  })
+
   it('shows the logged tool call above the options when the request names it', async () => {
     const test = await bench()
     test.appendToolCall('call-9', 'bash', { command: 'rm -rf build' })

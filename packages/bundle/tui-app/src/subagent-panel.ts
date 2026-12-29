@@ -236,7 +236,7 @@ export function renderSubagentPanel(view: SubagentPanelView, render: SubagentPan
     const isSelected = index === selected
     const indent = DEPTH_INDENT.repeat(Math.max(0, row.depth - 1))
     const marker = stateMarker(palette, row.state)
-    const rawBody = row.text.startsWith(indent) ? row.text.slice(indent.length) : row.text
+    const rawBody = row.text.slice(indent.length)
     const bodyRoom = Math.max(1, render.width - visibleWidth(SELECTION_PREFIX) - indent.length - 2)
     const body = truncateToWidth(rawBody, bodyRoom, '…')
     const painted = isSelected ? palette.bold(palette.accent(body)) : palette.dim(body)

@@ -509,16 +509,22 @@ function fitMiddleSegments(candidates: readonly FooterSegment[], room: number): 
 function unfocusedLine(segments: readonly FooterSegment[], palette: Palette, width: number, queue: boolean): string {
   const [anchor, ...rest] = segments
   const model = anchorLabel(anchor)
-  const hint = entryHint(width, queue)
-  const reserved = hint === '' ? 0 : visibleWidth(hint) + HINT_GAP
   const candidates = rest.filter(segment => segment.unfocused !== false)
-  const { kept, dropped } = fitMiddleSegments(candidates, width - visibleWidth(model) - reserved)
-  const middle = kept.map(segment => paintUnfocusedSegment(segment, palette))
-  if (dropped > 0) middle.push(palette.dim(`+${String(dropped)} more`))
-  const left = [model === '' ? '' : palette.model(model), ...middle]
-    .filter(token => token !== '').join(palette.dim(SEPARATOR))
-  if (hint === '') return fitLine(left, width)
-  const padding = ' '.repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(hint)))
+  const leftBeside = (hint: string): string => {
+    const reserved = hint === '' ? 0 : visibleWidth(hint) + HINT_GAP
+    const { kept, dropped } = fitMiddleSegments(candidates, width - visibleWidth(model) - reserved)
+    const middle = kept.map(segment => paintUnfocusedSegment(segment, palette))
+    if (dropped > 0) middle.push(palette.dim(`+${String(dropped)} more`))
+    return [model === '' ? '' : palette.model(model), ...middle]
+      .filter(token => token !== '').join(palette.dim(SEPARATOR))
+  }
+  // The entry keys shorten, then leave, before they would be cut: the model and a running turn are never dropped.
+  const preferred = entryHint(width, queue)
+  const hint = (preferred === '' ? [] : [preferred, ...entryHints({ queue }).slice(-1)])
+    .find(form => visibleWidth(leftBeside(form)) + HINT_GAP + visibleWidth(form) <= width)
+  if (hint === undefined) return fitLine(leftBeside(''), width)
+  const left = leftBeside(hint)
+  const padding = ' '.repeat(width - visibleWidth(left) - visibleWidth(hint))
   return fitLine(`${left}${padding}${paintKeys(palette, hint, palette.link)}`, width)
 }
 

@@ -1262,6 +1262,35 @@ describe('TuiApp', () => {
     expect(keys.terminal.text()).not.toContain('/theme')
   })
 
+  it('stacks consecutive tool cards across steps that carry no text, as they stream and once replayed', async () => {
+    const test = await bench()
+    test.appendPrompt('check twice')
+    for (const id of ['step-one', 'step-two']) {
+      // As a live step lands: the card opens from its argument stream, then the message with no text commits.
+      test.stream.start()
+      test.stream.chunk({ type: 'tool-call-delta', index: 0, id: id as never, name: 'bash', argumentsDelta: JSON.stringify({ command: id }) })
+      await test.settle()
+      test.session.append('assistant/message', {
+        stream: [],
+        turn: 1,
+        step: 1,
+        message: createAssistantMessage({ content: [], source: { provider: 'test-provider', model: 'test-model' } }),
+      }, { surfaceOp: 'append' })
+      test.stream.end({ kind: 'committed', eventType: 'assistant/message', seq: test.session.seq as never })
+      test.appendToolCall(id, 'bash', { command: id })
+      test.appendToolResult(id, [{ type: 'text', text: `ran ${id}` }])
+      await test.settle()
+    }
+    const replayed = await bench({ history: test.session.ownEvents() })
+    await replayed.settle()
+    for (const shown of [test, replayed]) {
+      const lines = (await shown.screen()).split('\n').map(line => line.trimEnd())
+      const [first, second] = lines.flatMap((line, index) => line.includes('◆ bash') ? [index] : [])
+      expect(lines[first! - 1]).toBe('')
+      expect(lines[second! - 1]).not.toBe('')
+    }
+  })
+
   it('lists one /help row per focus state, in the words that state draws', async () => {
     const test = await bench()
     typeLine(test.terminal, '/help')
@@ -2519,11 +2548,10 @@ describe('working indicators', () => {
           parameters: { type: 'object', properties: { command: { type: 'string' }, description: { type: 'string' } } },
           output: { schema: { type: 'string' }, render: (_args: unknown, value: unknown) => [{ type: 'text', text: String(value) }] },
           execute: () => Promise.resolve('ok'),
-          presentCall: args => ({
-            card: 'terminal',
-            title: (args as { command: string }).command,
-            description: (args as { description?: string }).description,
-          }),
+          presentCall: (args) => {
+            const { command, description } = args as { command: string; description: string }
+            return { card: 'terminal', title: command, description }
+          },
         })
       },
     })
@@ -2561,6 +2589,29 @@ describe('working indicators', () => {
       test.app.stop()
       await test.ctx.fiber.dispose()
     }
+  })
+
+  it('keeps timing a tool whose description is shown as written', async () => {
+    const test = await bench({
+      running: true,
+      reducedMotion: true,
+      before: async (ctx) => {
+        await mountBenchTools(ctx)
+        ctx.tools.register({
+          name: 'bash',
+          description: 'shell',
+          parameters: { type: 'object', properties: {} },
+          output: { schema: { type: 'string' }, render: (_args: unknown, value: unknown) => [{ type: 'text', text: String(value) }] },
+          execute: () => Promise.resolve('ok'),
+          presentCall: () => ({ card: 'terminal', title: 'ls', description: 'List files' }),
+        })
+      },
+    })
+    test.appendToolCall('c-list', 'bash', {})
+    test.tick(2000)
+    await test.settle()
+    expect(await test.screen()).toContain('List files · 2s')
+    expect(await test.screen()).not.toContain('Running List files')
   })
 
   it('shows elapsed time only on a running shell card when no job registry is mounted', async () => {
