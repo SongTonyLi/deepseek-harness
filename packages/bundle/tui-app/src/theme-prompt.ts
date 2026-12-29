@@ -6,7 +6,7 @@
  * @module @deepseek-ai/dsh-tui-app/theme-prompt
  */
 
-import { matchesKey, SelectList, type SelectItem } from '@earendil-works/pi-tui'
+import { matchesKey, SelectList, wrapTextWithAnsi, type SelectItem } from '@earendil-works/pi-tui'
 import { paintKeys } from './key-chips.ts'
 import { typedText } from './keys.ts'
 import type { ModalPrompt } from './prompts.ts'
@@ -238,7 +238,8 @@ export class ThemePrompt implements ModalPrompt<ThemeSelection | undefined> {
       : step.kind === 'roles' ? 'Theme colors' : 'Theme'
     const heading = `${palette.accent('?')} ${palette.bold(title)}`
     const hint = paintKeys(palette, HINTS[step.kind], palette.dim, 'prose')
-    const chrome = ['', heading, `  ${hint}`]
+    // Wrapped here, not by the modal slot, so the row budget below counts every line.
+    const chrome = ['', heading, ...wrapTextWithAnsi(hint, Math.max(1, width - 2)).map(line => `  ${line}`)]
     if (step.kind !== 'hex') {
       const count = (step.kind === 'presets' ? THEME_PRESETS.length : THEME_ROLES.length) + 1
       const budget = this.availableRows(width) - chrome.length

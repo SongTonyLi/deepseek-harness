@@ -110,8 +110,14 @@ describe('GuardedMainScreen', () => {
   it('draws a terminal too narrow for the margins without them', () => {
     const { screen, child } = screenWith(40, () => false)
     child.lines = ['drawn']
-    expect(screen.render(6)).toEqual(['drawn'])
-    expect(child.widths).toEqual([6])
+    expect(screen.render(8)).toEqual(['drawn'])
+    expect(child.widths).toEqual([8])
+  })
+
+  it('shows only a resize marker below eight columns without laying out the tree', () => {
+    const { screen, child } = screenWith(40, () => false)
+    for (let width = 1; width < 8; width++) expect(screen.render(width)).toEqual(['↔'])
+    expect(child.renders).toBe(0)
   })
 
   it('builds the frame again and writes the second one when the guard changed a line', () => {

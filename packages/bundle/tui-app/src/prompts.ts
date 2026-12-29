@@ -5,7 +5,7 @@
  * @module @deepseek-ai/dsh-tui-app/prompts
  */
 
-import { Input, Markdown, SelectList, Text, fuzzyFilter, matchesKey, wrapTextWithAnsi, type Component, type SelectItem, type SelectListLayoutOptions, type TUI } from '@earendil-works/pi-tui'
+import { Container, Input, Markdown, SelectList, Text, fuzzyFilter, matchesKey, visibleWidth, wrapTextWithAnsi, type Component, type SelectItem, type SelectListLayoutOptions, type TUI } from '@earendil-works/pi-tui'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { planReviewOptions } from '@deepseek-ai/dsh-user-questions/plan-review'
 import type { AskUserQuestionAnswerItem, AskUserQuestionItem, AskUserQuestionOption } from '@deepseek-ai/dsh-user-questions'
@@ -559,6 +559,16 @@ export class QuestionPrompt implements ModalPrompt<QuestionResult> {
       if (this.question.multiSelect === true) lines.push(paintKeys(this.palette, 'Space toggles · Enter on Done confirms · Esc cancels'))
     }
     return lines
+  }
+}
+
+/**
+ * The container prompts mount in. The renderer ends the app on a line wider
+ * than the terminal, so a prompt line that does not fit is wrapped here.
+ */
+export class ModalSlot extends Container {
+  override render(width: number): string[] {
+    return super.render(width).flatMap(line => visibleWidth(line) <= width ? [line] : wrapTextWithAnsi(line, width))
   }
 }
 

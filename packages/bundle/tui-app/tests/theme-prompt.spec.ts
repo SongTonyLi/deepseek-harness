@@ -1,5 +1,6 @@
 /** The `/theme` picker: preset preview, color entry, cancellation, and the selection it settles with. */
 
+import { visibleWidth } from '@earendil-works/pi-tui'
 import { describe, expect, it } from 'vitest'
 import { createPalette, type PaletteDepth } from '../src/style.ts'
 import { DEFAULT_THEME, THEME_PRESETS, type ThemeSelection } from '../src/theme.ts'
@@ -224,5 +225,14 @@ describe('the theme picker', () => {
     rows = 10
     expect(prompt.render(80).length).toBeLessThan(tall)
     expect(highlighted()).toBe(before)
+  })
+
+  it('counts the rows its key line wraps to, so a narrow short terminal keeps the whole list', () => {
+    const palette = createPalette(true, false, 'truecolor', DEFAULT_THEME)
+    const prompt = new ThemePrompt(palette, DEFAULT_THEME, () => {}, () => 9)
+    const lines = prompt.render(40)
+    expect(lines.length).toBeLessThanOrEqual(9)
+    expect(lines.every(line => visibleWidth(line) <= 40)).toBe(true)
+    expect(lines.join(' ')).toContain('cancels')
   })
 })

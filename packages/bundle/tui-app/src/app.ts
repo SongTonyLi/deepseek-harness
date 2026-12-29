@@ -205,7 +205,7 @@ import {
   type FooterSegment,
   type FooterSegmentId,
 } from './footer.ts'
-import { ApprovalPrompt, DetailPrompt, ModalQueue, PickPrompt, QuestionPrompt, type ModalPrompt, type PickItem } from './prompts.ts'
+import { ApprovalPrompt, DetailPrompt, ModalQueue, ModalSlot, PickPrompt, QuestionPrompt, type ModalPrompt, type PickItem } from './prompts.ts'
 import { THEME_PRESETS, themePresetLabel, type ThemeSelection } from './theme.ts'
 import { PluginPrompt } from './plugin-prompt.ts'
 import { ThemePrompt } from './theme-prompt.ts'
@@ -225,7 +225,7 @@ import { keyAt, paintKeys } from './key-chips.ts'
 import { PointerTerminal, type Cell } from './pointer.ts'
 import { ReaderPane, type ReaderExit } from './reader-screen.ts'
 import { SyntaxHighlighter, resolveColorDepth } from './highlight.ts'
-import { GuardedMainScreen, pageContentWidth, repaintFloor } from './screen.ts'
+import { GuardedMainScreen, RESIZE_MARK, pageContentWidth, repaintFloor } from './screen.ts'
 import { describeSession, listSessionChoices, type SessionChoice } from './sessions.ts'
 import { readStatusFacts, retryMessage, retryNotice, statusReport } from './status.ts'
 import {
@@ -814,7 +814,7 @@ export class TuiApp {
   private readonly chat = new Container()
   private readonly statusSlot = new Container()
   private readonly loader: Loader
-  private readonly modalSlot = new Container()
+  private readonly modalSlot = new ModalSlot()
   /** Draws the focused transcript section, and nothing at all while the keyboard is elsewhere. */
   private readonly inspector: InspectorPane
   private readonly editor: BarCursorEditor
@@ -2004,7 +2004,7 @@ export class TuiApp {
     const page = this.screenPage
     if (page === undefined || !this.readerScreen.active) return
     const rows = Math.max(1, this.deps.terminal.rows)
-    this.readerScreen.paint(page.render(this.deps.terminal.columns, rows))
+    this.readerScreen.paint(this.tui.tooNarrow ? [RESIZE_MARK] : page.render(this.deps.terminal.columns, rows))
   }
 
   /**
@@ -3311,6 +3311,8 @@ export class TuiApp {
    */
   private onKey(data: string): { consume: true } | undefined {
     if (isKeyRelease(data)) return { consume: true }
+    // A hidden prompt must never accept a choice, even when it already has focus.
+    if (this.tui.tooNarrow && !matchesKey(data, 'ctrl+c')) return { consume: true }
     // An armed quit lasts exactly as long as its own line is on screen, and
     // the next key drops it wherever the keyboard is: only a second `Ctrl+C`
     // reads it, and any other key takes the line down with it.
@@ -3379,7 +3381,7 @@ export class TuiApp {
    * @param step - -1 for up, 1 for down.
    */
   private onScroll(step: -1 | 1): void {
-    if (this.screenPage !== undefined) return
+    if (this.tui.tooNarrow || this.screenPage !== undefined) return
     if (this.modals.isActive() || this.queuedModals > 0) return
     if (this.reader === undefined) this.openReader()
     if (!this.readerScreen.active) return
@@ -3400,6 +3402,7 @@ export class TuiApp {
    * @param cell - the clicked cell.
    */
   private onClick(pointer: PointerTerminal, cell: Cell): void {
+    if (this.tui.tooNarrow) return
     if (this.readerScreen.active) {
       const key = this.readerScreen.keyAt(cell.row, cell.column)
       if (key !== undefined) pointer.press(key)
@@ -3631,7 +3634,8 @@ export class TuiApp {
       age: () => clock.age(),
       style: () => this.fadeStyle,
     })
-    this.toast = { handle: this.tui.showOverlay(pane, toastOverlay(text, () => toastDrawable(this.viewportFloor))), clock }
+    const visible = (): boolean => !this.tui.tooNarrow && toastDrawable(this.viewportFloor)
+    this.toast = { handle: this.tui.showOverlay(pane, toastOverlay(text, visible)), clock }
     this.motions.add(clock)
     this.updateFadeTicker()
     return clock.lifetimeMs()
@@ -3757,7 +3761,7 @@ export class TuiApp {
   private paintReader(): void {
     const open = this.reader
     if (open === undefined || !this.readerScreen.active) return
-    this.readerScreen.paint(open.pane.render(Math.max(1, this.deps.terminal.columns)))
+    this.readerScreen.paint(this.tui.tooNarrow ? [RESIZE_MARK] : open.pane.render(this.deps.terminal.columns))
   }
 
   /**

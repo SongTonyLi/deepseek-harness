@@ -196,6 +196,11 @@ describe('TUI recorded-session replay', () => {
       const run = await runTuiScript(cwd, ['--patch', join(defaultAutoRoot, 'cordis.snapshot.yml')], [
         { marker: 'cli-mock/cli-mock', keys: '\u001b[1;2B' },
         { marker: 'permission auto', keys: '\u001b' },
+        { marker: 'Shift+↑ read · Shift+↓ status', keys: '/permission\r' },
+        { marker: 'Permission preset', keys: 'z'.repeat(140) },
+        { marker: 'no row matches', keys: '\u001b' },
+        { marker: 'type to filter', keys: '' },
+        { marker: 'Shift+↑ read · Shift+↓ status', keys: '\u001b' },
         { marker: 'Shift+↑ read · Shift+↓ status', keys: `${task}\r` },
         { marker: 'CLI tool round trip complete: CLI_TOOL_ROUND_TRIP', keys: '' },
       ], cliPatch, {
@@ -204,6 +209,7 @@ describe('TUI recorded-session replay', () => {
       })
       expect(run.exitCode, `${run.stderr}\n${run.stdout}`).toBe(0)
       expect(run.stdout).toContain('permission auto')
+      expect(run.stdout).toContain('no row matches')
       expect(run.stdout).toContain(`❯ ${task}`)
       expect(run.stdout).toContain('CLI tool round trip complete: CLI_TOOL_ROUND_TRIP')
       expect(await readFile(join(cwd, '.auto-review-requests'), 'utf8')).toBe('reviewed\n')
