@@ -53,7 +53,7 @@ describe('activityBoardView', () => {
     const view = activityBoardView({ todos: mixed })
     expect(view.todos.map(row => row.text)).toEqual([
       '✓ read the spec',
-      '▸ write the data layer',
+      '● write the data layer',
       '○ wire the picker',
     ])
     expect(view.todos.map(row => row.status)).toEqual(['completed', 'in_progress', 'pending'])
@@ -140,9 +140,9 @@ describe('renderActivityBoard', () => {
     const shown = renderActivityBoard(activityBoardView({ todos: mixed }), { palette: color, width: WIDTH })
     expect(shown).toContain('\u001b[38;5;149m✓\u001b[39m ')
     expect(shown).toContain('\u001b[9mread the spec\u001b[29m')
-    expect(shown).toContain('\u001b[38;5;179m▸\u001b[39m write the data layer')
-    expect(shown).toContain('\u001b[38;5;111m○\u001b[39m wire the picker')
-    expect(shown.indexOf('✓')).toBeLessThan(shown.indexOf('▸'))
+    expect(shown).toContain('\u001b[38;5;179m●\u001b[39m write the data layer')
+    expect(shown).toContain('\u001b[2m○\u001b[22m wire the picker')
+    expect(shown.indexOf('✓')).toBeLessThan(shown.indexOf('●'))
   })
 
   it('draws each in-progress todo on its own spinner frame and names the rows that spin', () => {
@@ -150,7 +150,7 @@ describe('renderActivityBoard', () => {
     expect(spinningTodos(view)).toEqual(['write the data layer'])
     const shown = renderActivityBoard(view, { palette: color, width: WIDTH, spinners: new Map([['write the data layer', '✦']]) })
     expect(shown).toContain('\u001b[38;5;179m✦\u001b[39m write the data layer')
-    expect(shown).toContain('\u001b[38;5;111m○\u001b[39m wire the picker')
+    expect(shown).toContain('\u001b[2m○\u001b[22m wire the picker')
     expect(spinningTodos(activityBoardView({ todos: [{ content: 'wire the picker', status: 'pending' }] }))).toEqual([])
 
     const parallel = activityBoardView({
@@ -166,7 +166,7 @@ describe('renderActivityBoard', () => {
     expect(renderActivityBoard(parallel, { palette, width: WIDTH, spinners: frames }).split('\n')).toEqual([
       '✧ build the client',
       '✶ build the server',
-      '▸ ship both',
+      '● ship both',
       '○ wire the picker',
     ])
   })
@@ -216,7 +216,7 @@ describe('renderActivityBoard', () => {
       ],
     }), { palette, width: WIDTH })
     expect(settled.split('\n')).toEqual(['✓ finished › done', '✗ failed › turn failed: E_TEST: boom'])
-    expect(renderActivityBoard(activityBoardView({ todos: [], subagents: [child('idle')] }), { palette, width: WIDTH })).toBe('▸ idle')
+    expect(renderActivityBoard(activityBoardView({ todos: [], subagents: [child('idle')] }), { palette, width: WIDTH })).toBe('● idle')
   })
 
   it('cuts a descendant row to one terminal line, giving the note the room the label leaves', () => {
@@ -229,11 +229,11 @@ describe('renderActivityBoard', () => {
       expect(rest).toEqual([])
       expect(visibleWidth(row ?? '')).toBeLessThanOrEqual(width)
     }
-    expect(lines(80)[0]).toBe('▸ Resolve narrative documentatio… › Reconciling the README sections against the…')
-    expect(lines(24)[0]).toBe('▸ Resolve nar… › Reconc…')
-    expect(lines(16)[0]).toBe('▸ Resolve narra…')
+    expect(lines(80)[0]).toBe('● Resolve narrative documentatio… › Reconciling the README sections against the…')
+    expect(lines(24)[0]).toBe('● Resolve nar… › Reconc…')
+    expect(lines(16)[0]).toBe('● Resolve narra…')
     expect(plain(renderActivityBoard(activityBoardView({ todos: [], subagents: [child('kid', { label: 'short', note })] }), { palette, width: 40 })))
-      .toBe('▸ short › Reconciling the README sectio…')
+      .toBe('● short › Reconciling the README sectio…')
   })
 
   it('colors the glyph by state and the stop word as an error', () => {
@@ -245,7 +245,7 @@ describe('renderActivityBoard', () => {
         child('bad', { state: 'stopped', note: 'aborted' }),
       ],
     }), { palette: color, width: WIDTH })
-    expect(shown).toContain('\u001b[38;5;179m▸\u001b[39m run')
+    expect(shown).toContain('\u001b[38;5;179m●\u001b[39m run')
     expect(shown).toContain('\u001b[38;5;149m✓\u001b[39m ')
     expect(shown).toContain('\u001b[38;5;210m✗\u001b[39m ')
     expect(shown).toContain('\u001b[38;5;210maborted\u001b[39m')

@@ -11,6 +11,7 @@ import type { CredentialMasker } from '@deepseek-ai/dsh-util-credential-mask'
 import { BODY_MARGIN, bodyLine, bottomRule, fitLegend, topRule, type FrameTone } from './frame.ts'
 import { paintKeys } from './key-chips.ts'
 import { HINTS, QUEUE_ENTRY_HINT } from './keys.ts'
+import { SELECTION_PREFIX, STATE_GLYPH, selectedPrefix } from './markers.ts'
 import type { Palette } from './style.ts'
 import { contentText } from './transcript.ts'
 
@@ -47,13 +48,13 @@ function firstLine(content: string): string {
 }
 
 /** Pending-row marker; the same glyph the todo list uses for an unstarted item. */
-const FOLLOW_UP_GLYPH = '○'
+const FOLLOW_UP_GLYPH = STATE_GLYPH.pending
 
-/** Columns the glyph and its trailing space occupy on the first wrapped line. */
-const FOLLOW_UP_PREFIX = `${FOLLOW_UP_GLYPH} `
+/** Columns reserved by the selection gutter plus the pending glyph and its space. */
+const FOLLOW_UP_LEAD_WIDTH = visibleWidth(SELECTION_PREFIX) + visibleWidth(`${FOLLOW_UP_GLYPH} `)
 
 /** Indent that lines up wrapped follow-up text under the first line's content. */
-const FOLLOW_UP_INDENT = '  '
+const FOLLOW_UP_INDENT = ' '.repeat(FOLLOW_UP_LEAD_WIDTH)
 
 /**
  * Build the panel rows in claim order: next-step input before ordinary turns.
@@ -76,17 +77,18 @@ export function queuePanelRows(nextStep: readonly UserMessage[], nextTurn: reado
 }
 
 /**
- * One follow-up's text wrapped under the pending glyph, hanging the
- * continuation so it lines up with the first line's content.
+ * One follow-up's text wrapped under the selection gutter and pending glyph,
+ * hanging continuations so they line up with the first line's content.
  * @param text - the row's first content line.
  * @param room - columns inside the frame.
- * @param glyph - the pending marker, already styled.
+ * @param lead - the reserved selection gutter and styled pending marker.
+ * @param paint - styles the row text for the selected state.
  * @returns one or more body contents, never wider than `room`.
  */
-function followUpLines(text: string, room: number, glyph: string): string[] {
-  const inner = Math.max(1, room - visibleWidth(FOLLOW_UP_PREFIX))
+function followUpLines(text: string, room: number, lead: string, paint: (text: string) => string): string[] {
+  const inner = Math.max(1, room - FOLLOW_UP_LEAD_WIDTH)
   return wrapTextWithAnsi(text, inner).map((line, index) => (
-    index === 0 ? `${glyph} ${line}` : `${FOLLOW_UP_INDENT}${line}`
+    index === 0 ? `${lead}${paint(line)}` : `${FOLLOW_UP_INDENT}${paint(line)}`
   ))
 }
 
@@ -108,8 +110,10 @@ export function renderQueuePanel(rows: readonly QueuePanelRow[], render: QueuePa
   const lines = [heading, topRule({ width, palette, tone })]
   const room = Math.max(1, width - BODY_MARGIN)
   for (const [index, row] of rows.entries()) {
-    const glyph = selected === index ? palette.accent(FOLLOW_UP_GLYPH) : FOLLOW_UP_GLYPH
-    for (const content of followUpLines(masker.mask(row.text), room, glyph)) {
+    const isSelected = selected === index
+    const lead = `${selectedPrefix(isSelected, palette)}${palette.dim(FOLLOW_UP_GLYPH)} `
+    const paint = isSelected ? (text: string) => palette.bold(palette.accent(text)) : (text: string) => text
+    for (const content of followUpLines(masker.mask(row.text), room, lead, paint)) {
       lines.push(bodyLine(content, width, palette, tone))
     }
   }

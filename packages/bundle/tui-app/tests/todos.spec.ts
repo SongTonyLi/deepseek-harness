@@ -5,7 +5,7 @@ import { TODO_GLYPH, paintTodoContent } from '../src/todos.ts'
 
 describe('TODO_GLYPH', () => {
   it('marks each status with the glyph every todo row leads with', () => {
-    expect(TODO_GLYPH).toEqual({ completed: '✓', in_progress: '▸', pending: '○' })
+    expect(TODO_GLYPH).toEqual({ completed: '✓', in_progress: '●', pending: '○' })
   })
 })
 

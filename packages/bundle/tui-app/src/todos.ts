@@ -7,6 +7,7 @@
 
 // Named type import: also carries the `todos` projection-key declaration merge.
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client'
+import { STATE_GLYPH } from './markers.ts'
 
 /**
  * Glyph per todo status: the marker a todo row leads with. This module is the
@@ -14,9 +15,9 @@ import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client'
  * a todo row imports them from here rather than keeping its own table.
  */
 export const TODO_GLYPH: Record<TodoItem['status'], string> = {
-  completed: '✓',
-  in_progress: '▸',
-  pending: '○',
+  completed: STATE_GLYPH.done,
+  in_progress: STATE_GLYPH.running,
+  pending: STATE_GLYPH.pending,
 }
 
 /** Paint applied to completed todo content; omitted leaves the text unmarked. */

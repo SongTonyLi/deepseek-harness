@@ -1,5 +1,6 @@
 /** Follow-up panel rows and framed listing. */
 
+import { visibleWidth } from '@earendil-works/pi-tui'
 import { describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { createCredentialMasker } from '@deepseek-ai/dsh-util-credential-mask'
@@ -24,25 +25,34 @@ describe('follow-up panel', () => {
     const shown = renderQueuePanel(rows, { palette: createPalette(false), width: 60, masker })
     expect(shown).toContain('follow-ups')
     expect(shown).not.toContain('QUEUE')
-    expect(shown).toContain('○ steer now')
-    expect(shown).toContain('○ later')
+    expect(shown).toContain('  ○ steer now')
+    expect(shown).toContain('  ○ later')
     expect(shown).not.toContain('next step ·')
     expect(shown).not.toContain('next turn ·')
     expect(shown).toContain('↑ edit · Shift+↑ select')
     expect(shown).not.toContain('shift+↓ select')
-    expect(shown.indexOf('○ steer now')).toBeLessThan(shown.indexOf('○ later'))
+    expect(shown.indexOf('  ○ steer now')).toBeLessThan(shown.indexOf('  ○ later'))
   })
 
-  it('marks the selected row and names select, steer, edit, inject, and the way back', () => {
-    const shown = renderQueuePanel(queuePanelRows([], [message('revise this')]), {
-      palette: createPalette(false),
-      width: 72,
-      masker,
-      selected: 0,
-    })
-    expect(shown).toContain('○ revise this')
-    expect(shown).toContain('↑↓ select · Enter steer · E edit · I inject · Esc input')
-    expect(shown).not.toContain('S steer · I inject · E edit')
+  it('marks the selected row with ❯ in NO_COLOR without shifting labels and names its keys', () => {
+    const rows = queuePanelRows([message('first item')], [message('revise this')])
+    const zero = renderQueuePanel(rows, { palette: createPalette(false), width: 72, masker, selected: 0 })
+    const one = renderQueuePanel(rows, { palette: createPalette(false), width: 72, masker, selected: 1 })
+    expect(zero).toContain('❯ ○ first item')
+    expect(zero).toContain('  ○ revise this')
+    expect(one).toContain('  ○ first item')
+    expect(one).toContain('❯ ○ revise this')
+    const colOf = (screen: string, needle: string): number => {
+      const line = screen.split('\n').find(row => row.includes(needle)) ?? ''
+      return line.indexOf(needle)
+    }
+    expect(colOf(zero, 'first item')).toBe(colOf(one, 'first item'))
+    expect(colOf(zero, 'revise this')).toBe(colOf(one, 'revise this'))
+    expect(one).toContain('↑↓ select · Enter steer · E edit · I inject · Esc input')
+    expect(one).not.toContain('S steer · I inject · E edit')
+    const narrow = renderQueuePanel(rows, { palette: createPalette(false), width: 8, masker, selected: 0 })
+    // The heading string (`follow-ups`) is 10 columns; every framed body/rule row fits width 8.
+    expect(narrow.split('\n').slice(1).every(line => visibleWidth(line) <= 8)).toBe(true)
   })
 
   it('wraps a long follow-up under the pending glyph', () => {
@@ -53,8 +63,8 @@ describe('follow-up panel', () => {
       masker,
       selected: 0,
     })
-    expect(shown).toContain('○ also implement')
-    expect(shown).toMatch(/│ {3}\S/u)
+    expect(shown).toContain('❯ ○ also implement')
+    expect(shown).toMatch(/│ {5}\S/u)
     expect(shown).toContain('↑↓ · Enter steer · E edit · Esc input')
   })
 
@@ -62,7 +72,7 @@ describe('follow-up panel', () => {
     const key = 'sk-a1b2c3d4e5f6g7h8i9j0'
     const rows = queuePanelRows([], [message(`use ${key} now`)])
     const shown = renderQueuePanel(rows, { palette: createPalette(false), width: 60, masker })
-    expect(shown).toContain('○ use sk-a1b2c')
+    expect(shown).toContain('  ○ use sk-a1b2c')
     expect(shown).toContain('*')
     expect(shown).not.toContain(key)
     expect(rows[0]?.text).toBe(`use ${key} now`)

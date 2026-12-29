@@ -83,6 +83,9 @@ describe('subagentPanelView', () => {
       '  reviewer · continuable · resident · completed · 8s',
       'session-elsewhere · one-shot · resident · idle',
     ])
+    const stopped = view([child('session-stopped')], { 'session-stopped': { running: false, lastTurnCompleted: false, settledMs: 3000 } })
+    expect(stopped.rows[0]?.state).toBe('stopped')
+    expect(stopped.rows[0]?.text).toBe('session-stopped · one-shot · resident · stopped · 3s')
   })
 
   it('shows supplied root addresses beside duplicate descriptions', () => {
@@ -152,8 +155,30 @@ describe('renderSubagentPanel', () => {
     const [heading, first, second] = drawn.split('\n')
     expect(heading).toContain(`${chip('↑')}${chip('↓')}\u001b[2m children · \u001b[22m${chip('Enter')}\u001b[2m opens · \u001b[22m`)
     expect(heading).toContain(`${chip('Tab')}\u001b[2m regions · \u001b[22m${chip('Esc')}\u001b[2m input\u001b[22m`)
-    expect(first).toContain('\u001b[2msession-kid')
-    expect(second).toContain('\u001b[38;5;111msession-other')
+    expect(first).toContain('\u001b[2m○\u001b[22m \u001b[2msession-kid')
+    expect(second).toContain('\u001b[1m\u001b[38;5;111m❯\u001b[39m\u001b[22m \u001b[2m○\u001b[22m \u001b[1m\u001b[38;5;111msession-other')
+    // NO_COLOR keeps the selection gutter visible without shifting row text.
+    const plain = renderSubagentPanel(built, { palette, selected: 1, width: WIDE }).split('\n')
+    expect(plain[1]).toBe('  ○ session-kid · one-shot · resident · idle')
+    expect(plain[2]).toBe('❯ ○ session-other · one-shot · resident · idle')
+    expect(plain[1]?.indexOf('session-kid')).toBe(plain[2]?.indexOf('session-other'))
+    const states = view([
+      child('run'),
+      child('done'),
+      child('stop'),
+      child('wait'),
+      { kind: 'diagnostic', id: 'bad' as SessionId, reason: 'corrupt', parentId: 'session-root' as SessionId, depth: 1 } as SubagentDescendantListEntry,
+    ], {
+      run: { running: true },
+      done: { running: false, lastTurnCompleted: true },
+      stop: { running: false, lastTurnCompleted: false },
+    })
+    const drawnStates = renderSubagentPanel(states, { palette, selected: 0, width: WIDE }).split('\n').slice(1)
+    expect(drawnStates[0]).toMatch(/^❯ ● run/)
+    expect(drawnStates[1]).toMatch(/^  ✓ done/)
+    expect(drawnStates[2]).toMatch(/^  ✗ stop .*stopped/)
+    expect(drawnStates[3]).toMatch(/^  ○ wait/)
+    expect(drawnStates[4]).toMatch(/^  ⊘ bad/)
   })
 
   it('takes the legend step its width holds, so the heading never wraps into a second docked row', () => {
@@ -171,10 +196,8 @@ describe('renderSubagentPanel', () => {
     const styled = createPalette(true)
     const rows = (level: MotionLevel): string[] =>
       renderSubagentPanel(built, { palette: styled, selected: 1, level, width: WIDE }).split('\n')
-    expect(rows(2)[2]).toContain('\u001b[1m\u001b[38;5;111m')
-    expect(rows(1)[2]).toContain('\u001b[38;5;111m')
-    expect(rows(0)[2]).toBe(renderSubagentPanel(built, { palette: styled, selected: 1, width: WIDE }).split('\n')[2])
-    expect(rows(0)[2]).not.toContain('\u001b[1m')
+    expect(rows(2)[2]).toContain('\u001b[1m\u001b[38;5;111m❯')
+    expect(rows(0)[2]).toContain('\u001b[1m\u001b[38;5;111msession-other')
     // The lift never changes what the panel takes on the screen.
     expect(rows(2)).toHaveLength(rows(0).length)
   })

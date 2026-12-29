@@ -21,6 +21,7 @@
 import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { fitLegend } from './frame.ts'
 import { paintKeys } from './key-chips.ts'
+import { FOLD_GLYPH, SELECTION_PREFIX, STATE_GLYPH } from './markers.ts'
 import { Motion, pulse, type MotionLevel } from './motion.ts'
 import { PAGE_CLOSE_HINT, type ScreenPage, type ScreenPageAction } from './screen-page.ts'
 import type { Palette, Style } from './style.ts'
@@ -52,9 +53,9 @@ export const TODOS_PAGE_EMPTY = 'No todos or shared tasks yet — the list fills
  */
 export const WORK_GLYPH: Record<WorkState, string> = {
   delivered: TODO_GLYPH.completed,
-  in_progress: '◐',
-  stuck: '⊘',
-  deferred: '◌',
+  in_progress: STATE_GLYPH.running,
+  stuck: STATE_GLYPH.blocked,
+  deferred: STATE_GLYPH.deferred,
   pending: TODO_GLYPH.pending,
 }
 
@@ -125,13 +126,13 @@ const MIN_TITLE_COLUMNS = 12
 const INDENT_COLUMNS = 2
 
 /** The selection marker and its space; an unselected row draws spaces instead. */
-const SELECTED_MARK = '❯ '
+const SELECTED_MARK = SELECTION_PREFIX
 
 /** The fold marker of an open node with children. */
-const OPEN_MARK = '▾ '
+const OPEN_MARK = `${FOLD_GLYPH.open} `
 
 /** The fold marker of a folded node with children. */
-const FOLDED_MARK = '▸ '
+const FOLDED_MARK = `${FOLD_GLYPH.folded} `
 
 /** What a row draws in each of the two-column cells it leaves empty. */
 const BLANK_CELL = '  '
@@ -155,7 +156,7 @@ const STATE_WORD: Record<WorkState, string> = {
 const STATE_ROLE: Record<WorkState, 'success' | 'warning' | 'error' | 'dim'> = {
   delivered: 'success',
   in_progress: 'warning',
-  stuck: 'error',
+  stuck: 'warning',
   deferred: 'dim',
   pending: 'dim',
 }

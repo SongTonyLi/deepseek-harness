@@ -533,16 +533,16 @@ describe('the members', () => {
     })
     const rows = lines.slice(3, 8)
     expect(rows[0]).toMatch(/^ {2}● lead {4,}orchestrator {2,}running$/u)
-    expect(rows[1]).toMatch(/^▸ ● reviewer {2,}checks the diff for regressions {2}running$/u)
+    expect(rows[1]).toMatch(/^❯ ● reviewer {2,}checks the diff for regressions {2}running$/u)
     expect(rows[2]).toMatch(/^ {2}○ writer {4,}teammate {2,}inactive$/u)
     expect(rows[3]).toMatch(/^ {2}◌ prep {4,}teammate {2,}provisioning$/u)
     expect(rows[4]).toMatch(/^ {2}✗ broken {2,}teammate {2,}failed$/u)
   })
 
   it('selects the first member until a known member is chosen', () => {
-    expect(frame()[3]?.startsWith('▸')).toBe(true)
-    expect(frame({ selected: 'session-unknown' })[3]?.startsWith('▸')).toBe(true)
-    expect(frame({ selected: 'session-writer' })[5]?.startsWith('▸')).toBe(true)
+    expect(frame()[3]?.startsWith('❯')).toBe(true)
+    expect(frame({ selected: 'session-unknown' })[3]?.startsWith('❯')).toBe(true)
+    expect(frame({ selected: 'session-writer' })[5]?.startsWith('❯')).toBe(true)
   })
 
   it('shows the in-progress task a member owns, else its narration, else its status', () => {
@@ -586,7 +586,7 @@ describe('the members', () => {
     expect(top[0]).toContain('lead')
     const bottom = frame({ source: source({ members: many }), selected: 'm10' })
     const rows = bottom.slice(3, 11)
-    expect(rows.some(line => line.startsWith('▸') && line.includes('mate10'))).toBe(true)
+    expect(rows.some(line => line.startsWith('❯') && line.includes('mate10'))).toBe(true)
     expect(rows.at(-1)).toBe('  +5 more')
   })
 
@@ -618,7 +618,7 @@ describe('the tasks', () => {
     const at = lines.indexOf('Tasks')
     expect(lines.slice(at + 1, at + 4)).toEqual([
       '  #1 ✓ write tests          writer',
-      '  #2 ◐ review the lockfile  reviewer',
+      '  #2 ● review the lockfile  reviewer',
       '  #3 ○ ship it              unowned   blocked by #1, #2',
     ])
     expect(lines.join('\n')).not.toContain('removed')
@@ -740,7 +740,7 @@ describe('the frame size', () => {
     const beats = Array.from({ length: 10 }, (_, index) => beat('lead', 'writer', `m${String(index)}`))
     const lines = frame({ rows: 12, source: source({ tasks, beats }) })
     expect(lines).toHaveLength(12)
-    expect(lines.slice(2, 8).map(line => line.replace(/ {3,}/gu, '  '))).toEqual(['Members', '▸ ● lead  orchestrator  running', '  +2 more', 'Tasks', '  #1 ○ task 1  unowned', '  +5 more'])
+    expect(lines.slice(2, 8).map(line => line.replace(/ {3,}/gu, '  '))).toEqual(['Members', '❯ ● lead  orchestrator  running', '  +2 more', 'Tasks', '  #1 ○ task 1  unowned', '  +5 more'])
     expect(lines.slice(-3)).toEqual(['  lead → writer  message: m7', '  lead → writer  message: m8', '  lead → writer  message: m9'])
   })
 })
@@ -766,14 +766,14 @@ describe('the page', () => {
 
   it('moves the selection with the arrows and stops at the ends', () => {
     const { play } = page()
-    expect(play.render(100, 24)[3]?.startsWith('▸')).toBe(true)
+    expect(play.render(100, 24)[3]?.startsWith('❯')).toBe(true)
     play.handleInput(UP)
-    expect(play.render(100, 24)[3]?.startsWith('▸')).toBe(true)
+    expect(play.render(100, 24)[3]?.startsWith('❯')).toBe(true)
     play.handleInput(DOWN)
-    expect(play.render(100, 24)[4]?.startsWith('▸')).toBe(true)
+    expect(play.render(100, 24)[4]?.startsWith('❯')).toBe(true)
     play.handleInput(DOWN)
     play.handleInput(DOWN)
-    expect(play.render(100, 24)[5]?.startsWith('▸')).toBe(true)
+    expect(play.render(100, 24)[5]?.startsWith('❯')).toBe(true)
     expect(page({ members: [] }).play.handleInput(DOWN)).toBeUndefined()
   })
 

@@ -107,15 +107,15 @@ const board: WorkNode[] = [parser, docs, release, ownBranch]
 
 /** The tree rows of {@link board} with `#2` folded, as the left pane draws them. */
 const BOARD_ROWS = [
-  '❯ ▾ ◐ #1 Build the parser  1/3',
+  '❯ ▾ ● #1 Build the parser  1/3',
   '      ✓ write tokenizer',
-  '      ◐ handle errors',
+  '      ● handle errors',
   '      ○ add tests',
   '  ▸ ○ #2 Write docs  0/2',
   '    ⊘ #3 Release',
-  '  ▾ ◐ lead · 1/3',
+  '  ▾ ● lead · 1/3',
   '      ✓ plan',
-  '      ◐ implement',
+  '      ● implement',
   '      ◌ verify',
 ]
 
@@ -263,7 +263,9 @@ describe('the tree', () => {
   })
 
   it('declares a glyph for every state, sharing the todo list markers where they mean the same', () => {
-    expect(WORK_GLYPH).toEqual({ delivered: '✓', in_progress: '◐', stuck: '⊘', deferred: '◌', pending: '○' })
+    expect(WORK_GLYPH).toEqual({ delivered: '✓', in_progress: '●', stuck: '⊘', deferred: '◌', pending: '○' })
+    const colored = createPalette(true)
+    expect(todosPageFrame(draw({ palette: colored })).lines[7]).toContain(colored.warning('⊘'))
   })
 
   it('moves the selection marker to the selected node and falls back to the first row for an unknown key', () => {
@@ -273,12 +275,12 @@ describe('the tree', () => {
 
   it('cuts a title down to its least columns before the child count gives way to it', () => {
     const own = (width: number): string | undefined => frame({ width, rows: 30 }).slice(2, 12).find(line => line.includes('lead'))
-    expect(frame({ width: 30, rows: 30 })[2]).toBe('❯ ▾ ◐ #1 Build the parser  1/3')
-    expect(frame({ width: 25, rows: 30 })[2]).toBe('❯ ▾ ◐ #1 Build the …  1/3')
-    expect(frame({ width: 23, rows: 30 })[2]).toBe('❯ ▾ ◐ #1 Build th…  1/3')
-    expect(frame({ width: 22, rows: 30 })[2]).toBe('❯ ▾ ◐ #1 Build the pa…')
-    expect(own(16)).toBe('  ▾ ◐ lead · 1/3')
-    expect(own(15)).toBe('  ▾ ◐ lead')
+    expect(frame({ width: 30, rows: 30 })[2]).toBe('❯ ▾ ● #1 Build the parser  1/3')
+    expect(frame({ width: 25, rows: 30 })[2]).toBe('❯ ▾ ● #1 Build the …  1/3')
+    expect(frame({ width: 23, rows: 30 })[2]).toBe('❯ ▾ ● #1 Build th…  1/3')
+    expect(frame({ width: 22, rows: 30 })[2]).toBe('❯ ▾ ● #1 Build the pa…')
+    expect(own(16)).toBe('  ▾ ● lead · 1/3')
+    expect(own(15)).toBe('  ▾ ● lead')
   })
 
   it('collapses the whitespace of a title onto one row', () => {
@@ -309,7 +311,7 @@ describe('the detail', () => {
       '',
       'Subtasks 1/3',
       '  ✓ write tokenizer',
-      '  ◐ handle errors',
+      '  ● handle errors',
       '  ○ add tests',
       '',
       'Blocks',
@@ -348,7 +350,7 @@ describe('the detail', () => {
       '',
       'Subtasks 1/3',
       '  ✓ plan',
-      '  ◐ implement',
+      '  ● implement',
       '  ◌ verify',
     ])
     expect(detailOf('own/todo:implement')).toEqual([
@@ -453,7 +455,7 @@ describe('the layout', () => {
     page.render(100, 24)
     for (const key of [DOWN, DOWN, DOWN, DOWN, RIGHT, 'g', LEFT, DOWN]) page.handleInput(key)
     const before = page.render(100, 24)
-    expect(treeColumn(before.map(strip)).slice(0, 5)).toEqual(['  ▸ ◐ #1 Build the parser  1/3', '❯ ▾ ○ #2 Write docs  0/2', '      ○ outline', '      ○ draft', '    ⊘ #3 Release'])
+    expect(treeColumn(before.map(strip)).slice(0, 5)).toEqual(['  ▸ ● #1 Build the parser  1/3', '❯ ▾ ○ #2 Write docs  0/2', '      ○ outline', '      ○ draft', '    ⊘ #3 Release'])
     for (const [width, rows] of [[60, 24], [140, 40], [72, 10], [71, 10], [1, 1], [30, 5], [73, 3], [100, 24]] as const) {
       const lines = page.render(width, rows)
       expect(lines).toHaveLength(rows)
@@ -482,7 +484,7 @@ describe('the keys', () => {
     page.handleInput('j')
     page.handleInput('j')
     page.handleInput('k')
-    expect(picked(page.render(100, 24))).toBe('❯     ◐ handle errors')
+    expect(picked(page.render(100, 24))).toBe('❯     ● handle errors')
     page.handleInput('G')
     expect(picked(page.render(100, 24))).toBe('❯     ◌ verify')
     page.handleInput(DOWN)
@@ -510,9 +512,9 @@ describe('the keys', () => {
     page.handleInput(LEFT)
     expect(picked(page.render(100, 24))).toBe(BOARD_ROWS[0])
     page.handleInput(LEFT)
-    expect(treeColumn(page.render(100, 24).map(strip)).slice(0, 3)).toEqual(['❯ ▸ ◐ #1 Build the parser  1/3', '  ▸ ○ #2 Write docs  0/2', '    ⊘ #3 Release'])
+    expect(treeColumn(page.render(100, 24).map(strip)).slice(0, 3)).toEqual(['❯ ▸ ● #1 Build the parser  1/3', '  ▸ ○ #2 Write docs  0/2', '    ⊘ #3 Release'])
     page.handleInput(LEFT)
-    expect(picked(page.render(100, 24))).toBe('❯ ▸ ◐ #1 Build the parser  1/3')
+    expect(picked(page.render(100, 24))).toBe('❯ ▸ ● #1 Build the parser  1/3')
   })
 
   it('opens the session of a running or inactive owner', () => {
@@ -609,7 +611,7 @@ describe('the selection and the folds across tree changes', () => {
     nodes = [task('0', 'Kickoff', 'pending'), ...board]
     expect(picked(page.render(100, 24))).toBe('❯   ⊘ #3 Release')
     nodes = nodes.filter(item => item !== release)
-    expect(picked(page.render(100, 24))).toBe('❯ ▾ ◐ lead · 1/3')
+    expect(picked(page.render(100, 24))).toBe('❯ ▾ ● lead · 1/3')
     nodes = []
     expect(page.render(100, 24).map(strip)[2]).toBe(`  ${TODOS_PAGE_EMPTY}`)
     nodes = [parser]
@@ -628,7 +630,7 @@ describe('the selection and the folds across tree changes', () => {
     ]
     const { page } = open(() => source(nodes))
     expect(treeColumn(page.render(100, 24).map(strip)).slice(0, 10)).toEqual([
-      '❯ ▾ ◐ #1 worked  0/1',
+      '❯ ▾ ● #1 worked  0/1',
       '      ○ item',
       '  ▾ ⊘ #2 stuck  0/1',
       '      ○ item',
@@ -651,10 +653,10 @@ describe('the selection and the folds across tree changes', () => {
       task('3', 'new and worked', 'in_progress', { children: [todo('task:3', 'third', 'pending')] }),
     ]
     expect(treeColumn(page.render(100, 24).map(strip)).slice(0, 5)).toEqual([
-      '❯ ▾ ◐ #1 claimed later  0/1',
+      '❯ ▾ ● #1 claimed later  0/1',
       '      ○ first',
       '  ▸ ○ #2 new and waiting  0/1',
-      '  ▾ ◐ #3 new and worked  0/1',
+      '  ▾ ● #3 new and worked  0/1',
       '      ○ third',
     ])
   })
@@ -664,7 +666,7 @@ describe('the selection and the folds across tree changes', () => {
     const { page } = open(() => source(nodes))
     page.render(100, 24)
     page.handleInput(LEFT)
-    expect(treeColumn(page.render(100, 24).map(strip))[0]).toBe('❯ ▸ ◐ #1 Build the parser  1/3')
+    expect(treeColumn(page.render(100, 24).map(strip))[0]).toBe('❯ ▸ ● #1 Build the parser  1/3')
     nodes = [docs]
     page.render(100, 24)
     nodes = board
@@ -676,7 +678,7 @@ describe('a large board', () => {
   it('scrolls the tree to keep the selection in view with a count row on each cut side', () => {
     const { page } = open(() => source(largeBoard()))
     const top = treeColumn(page.render(100, 24).map(strip))
-    expect(top[0]).toBe('❯ ▾ ◐ #1 The big one  10/40')
+    expect(top[0]).toBe('❯ ▾ ● #1 The big one  10/40')
     expect(top.at(-1)).toBe('  +79 more')
     for (let press = 0; press < 50; press += 1) page.handleInput(DOWN)
     const middle = treeColumn(page.render(100, 24).map(strip))
@@ -710,8 +712,8 @@ describe('the motion', () => {
     expect(animates).toEqual([true, true, true, true, true, true, false, false])
     expectMonotonic(frames)
     expect(frames[6]).toEqual(stillFrame(read, []))
-    expect(frames[0]?.[2]).toContain(colors.bold(colors.accent('❯ ▾ ◐ #1 Build the parser  1/3')))
-    expect(frames[1]?.[2]).toContain(colors.accent('❯ ▾ ◐ #1 Build the parser  1/3'))
+    expect(frames[0]?.[2]).toContain(colors.bold(colors.accent('❯ ▾ ● #1 Build the parser  1/3')))
+    expect(frames[1]?.[2]).toContain(colors.accent('❯ ▾ ● #1 Build the parser  1/3'))
     expect(frames[1]?.[2]).not.toContain(colors.bold(colors.accent('❯')))
   })
 
@@ -730,7 +732,7 @@ describe('the motion', () => {
     const played = playSteps(long.page, long.clock, OPENED, TODOS_PAGE_REVEAL_STEPS + 3)
     expect(played.animates).toEqual([...Array<boolean>(TODOS_PAGE_REVEAL_STEPS + 1).fill(true), false, false])
     expect(played.frames[TODOS_PAGE_REVEAL_STEPS - 1]?.every(line => line !== '')).toBe(true)
-    expect(treeColumn((played.frames[0] as string[]).map(strip)).slice(0, 4)).toEqual(['❯ ▾ ◐ #1 The big one  10/40', '      ✓ step 1', '      ✓ step 2', ''])
+    expect(treeColumn((played.frames[0] as string[]).map(strip)).slice(0, 4)).toEqual(['❯ ▾ ● #1 The big one  10/40', '      ✓ step 1', '      ✓ step 2', ''])
     expectMonotonic(played.frames)
     expect(played.frames.at(-1)).toEqual(stillFrame(() => source(largeBoard()), []))
   })
@@ -741,7 +743,7 @@ describe('the motion', () => {
     clock.now = OPENED + STEP
     page.handleInput(LEFT)
     const { frames } = playSteps(page, clock, OPENED + STEP, 6)
-    expect(treeColumn(frames[0] as string[]).slice(0, 5)).toEqual(['❯ ▸ ◐ #1 Build the parser  1/3', '  ▸ ○ #2 Write docs  0/2', '    ⊘ #3 Release', '  ▾ ◐ lead · 1/3', ''])
+    expect(treeColumn(frames[0] as string[]).slice(0, 5)).toEqual(['❯ ▸ ● #1 Build the parser  1/3', '  ▸ ○ #2 Write docs  0/2', '    ⊘ #3 Release', '  ▾ ● lead · 1/3', ''])
     expectMonotonic(frames)
   })
 

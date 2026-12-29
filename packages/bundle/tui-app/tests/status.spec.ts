@@ -212,7 +212,7 @@ describe('statusReport', () => {
       'session: 2 turns · 5 steps · model 45.3s · tools 3.1s · first token 0.8s avg · 42 tok/s',
       'todos: 1 done · 1 active · 1 pending',
       '  ✓ a',
-      '  ▸ b',
+      '  ● b',
       '  ○ c',
       'goal: blocked · round 3/8 · ship it',
       '  blocked: waiting',
