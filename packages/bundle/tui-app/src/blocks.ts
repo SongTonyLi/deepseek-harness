@@ -30,11 +30,11 @@
 
 import { Markdown, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from '@earendil-works/pi-tui'
 import type { CredentialMasker } from '@deepseek-ai/dsh-util-credential-mask'
-import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { sliceColumns } from './columns.ts'
 import { fadeInSlice, recolorLines, recolorTail, type FadeSpan, type FadeStyle } from './fade.ts'
 import { jsonTreeText, paintJsonRows, type JsonRowStyle } from './json-tree.ts'
 import { paintKeys } from './key-chips.ts'
+import { STATE_GLYPH, toolOutcomePresentation, type ToolOutcome } from './markers.ts'
 import { pulse, type MotionLevel } from './motion.ts'
 import type { AssistantSection, ContextSection, SectionPart, ToolSection, UserSection } from './navigation.ts'
 import type { DiffMark } from './diff.ts'
@@ -64,11 +64,8 @@ const NO_OUTPUT = '(no output)'
 /** Body row a running tool card draws until the result lands. */
 export const TOOL_RUNNING_ROW = '…'
 
-/** Glyph a tool card header opens with, coloured by the card's status. */
-const TOOL_GLYPH = '◆'
-
-/** Glyph a subagent row opens with, coloured by status like {@link TOOL_GLYPH}. */
-export const SUBAGENT_RUNNING_GLYPH = TOOL_GLYPH
+/** Glyph a running subagent row opens with when static or reduced-motion. */
+export const SUBAGENT_RUNNING_GLYPH = STATE_GLYPH.running
 
 
 /** Glyph a user prompt opens with. */
@@ -1040,11 +1037,9 @@ interface AssistantLayout {
  * background job: the call's own result only names the job, and the job's
  * outcome arrives later as a completion notice.
  */
-export type ToolCardStatus = 'running' | 'done' | 'error' | 'background'
-
 /**
- * A tool call card: the status-coloured {@link TOOL_GLYPH}, the bold tool
- * name, the headline in the link colour, then a foldable body.
+ * A tool call card: the outcome glyph and suffix, the bold tool name, the
+ * headline in the link colour, then a foldable body.
  *
  * The card arrives in two pieces: the header and the call rows when the model
  * starts the call (a stream delta, or the logged `tool/call`), the result rows
@@ -1065,7 +1060,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   readonly navigable = true as const
   readonly blockKind = 'tool' as const
   readonly foldable = true as const
-  private status: ToolCardStatus = 'running'
+  private toolOutcome: ToolOutcome = { kind: 'running' }
   private resultLines: string[] = []
   /** The code span behind each result row, for a `read` or `diff` result; absent otherwise. */
   private resultCode: (CodeSpan | undefined)[] | undefined
@@ -1127,6 +1122,11 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     return this.call.title
   }
 
+  /** The card's current structured outcome. */
+  get outcome(): ToolOutcome {
+    return this.toolOutcome
+  }
+
   /**
    * The card as navigable sections, carrying its untruncated rows whatever the
    * collapsed body shows.
@@ -1144,7 +1144,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
         ...this.call.code === undefined ? {} : { code: [...title.map(() => undefined), ...this.call.code] },
         ...this.call.json === undefined ? {} : { json: [...title.map(() => undefined), ...this.call.json] },
       }]
-    if (this.status !== 'running') {
+    if (this.toolOutcome.kind !== 'running') {
       parts.push(this.resultLines.length === 0
         ? { kind: 'result', rows: [NO_OUTPUT] }
         : {
@@ -1206,7 +1206,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
    * @returns true while the card runs with a spinner its header can still show.
    */
   spinning(): boolean {
-    return this.spinner !== undefined && this.status === 'running'
+    return this.spinner !== undefined && this.toolOutcome.kind === 'running'
   }
 
   /**
@@ -1241,13 +1241,14 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   }
 
   /**
-   * Attach the result rows and settle the status. A diff result replaces the
+   * Attach the result rows and settle the outcome. A diff result replaces the
    * rows of a diff call.
    * @param lines - the result rows before preview truncation.
    * @param isError - whether the tool reported failure.
    * @param code - the span behind each row, for a result the card colours as code.
    * @param diff - which rows are diff additions or removals, for a result the card boxes as a diff.
    * @param presentation - JSON token ranges and whether the rows are shell output.
+   * @param outcome - structured outcome derived from `TerminalResultView`; defaults from `isError`.
    */
   setResult(
     lines: string[],
@@ -1255,6 +1256,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     code?: (CodeSpan | undefined)[],
     diff?: (DiffMark | undefined)[],
     presentation: Pick<ToolCallText, 'json' | 'shellOutput'> = {},
+    outcome?: ToolOutcome,
   ): void {
     // The applied hunks say everything the call-time diff did, with file
     // lines and context, so they take its place in the card.
@@ -1264,7 +1266,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     this.resultJson = presentation.json
     this.resultDiff = diff
     this.shellOutput = presentation.shellOutput === true
-    this.status = isError ? 'error' : 'done'
+    this.toolOutcome = outcome ?? { kind: isError ? 'failed' : 'done' }
     this.revision += 1
     this.measured = false
   }
@@ -1280,7 +1282,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     this.resultJson = undefined
     this.resultDiff = undefined
     this.shellOutput = false
-    this.status = 'background'
+    this.toolOutcome = { kind: 'background' }
     this.revision += 1
     this.measured = false
   }
@@ -1368,8 +1370,9 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   render(width: number): string[] {
     const palette = this.theme.palette
     const { marked, content: outer } = focusFrame(width, this.highlight)
+    const outcomeKey = this.outcomeKey()
     const layout = this.drawn.get(
-      `${String(width)}:${String(marked)}:${String(this.expanded)}:${this.status}:${String(this.revision)}`,
+      `${String(width)}:${String(marked)}:${String(this.expanded)}:${outcomeKey}:${String(this.revision)}`,
       () => this.layout(outer, marked),
     )
     // The leading blank line is index 0 of the card, so the call group starts
@@ -1442,8 +1445,11 @@ export class ToolBlock implements Component, ToolSection, Foldable {
       const row = this.subagentRow(this.subagent, outer)
       return { call: [row], result: [], lines: ['', row], marker: 0 }
     }
-    const header = `${this.statusStyle()(TOOL_GLYPH)} ${palette.bold(palette.tool(this.toolName))}${this.call.title === '' ? '' : ` ${palette.subject(this.call.title)}`}`
-    const loading = this.status === 'running' ? [TOOL_RUNNING_ROW] : []
+    const presentation = toolOutcomePresentation(this.toolOutcome)
+    const paint = palette[presentation.role]
+    const suffix = presentation.suffix === '' ? '' : paint(presentation.suffix)
+    const header = `${paint(presentation.glyph)} ${palette.bold(palette.tool(this.toolName))}${this.call.title === '' ? '' : ` ${palette.subject(this.call.title)}`}${suffix}`
+    const loading = this.toolOutcome.kind === 'running' ? [TOOL_RUNNING_ROW] : []
     const body = [...this.call.lines, ...loading, ...this.resultLines]
     // The spans align with the body by index; a half with no code gets a
     // run of undefined so the result spans keep their offsets. The loading
@@ -1502,10 +1508,21 @@ export class ToolBlock implements Component, ToolSection, Foldable {
    * @param call - the header and call rows as the kept layout draws them.
    * @returns `call` itself when nothing spins, or a copy with the frame drawn.
    */
+  private outcomeKey(): string {
+    switch (this.toolOutcome.kind) {
+      case 'exit':
+        return `exit:${String(this.toolOutcome.code)}`
+      case 'signal':
+        return `signal:${this.toolOutcome.name}`
+      default:
+        return this.toolOutcome.kind
+    }
+  }
+
   private spun(call: string[]): string[] {
     if (this.spinner === undefined || !this.spinning()) return call
     const palette = this.theme.palette
-    const settled = palette.warning(TOOL_GLYPH)
+    const settled = palette.warning(STATE_GLYPH.running)
     const [header, ...rows] = call
     /* v8 ignore next -- a running card's header and subagent row both open on the warning glyph */
     if (header?.startsWith(settled) !== true) return call
@@ -1513,52 +1530,32 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   }
 
   /**
-   * The colour of this card's status glyph.
-   * @returns warning while running, success once done, error once failed, accent once moved to the background.
-   */
-  private statusStyle(): (text: string) => string {
-    const palette = this.theme.palette
-    switch (this.status) {
-      case 'running':
-        return palette.warning
-      case 'done':
-        return palette.success
-      case 'error':
-        return palette.error
-      case 'background':
-        return palette.accent
-      /* v8 ignore next 2 -- closed-union exhaustiveness guard */
-      default:
-        return assertNever(this.status, 'tool card status')
-    }
-  }
-
-  /**
-   * The one row a folded subagent card draws, led by the status-coloured
-   * {@link SUBAGENT_RUNNING_GLYPH}. A running row carries the cyan tool
-   * name; a settled row is dim and ends on its outcome tag at the right edge:
-   * `[failed]` for an error, `[started]` for a call that handed the child to
-   * the background, whose result reads `started …` and whose glyph is dim,
-   * and `[done]` for a call that returned the child's answer.
+   * The one row a folded subagent card draws, led by the outcome glyph from
+   * {@link toolOutcomePresentation} (or dim `◌` while handed off with
+   * `[started]`). A running row carries the cyan tool name; a settled row is
+   * dim and ends on its right-aligned outcome tag.
    * @param facts - the description and the dim facts.
    * @param width - the columns the row fits.
    * @returns the row, no wider than `width`.
    */
   private subagentRow(facts: SubagentRowFacts, width: number): string {
     const palette = this.theme.palette
+    const presentation = toolOutcomePresentation(this.toolOutcome)
     const meta = facts.meta.length === 0 ? '' : ` ${palette.dim(facts.meta.join(' · '))}`
     const description = facts.description === '' ? '' : `  ${facts.description}`
-    if (this.status === 'running') {
+    if (this.toolOutcome.kind === 'running') {
       const name = palette.bold(palette.tool(this.toolName))
-      return truncateToWidth(`${palette.warning(SUBAGENT_RUNNING_GLYPH)} ${name}${description}${meta}`, width, '…')
+      return truncateToWidth(`${palette.warning(presentation.glyph)} ${name}${description}${meta}`, width, '…')
     }
-    const started = this.status === 'done' && this.resultLines[0]?.startsWith('started ') === true
-    const tag = this.status === 'error'
+    const started = this.toolOutcome.kind === 'done' && this.resultLines[0]?.startsWith('started ') === true
+    const tag = this.toolOutcome.kind === 'failed'
       ? palette.error('[failed]')
-      : this.status === 'background'
+      : this.toolOutcome.kind === 'background'
         ? palette.accent('[background]')
-        : started ? palette.dim('[started]') : palette.success('[done]')
-    const glyph = started ? palette.dim(SUBAGENT_RUNNING_GLYPH) : this.statusStyle()(SUBAGENT_RUNNING_GLYPH)
+        : started
+          ? palette.dim('[started]')
+          : palette[presentation.role](this.toolOutcome.kind === 'done' ? '[done]' : `[${presentation.readerSuffix.slice(3)}]`)
+    const glyph = started ? palette.dim(STATE_GLYPH.deferred) : palette[presentation.role](presentation.glyph)
     const left = `${glyph} ${palette.dim(facts.description === '' ? this.toolName : facts.description)}${meta}`
     const cut = truncateToWidth(left, Math.max(1, width - visibleWidth(tag) - 1), '…')
     const gap = ' '.repeat(Math.max(1, width - visibleWidth(cut) - visibleWidth(tag)))

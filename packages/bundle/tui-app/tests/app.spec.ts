@@ -2410,7 +2410,7 @@ describe('working indicators', () => {
     writeTodos(test, todos)
     test.appendToolCall('call-1', 'bash', { command: 'ls' })
     const screen = await test.screen()
-    expect(screen).toContain('◆ bash')
+    expect(screen).toContain('● bash')
     expect(screen).toContain(`${TODO_GLYPH.in_progress} write the layer`)
     expect(screen).toMatch(/^ *calling bash/mu)
     expect(screen).not.toMatch(/[\u2800-\u28ff]/u)
@@ -2422,8 +2422,60 @@ describe('working indicators', () => {
       { type: 'tool/call', seq: 1, time: 1, data: { turn: 1, step: 1, callId: 'c', name: 'bash', arguments: '{"command":"ls"}' } },
     ] as never[]
     const replayed = await bench({ history })
-    expect(await replayed.screen()).toContain('◆ bash')
+    expect(await replayed.screen()).toContain('● bash')
     expect(replayed.tickArmed(BENCH_SPINNER_MS)).toBe(false)
+  })
+
+  it('renders terminal exit codes, signals, errors, and ok outcomes from TerminalResultView live and on replay', async () => {
+    const before: NonNullable<Parameters<typeof bench>[0]>['before'] = async (ctx) => {
+      await mountBenchTools(ctx)
+      ctx.tools.register({
+        name: 'bash',
+        description: 'shell',
+        parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+        execute: () => Promise.resolve('unused'),
+        presentCall: args => ({ card: 'terminal', command: (args as { command: string }).command, title: (args as { command: string }).command }),
+        presentResult: (_args, result) => {
+          const text = result.content[0]?.type === 'text' ? result.content[0].text : ''
+          if (text === 'EXIT2') return { card: 'terminal', output: 'boom', exitCode: 2 }
+          if (text === 'SIGTERM') return { card: 'terminal', output: '', signal: 'SIGTERM' }
+          if (text === 'EXIT0') return { card: 'terminal', output: 'ok', exitCode: 0 }
+          return { card: 'generic', content: [...result.content] }
+        },
+      })
+    }
+    const live = await bench({ before, color: false, reducedMotion: true })
+    live.appendToolCall('c-ok', 'bash', { command: 'true' })
+    live.appendToolResult('c-ok', [{ type: 'text', text: 'EXIT0' }], false)
+    live.appendToolCall('c-exit', 'bash', { command: 'false' })
+    live.appendToolResult('c-exit', [{ type: 'text', text: 'EXIT2' }], false)
+    live.appendToolCall('c-sig', 'bash', { command: 'killme' })
+    live.appendToolResult('c-sig', [{ type: 'text', text: 'SIGTERM' }], false)
+    live.appendToolCall('c-err', 'bash', { command: 'denied' })
+    live.appendToolResult('c-err', [{ type: 'text', text: 'permission denied' }], true)
+    const history = live.session.ownEvents()
+    const check = (screen: string): void => {
+      expect(screen).toMatch(/◆ bash\r?\n/)
+      expect(screen).not.toContain('bash · exit 0')
+      expect(screen).toContain('◆ bash · exit 2')
+      expect(screen).not.toContain('✗ bash · exit 2')
+      expect(screen).toContain('◆ bash · signal SIGTERM')
+      expect(screen).toContain('✗ bash · failed')
+    }
+    try {
+      check(await live.screen())
+    } finally {
+      live.app.stop()
+      await live.ctx.fiber.dispose()
+    }
+    const replay = await bench({ before, history, color: false, reducedMotion: true })
+    try {
+      check(await replay.screen())
+    } finally {
+      replay.app.stop()
+      await replay.ctx.fiber.dispose()
+    }
   })
 
   it('paints the activity glyph in the accent color beside the shimmered word, and only the dim word under reduced motion', async () => {

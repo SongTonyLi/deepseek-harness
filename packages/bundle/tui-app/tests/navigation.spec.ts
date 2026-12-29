@@ -62,7 +62,8 @@ function assistantBlock(parts: SectionPart[]): AssistantSection {
  * @returns the block.
  */
 function toolBlock(name: string, title: string, parts: SectionPart[]): ToolSection {
-  return { blockKind: 'tool', name, title, navigable: true, turn: 2, parts: () => parts, setHighlight: mark }
+  const outcome = parts.some(part => part.kind === 'result') ? { kind: 'done' as const } : { kind: 'running' as const }
+  return { blockKind: 'tool', name, title, outcome, navigable: true, turn: 2, parts: () => parts, setHighlight: mark }
 }
 
 /**
@@ -201,6 +202,31 @@ describe('clampCursor', () => {
 })
 
 describe('sectionHeading', () => {
+  it('reports running, failed, exit, signal, and background outcomes in the heading', () => {
+    const cases = [
+      [{ kind: 'running' } as const, '1/1 · turn 2 · bash ls · running'],
+      [{ kind: 'failed' } as const, '1/1 · turn 2 · bash ls · failed'],
+      [{ kind: 'exit', code: 2 } as const, '1/1 · turn 2 · bash ls · exit 2'],
+      [{ kind: 'signal', name: 'SIGTERM' } as const, '1/1 · turn 2 · bash ls · signal SIGTERM'],
+      [{ kind: 'background' } as const, '1/1 · turn 2 · bash ls · background'],
+    ] as const
+    for (const [outcome, expected] of cases) {
+      const card: ToolSection = {
+        blockKind: 'tool',
+        name: 'bash',
+        title: 'ls',
+        outcome,
+        navigable: true,
+        turn: 2,
+        parts: () => outcome.kind === 'running'
+          ? [{ kind: 'call', rows: ['ls'] }]
+          : [{ kind: 'call', rows: ['ls'] }, { kind: 'result', rows: ['out'] }],
+        setHighlight: mark,
+      }
+      expect(sectionHeading({ block: 0, part: 0 }, [card])).toBe(expected)
+    }
+  })
+
   it('names a prompt by its position, turn, and author', () => {
     expect(sectionHeading({ block: 0, part: 0 }, blocks)).toBe('1/3 · turn 2 · you')
   })
@@ -308,6 +334,7 @@ const firstCard: ToolSection = {
   blockKind: 'tool',
   name: 'bash',
   title: 'git status',
+  outcome: { kind: 'done' },
   navigable: true,
   turn: 1,
   parts: () => [{ kind: 'call', rows: ['git status'] }, { kind: 'result', rows: ['clean'] }],

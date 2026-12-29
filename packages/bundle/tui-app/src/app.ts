@@ -101,6 +101,7 @@ import {
   type TeamSnapshot,
 } from './team.ts'
 import { TEAM_GLYPH, teamPanelLine, type TeamMemberRow } from './team-panel.ts'
+import { toolOutcomeFromResult } from './markers.ts'
 import { ToolBackgrounder, movedJobId, type ForegroundCall } from './background.ts'
 import {
   BACKGROUND_GLYPH,
@@ -6351,7 +6352,8 @@ export class TuiApp {
           const meta = event.data.meta
           const stopped = patch && typeof meta === 'object' && meta !== null && !Array.isArray(meta) && meta.stopped === true
           const body = withFailureReason(toolResultBody(view, result.content, patch), isError ? event.data.error?.reason : undefined)
-          block.setResult(body.lines, isError || stopped, body.code, body.diff, body)
+          const outcome = toolOutcomeFromResult(view, isError, stopped)
+          block.setResult(body.lines, outcome.kind === 'failed', body.code, body.diff, body, outcome)
         } else {
           block.setBackground([`${BACKGROUND_GLYPH} moved to the background as ${moved} · /jobs lists it`])
         }

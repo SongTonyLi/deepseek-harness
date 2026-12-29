@@ -19,6 +19,7 @@
 
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { JsonRowStyle } from './json-tree.ts'
+import { toolOutcomePresentation, type ToolOutcome } from './markers.ts'
 import type { MotionLevel } from './motion.ts'
 import type { CodeSpan } from './transcript.ts'
 
@@ -95,6 +96,8 @@ export interface ToolSection extends SectionSourceBase {
   readonly name: string
   /** The card headline the tool's presenter produced; empty when it declares none. */
   readonly title: string
+  /** The card's current structured outcome. */
+  readonly outcome: ToolOutcome
 }
 
 /** A system prompt or injected context, as the keyboard sees it. */
@@ -532,10 +535,10 @@ function subjectOf(block: SectionSource, part: SectionPart): string[] {
       return [partLabel(part.kind)]
     case 'tool': {
       const card = block.title === '' ? block.name : `${block.name} ${block.title}`
-      // A tool whose result has not landed is still running, which its card's
-      // status glyph shows and the heading repeats for the inspector.
-      const settled = block.parts().some(candidate => candidate.kind === 'result')
-      return [card, settled ? partLabel(part.kind) : 'running']
+      const outcome = block.outcome
+      if (outcome.kind === 'running') return [card, 'running']
+      if (outcome.kind === 'done') return [card, partLabel(part.kind)]
+      return [card, toolOutcomePresentation(outcome).readerSuffix.slice(3)]
     }
     case 'context':
       return part.label === undefined || part.label === block.title
