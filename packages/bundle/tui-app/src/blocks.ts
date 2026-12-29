@@ -33,6 +33,7 @@ import type { CredentialMasker } from '@deepseek-ai/dsh-util-credential-mask'
 import { sliceColumns } from './columns.ts'
 import { fadeInSlice, recolorLines, recolorTail, type FadeSpan, type FadeStyle } from './fade.ts'
 import { jsonTreeText, paintJsonRows, type JsonRowStyle } from './json-tree.ts'
+import { LIVE_SHELL_TAIL_ROWS } from './live-tail.ts'
 import { paintKeys } from './key-chips.ts'
 import { STATE_GLYPH, toolOutcomePresentation, type ToolOutcome } from './markers.ts'
 import { pulse, type MotionLevel } from './motion.ts'
@@ -1072,6 +1073,10 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   private summary: string | undefined
   /** Whether this card sits directly under another tool card (omits leading blank line). */
   private stacked = false
+  /** Formatted elapsed time drawn on running headers (e.g. `4s`). */
+  private liveElapsed: string | undefined
+  /** Fixed three-row output tail window drawn on running shell cards when `jobs.readAt` is available. */
+  private liveShellTail: readonly string[] | undefined
   /** Line offset of the clickable fold row in the last render; absent when unfolded or empty. */
   private lastFoldLine: number | undefined
   /** The facts a folded subagent card draws as one row; absent for every other tool. */
@@ -1169,6 +1174,35 @@ export class ToolBlock implements Component, ToolSection, Foldable {
    */
   setStacked(stacked: boolean): void {
     this.stacked = stacked
+  }
+
+  /**
+   * Show elapsed time beside a running card's header.
+   * @param elapsed - formatted duration such as `4s`, or undefined to omit it.
+   */
+  setLiveElapsed(elapsed: string | undefined): void {
+    if (this.liveElapsed === elapsed) return
+    this.liveElapsed = elapsed
+    this.revision += 1
+    this.measured = false
+  }
+
+  /**
+   * Replace the running placeholder row on a shell card with a fixed
+   * three-row live output tail window (empty rows hold height steady).
+   * @param lines - latest output rows (newest last), or undefined to restore `…`.
+   */
+  setLiveShellTail(lines: readonly string[] | undefined): void {
+    const next = lines?.slice(-LIVE_SHELL_TAIL_ROWS)
+    if (this.liveShellTail === undefined && next === undefined) return
+    if (this.liveShellTail !== undefined && next !== undefined
+      && this.liveShellTail.length === next.length
+      && this.liveShellTail.every((line, index) => line === next[index])) {
+      return
+    }
+    this.liveShellTail = next
+    this.revision += 1
+    this.measured = false
   }
 
   /**
@@ -1288,6 +1322,8 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     this.resultDiff = diff
     this.shellOutput = presentation.shellOutput === true
     this.summary = presentation.summary
+    this.liveElapsed = undefined
+    this.liveShellTail = undefined
     this.toolOutcome = outcome ?? { kind: isError ? 'failed' : 'done' }
     this.revision += 1
     this.measured = false
@@ -1305,6 +1341,8 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     this.resultDiff = undefined
     this.shellOutput = false
     this.summary = undefined
+    this.liveElapsed = undefined
+    this.liveShellTail = undefined
     this.toolOutcome = { kind: 'background' }
     this.revision += 1
     this.measured = false
@@ -1473,13 +1511,29 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     const suffix = presentation.suffix === '' ? '' : paint(presentation.suffix)
     const collapsedSummary = this.summary !== undefined && !this.expanded && this.toolOutcome.kind !== 'running'
     const summaryText = collapsedSummary ? palette.dim(this.summary as string) : ''
-    const header = `${paint(presentation.glyph)} ${palette.bold(palette.tool(this.toolName))}${this.call.title === '' ? '' : ` ${palette.subject(this.call.title)}`}${summaryText}${suffix}`
+    const elapsedText = this.toolOutcome.kind === 'running' && this.liveElapsed !== undefined
+      ? palette.dim(` · ${this.liveElapsed}`)
+      : ''
+    const header = `${paint(presentation.glyph)} ${palette.bold(palette.tool(this.toolName))}${this.call.title === '' ? '' : ` ${palette.subject(this.call.title)}`}${summaryText}${elapsedText}${suffix}`
     if (collapsedSummary) {
       const call = wrapTextWithAnsi(header, outer)
       const foldLine = this.resultLines.length > 0 ? lead : undefined
       return { call, result: [], lines: [...prefix, ...call], marker: 0, markerAtEnd: false, lead, foldLine }
     }
-    const loading = this.toolOutcome.kind === 'running' ? [TOOL_RUNNING_ROW] : []
+    const streamingTail = this.toolOutcome.kind === 'running' && this.liveShellTail !== undefined
+    const paddedTail = streamingTail
+      ? [
+        ...(this.liveShellTail as readonly string[]).slice(-LIVE_SHELL_TAIL_ROWS),
+        ...new Array<string>(Math.max(0, LIVE_SHELL_TAIL_ROWS - (this.liveShellTail as readonly string[]).length)).fill(''),
+      ]
+      : undefined
+    const loading = this.toolOutcome.kind === 'running'
+      ? (paddedTail ?? [TOOL_RUNNING_ROW])
+      : []
+    const tailCount = paddedTail?.length ?? 0
+    const lastNonEmptyTail = paddedTail === undefined
+      ? -1
+      : paddedTail.reduce((last, line, index) => line === '' ? last : index, -1)
     const callBody = [...this.call.lines, ...loading]
     const callCode = this.call.code === undefined && this.resultCode === undefined
       ? undefined
@@ -1533,8 +1587,8 @@ export class ToolBlock implements Component, ToolSection, Foldable {
       output = kept.map((_, index) => index >= callBody.length && index !== markerIndex)
     } else {
       const body = [...callBody, ...this.resultLines]
-      const cut = !this.expanded && body.length > this.theme.toolPreviewLines
-      kept = this.expanded
+      const cut = !streamingTail && !this.expanded && body.length > this.theme.toolPreviewLines
+      kept = streamingTail || this.expanded
         ? body
         : foldRows(body, this.theme.toolPreviewLines, hidden => foldMarker(hidden, 'transcript'))
       markerIndex = cut ? kept.length - 1 : undefined
@@ -1543,7 +1597,12 @@ export class ToolBlock implements Component, ToolSection, Foldable {
       code = callCode === undefined || fullResultCode === undefined ? undefined : [...callCode, ...fullResultCode].slice(0, bodyLen)
       json = callJson === undefined || fullResultJson === undefined ? undefined : [...callJson, ...fullResultJson].slice(0, bodyLen)
       marks = [...callDiff, ...fullResultDiff].slice(0, bodyLen)
-      output = kept.map((_, index) => this.shellOutput && index >= callBody.length && index !== markerIndex)
+      output = kept.map((_, index) => {
+        if (streamingTail && index >= this.call.lines.length && index < this.call.lines.length + tailCount) {
+          return index - this.call.lines.length !== lastNonEmptyTail
+        }
+        return this.shellOutput && index >= callBody.length && index !== markerIndex
+      })
     }
 
     const highlighted = paintCodeRows(kept, code, this.theme.codeHighlight)
@@ -1619,7 +1678,8 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     const description = facts.description === '' ? '' : `  ${facts.description}`
     if (this.toolOutcome.kind === 'running') {
       const name = palette.bold(palette.tool(this.toolName))
-      return truncateToWidth(`${palette.warning(presentation.glyph)} ${name}${description}${meta}`, width, '…')
+      const elapsed = this.liveElapsed === undefined ? '' : palette.dim(` · ${this.liveElapsed}`)
+      return truncateToWidth(`${palette.warning(presentation.glyph)} ${name}${description}${meta}${elapsed}`, width, '…')
     }
     const started = this.toolOutcome.kind === 'done' && this.resultLines[0]?.startsWith('started ') === true
     const tag = this.toolOutcome.kind === 'failed'

@@ -218,6 +218,36 @@ describe('blocks', () => {
     expect(shell.foldLine()).toBe(2)
   })
 
+  it('holds a fixed three-row live tail window with elapsed time on a running shell card', () => {
+    const shell = new ToolBlock(theme, 'bash', { title: 'Run the API tests', lines: ['$ pnpm test'] }, 1)
+    shell.setLiveElapsed('4s')
+    shell.setLiveShellTail(['line 1'])
+    expect(shell.render(60)).toEqual([
+      '',
+      '● bash Run the API tests · 4s',
+      '  │ $ pnpm test',
+      '  │ line 1',
+      '  │ ',
+      '  │ ',
+    ])
+    shell.setLiveShellTail(['line 1', 'line 2', 'line 3', 'line 4'])
+    expect(shell.render(60)).toEqual([
+      '',
+      '● bash Run the API tests · 4s',
+      '  │ $ pnpm test',
+      '  │ line 2',
+      '  │ line 3',
+      '  │ line 4',
+    ])
+    shell.setResult(['done'], false, undefined, undefined, { shellOutput: true })
+    expect(shell.render(60)).toEqual([
+      '',
+      '◆ bash Run the API tests',
+      '  │ $ pnpm test',
+      '  │ done',
+    ])
+  })
+
   it('fills a changed row with its own tint and paints the sign apart from it', () => {
     const palette = createPalette(true)
     const colored = { ...theme, palette }

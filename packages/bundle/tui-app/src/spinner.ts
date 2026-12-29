@@ -12,7 +12,8 @@
  * @module @deepseek-ai/dsh-tui-app/spinner
  */
 
-import { isSubagentTool } from './transcript.ts'
+import { cardHeadline, isSubagentTool } from './transcript.ts'
+import type { ToolCallView } from '@deepseek-ai/dsh-tools'
 import type { Palette } from './style.ts'
 
 /**
@@ -139,22 +140,61 @@ const TOOL_PREFIXES: ReadonlyArray<readonly [string, ToolFamily]> = [
 /** The activity line's label while a compaction condenses history. */
 export const COMPACTING_ACTIVITY = 'compacting'
 
+/** Plain activity-line prefixes that represent an in-flight tool call. */
+const CALLING_PREFIXES: readonly string[] = [
+  'calling',
+  'Working',
+  'Reading',
+  'Editing',
+  'Searching',
+  'Running',
+  'Delegating',
+]
+
+/**
+ * The activity line's plain working label for a tool call, using the
+ * presenter's headline or description when available (for example
+ * `Running the API tests` or `Reading src/api/client.ts`).
+ * @param name - the tool name when one is known.
+ * @param view - optional `presentCall` view for a richer label.
+ * @returns a concise plain working phrase.
+ */
+export function toolActivityLabel(name: string | undefined, view?: Pick<ToolCallView, 'title'> & { description?: string }): string {
+  if (!name) return 'Working'
+  const title = view?.title === undefined ? '' : cardHeadline(name, view.title).trim()
+  const description = view?.description?.trim() ?? ''
+  if (name === 'read' || name === 'read_image') return title === '' ? 'Reading' : `Reading ${title}`
+  if (EDIT_TOOLS.has(name) || name === 'apply_patch') return title === '' ? 'Editing' : `Editing ${title}`
+  if (SEARCH_TOOLS.has(name)) return title === '' ? 'Searching' : `Searching ${title}`
+  if (SHELL_TOOLS.has(name) || name.startsWith('terminal_')) {
+    const raw = description !== '' ? description : title
+    if (raw === '') return 'Running command'
+    const normalized = raw.replace(/^run\s+/iu, '')
+    return `Running ${normalized}`
+  }
+  if (isSubagentTool(name) || SUBAGENT_TOOLS.has(name)) {
+    const subject = description !== '' ? description : title
+    return subject === '' ? 'Delegating' : `Delegating ${subject}`
+  }
+  return `Working on ${name}`
+}
+
 /**
  * The activity line's label for a streamed or executing tool call.
  * @param name - the tool name when one is known.
- * @returns `calling <name>`, or `calling` when the name has not arrived.
+ * @returns a plain working label, or `Working` when the name has not arrived.
  */
 export function callingActivity(name: string | undefined): string {
-  return name ? `calling ${name}` : 'calling'
+  return toolActivityLabel(name)
 }
 
 /**
  * Whether the activity line already names a tool call.
  * @param activity - the activity line's current label.
- * @returns true for `calling` and `calling <name>`.
+ * @returns true for plain working labels and legacy `calling` prefixes.
  */
 export function isCallingActivity(activity: string): boolean {
-  return activity === 'calling' || activity.startsWith('calling ')
+  return CALLING_PREFIXES.some(prefix => activity === prefix || activity.startsWith(`${prefix} `))
 }
 
 /**

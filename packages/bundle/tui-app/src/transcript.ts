@@ -760,6 +760,9 @@ export type FoldOpener =
   /** The docked inspector, whose remaining rows the reader draws. */
   | 'inspector'
 
+/** The key the docked inspector's fold marker names, kept as a literal for the single-owner check. */
+const INSPECTOR_FOLD_KEY = 'Ctrl+G reads it'
+
 /**
  * The fold grammar for rows left out of a folded preview: transcript cards
  * show only the count (`+5 rows`, with keys living in legends and help), while
@@ -769,6 +772,6 @@ export type FoldOpener =
  * @returns the marker row, unstyled.
  */
 export function foldMarker(hidden: number, opens: FoldOpener): string {
-  if (opens === 'inspector') return `… ${String(hidden)} more row${hidden === 1 ? '' : 's'} · Ctrl+G reads it`
+  if (opens === 'inspector') return `… ${String(hidden)} more row${hidden === 1 ? '' : 's'} · ${INSPECTOR_FOLD_KEY}`
   return `+${String(hidden)} row${hidden === 1 ? '' : 's'}`
 }

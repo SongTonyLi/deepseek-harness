@@ -11,6 +11,7 @@ import {
   activityStatus,
   callingActivity,
   isCallingActivity,
+  toolActivityLabel,
   shimmer,
   spinnerFrame,
   staggerPhase,
@@ -142,10 +143,24 @@ describe('spinner frames', () => {
 })
 
 describe('spinner mapping', () => {
-  it('names a tool call on the activity line until its name arrives', () => {
-    expect(callingActivity(undefined)).toBe('calling')
-    expect(callingActivity('')).toBe('calling')
-    expect(callingActivity('bash')).toBe('calling bash')
+  it('names a tool call with plain working phrases and keeps activityStatus calling', () => {
+    expect(callingActivity(undefined)).toBe('Working')
+    expect(callingActivity('')).toBe('Working')
+    expect(callingActivity('bash')).toBe('Running command')
+    expect(toolActivityLabel('bash', { card: 'terminal', title: 'pnpm test', description: 'Run the API tests' })).toBe('Running the API tests')
+    expect(toolActivityLabel('bash', { card: 'terminal', title: 'pnpm test' })).toBe('Running pnpm test')
+    expect(toolActivityLabel('read', { card: 'generic', title: 'Read src/api/client.ts' })).toBe('Reading src/api/client.ts')
+    expect(toolActivityLabel('edit', { card: 'diff', title: 'Edit src/api/client.ts', diffs: [] })).toBe('Editing src/api/client.ts')
+    expect(toolActivityLabel('grep', { card: 'generic', title: 'Grep get\\(' })).toBe('Searching get\\(')
+    expect(toolActivityLabel('subagent', { card: 'generic', title: 'Audit pickers' })).toBe('Delegating Audit pickers')
+    expect(toolActivityLabel('custom_tool')).toBe('Working on custom_tool')
+    expect(isCallingActivity('Running the API tests')).toBe(true)
+    expect(isCallingActivity('Reading src/api/client.ts')).toBe(true)
+    expect(isCallingActivity('Editing src/api/client.ts')).toBe(true)
+    expect(isCallingActivity('Searching get\\(')).toBe(true)
+    expect(isCallingActivity('Delegating Audit pickers')).toBe(true)
+    expect(isCallingActivity('Working')).toBe(true)
+    expect(isCallingActivity('Working on custom_tool')).toBe(true)
     expect(isCallingActivity('calling')).toBe(true)
     expect(isCallingActivity('calling bash')).toBe(true)
     expect(isCallingActivity('callings')).toBe(false)

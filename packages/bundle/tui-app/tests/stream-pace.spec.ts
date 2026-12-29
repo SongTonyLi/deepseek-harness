@@ -91,7 +91,7 @@ describe('stream pacing', () => {
     test.stream.chunk({ type: 'block-start', index: 2, blockType: 'tool-call' })
     await test.settle()
     const calling = await test.screen()
-    expect(calling).toContain('calling')
+    expect(calling).toContain('Working')
     expect(calling).not.toContain('writing')
 
     test.stream.chunk({ type: 'tool-call-delta', index: 2, id: 'call-1' as never, name: 'read', argumentsDelta: '' })
@@ -100,7 +100,7 @@ describe('stream pacing', () => {
     test.stream.chunk({ type: 'block-start', index: 5, blockType: 'image' })
     await test.settle()
     const named = await test.screen()
-    expect(named).toContain('calling read')
+    expect(named).toContain('Reading')
     expect(named).not.toContain('writing')
   })
 

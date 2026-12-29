@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
-import type { JobHooks, JobOutcome } from '@deepseek-ai/dsh-jobs'
+import type { JobHandle, JobHooks, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { createAssistantMessage, createSystemMessage, createToolResultMessage, createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -339,15 +339,15 @@ describe('TuiApp', () => {
     expect(test.terminal.text()).toContain('writing ↑141.1k ↓1 tokens')
     test.stream.chunk({ type: 'tool-call-delta', index: 1, id: 'call-1' as never, name: 'read', argumentsDelta: '' })
     await test.settle()
-    expect(test.terminal.text()).toContain('calling read ↑141.1k ↓1 tokens')
+    expect(test.terminal.text()).toContain('Reading · 0s ↑141.1k ↓1 tokens')
     test.stream.chunk({ type: 'usage', usage: { inputTokens: 1200, outputTokens: 34 } })
     test.stream.chunk({ type: 'text-delta', index: 2, text: 'xxxxxxxx' })
     await test.settle()
-    expect(test.terminal.text()).toContain('calling read ↑1.2k ↓34 tokens')
+    expect(test.terminal.text()).toContain('Reading · 0s ↑1.2k ↓34 tokens')
     expect(test.terminal.text()).not.toContain('↓36')
     test.stream.end({ kind: 'committed', eventType: 'assistant/message', seq: 1 as never })
     await test.settle()
-    expect(test.terminal.text()).toContain('calling read ↑1.2k ↓34 tokens')
+    expect(test.terminal.text()).toContain('Reading · 0s ↑1.2k ↓34 tokens')
     test.stream.start()
     const nextCall = await test.screen()
     expect(nextCall).toContain('thinking ↑141.1k tokens')
@@ -408,26 +408,26 @@ describe('TuiApp', () => {
     expect(await test.screen()).toContain('writing')
     expect(await test.screen()).not.toContain('thinking')
     test.stream.chunk({ type: 'tool-call-delta', index: 2, id: 'call-1' as never, argumentsDelta: '{' })
-    expect(await test.screen()).toContain('calling')
+    expect(await test.screen()).toContain('Working')
     expect(await test.screen()).not.toContain('writing')
     expect(await test.screen()).not.toContain('thinking')
     test.stream.chunk({ type: 'text-delta', index: 3, text: 'keep the tool label' })
-    expect(await test.screen()).toContain('calling')
+    expect(await test.screen()).toContain('Working')
     expect(await test.screen()).not.toContain('writing')
     test.stream.chunk({ type: 'tool-call-delta', index: 2, id: 'call-1' as never, name: 'read', argumentsDelta: '}' })
-    expect(await test.screen()).toContain('calling read')
+    expect(await test.screen()).toContain('Reading')
     test.stream.end({ kind: 'committed', eventType: 'assistant/message', seq: 1 as never })
     test.appendToolCall('call-1', 'read', { path: 'package.json' })
     test.appendToolCall('call-2', 'grep', { pattern: 'name' })
-    expect(await test.screen()).toContain('calling grep')
+    expect(await test.screen()).toContain('Searching')
     test.stream.start()
-    expect(await test.screen()).toContain('calling grep')
+    expect(await test.screen()).toContain('Searching')
     test.appendToolResult('call-2', [{ type: 'text', text: 'name' }])
-    expect(await test.screen()).toContain('calling read')
+    expect(await test.screen()).toContain('Reading')
     expect(await test.screen()).not.toContain('thinking')
     test.appendToolResult('call-1', [{ type: 'text', text: '{}' }])
     expect(await test.screen()).toContain('thinking')
-    expect(await test.screen()).not.toContain('calling')
+    expect(await test.screen()).not.toContain('Reading')
   })
 
   it('draws a subagent call as one row that settles on its outcome', async () => {
@@ -598,7 +598,7 @@ describe('TuiApp', () => {
     test.stream.chunk({ type: 'tool-call-delta', index: 1, id: 'call-x' as never, argumentsDelta: '{' })
     test.stream.chunk({ type: 'tool-call-delta', index: 2, id: 'call-y' as never, name: '', argumentsDelta: '' })
     await test.settle()
-    expect(test.terminal.text()).toContain('calling read')
+    expect(test.terminal.text()).toContain('Reading')
     expect(test.terminal.text()).not.toMatch(spinning('read', 'tool'))
     test.stream.chunk({ type: 'tool-call-delta', index: 3, id: 'call-2' as never, name: 'edit', argumentsDelta: '' })
     await test.settle()
@@ -643,14 +643,14 @@ describe('TuiApp', () => {
     expect(test.terminal.text()).toContain('$ ls -la')
     expect(test.terminal.text()).not.toContain('bash ls -la')
     expect(test.terminal.text()).toContain('cwd: /work')
-    expect(test.terminal.text()).toContain(TOOL_RUNNING_ROW)
+    expect(test.terminal.text()).toContain('+1 row')
     test.appendToolResult('call-1', [{ type: 'text', text: 'a\nb\nc\nd\n' }], true, { extra: 1 })
     await test.settle()
-    expect(test.terminal.text()).toContain('… 5 more rows · Ctrl+O expands')
-    expect(test.terminal.text()).not.toContain('exit 2')
+    expect(test.terminal.text()).toContain('+4 earlier rows')
+    expect(test.terminal.text()).toContain('exit 2')
     test.terminal.type(KEY.ctrlO)
     await test.settle()
-    expect(test.terminal.text()).toContain('exit 2')
+    expect(test.terminal.text()).toContain('  │ a')
     typeLine(test.terminal, '/tools')
     await test.settle()
     // A presenter that throws falls back to the raw arguments and result text.
@@ -683,7 +683,7 @@ describe('TuiApp', () => {
     const folded = await test.screen()
     expect(folded).toContain('rule 1')
     expect(folded).not.toContain('rule 5')
-    expect(folded).toContain('… 4 more rows · Ctrl+O expands')
+    expect(folded).toContain('+4 rows')
     expect(folded).not.toContain('  │ c')
 
     // One key reaches every foldable block, whatever kind it is.
@@ -699,7 +699,7 @@ describe('TuiApp', () => {
     const closed = await test.screen()
     expect(closed).not.toContain('rule 5')
     expect(closed).not.toContain('  │ c')
-    expect(closed).toContain('… 4 more rows · Ctrl+O expands')
+    expect(closed).toContain('+4 rows')
   })
 
   it('draws a long injected snapshot folded at the configured budget', async () => {
@@ -721,7 +721,7 @@ describe('TuiApp', () => {
     expect(screen).toContain('  allow python')
     expect(screen).toContain('  changed file 0')
     expect(screen).not.toContain('changed file 1')
-    expect(screen).toContain('… 19 more rows · Ctrl+O expands')
+    expect(screen).toContain('+19 rows')
   })
 
   it('draws resumed history, notices, and turn-end reasons', async () => {
@@ -1292,8 +1292,6 @@ describe('TuiApp', () => {
       [NOTHING_TO_READ_TOAST, 'toast.ts'],
       ['above the repaint window · opened in the reader', 'app.ts'],
       ['press Esc again to stop turn ', 'toast.ts'],
-      ['Space expands', 'transcript.ts'],
-      ['Ctrl+O expands', 'transcript.ts'],
       ['Ctrl+G reads it', 'transcript.ts'],
       ['stopping the turn…', 'app.ts'],
       ['the transcript changed · reader closed', 'app.ts'],
@@ -1301,9 +1299,8 @@ describe('TuiApp', () => {
     ]
     for (const [words, owner] of catalog) expect(owners(words), words).toEqual([owner])
     expect(TOO_SMALL).toContain('terminal too small for the reader (needs ')
-    // The three fold markers are one grammar with three named openers.
-    expect(foldMarker(1, 'marked')).toBe('… 1 more row · Space expands')
-    expect(foldMarker(41, 'transcript')).toBe('… 41 more rows · Ctrl+O expands')
+    expect(foldMarker(1, 'marked')).toBe('+1 row')
+    expect(foldMarker(41, 'transcript')).toBe('+41 rows')
     expect(foldMarker(41, 'inspector')).toBe('… 41 more rows · Ctrl+G reads it')
   })
 
@@ -2331,18 +2328,18 @@ describe('working indicators', () => {
     expect(await test.screen()).toContain(`${ACTIVITY_SPINNERS.writing[2]} writing`)
     test.stream.chunk({ type: 'tool-call-delta', index: 1, id: 'call-1' as never, name: 'bash', argumentsDelta: '' })
     let screen = await test.screen()
-    expect(screen).toContain(`${ACTIVITY_SPINNERS.calling[2]} calling bash`)
+    expect(screen).toContain(`${ACTIVITY_SPINNERS.calling[2]} Running command`)
     expect(screen).toContain(`${TOOL_SPINNERS.shell[2]} bash`)
     test.runTick(BENCH_SPINNER_MS)
     screen = await test.screen()
-    expect(screen).toContain(`${ACTIVITY_SPINNERS.calling[3]} calling bash`)
+    expect(screen).toContain(`${ACTIVITY_SPINNERS.calling[3]} Running command`)
     expect(screen).toContain(`${TOOL_SPINNERS.shell[3]} bash`)
   })
 
   it('never draws the glyph of the running card the activity line names', async () => {
     const test = await bench({ running: true })
     test.appendToolCall('call-1', 'bash', { command: 'ls' })
-    await expectDistinctGlyphs(test, 2, screen => [...glyphsOf(screen, 'calling bash', 'calling'), ...glyphsOf(screen, 'bash', 'tool')])
+    await expectDistinctGlyphs(test, 2, screen => [...glyphsOf(screen, 'Running command', 'calling'), ...glyphsOf(screen, 'bash', 'tool')])
   })
 
   it('staggers running cards of every tool so no two draw the same glyph at any instant', async () => {
@@ -2379,7 +2376,7 @@ describe('working indicators', () => {
     expect(test.tickDelaysMs().filter(delayMs => delayMs === BENCH_SPINNER_MS)).toHaveLength(1)
     test.runTick(BENCH_SPINNER_MS)
     const screen = await test.screen()
-    expect(screen).toContain(`${ACTIVITY_SPINNERS.calling[1]} calling bash`)
+    expect(screen).toContain(`${ACTIVITY_SPINNERS.calling[1]} Running command`)
     // The card and the todo row are different families, so both draw that family's second frame.
     expect(new Set([...glyphsOf(screen, 'bash', 'tool'), ...glyphsOf(screen, 'write the layer', 'tool')])).toEqual(new Set([TOOL_SPINNERS.shell[1], TOOL_SPINNERS.todo[1]]))
     test.appendToolResult('call-1', [{ type: 'text', text: 'ok' }])
@@ -2398,7 +2395,7 @@ describe('working indicators', () => {
     for (let step = 0; step < 3; step += 1) {
       const now = BENCH_NOW + step * 240
       const screen = await test.screen()
-      expect(screen).toContain(`${spinnerFrame(ACTIVITY_SPINNERS.calling, now, 240)} calling bash`)
+      expect(screen).toContain(`${spinnerFrame(ACTIVITY_SPINNERS.calling, now, 240)} Running command`)
       expect(screen).toContain(`${spinnerFrame(TOOL_SPINNERS.shell, now, 240)} bash`)
       test.runTick(240)
     }
@@ -2412,7 +2409,7 @@ describe('working indicators', () => {
     const screen = await test.screen()
     expect(screen).toContain('● bash')
     expect(screen).toContain(`${TODO_GLYPH.in_progress} write the layer`)
-    expect(screen).toMatch(/^ *calling bash/mu)
+    expect(screen).toMatch(/^ *Running command/mu)
     expect(screen).not.toMatch(/[\u2800-\u28ff]/u)
     expect(test.tickArmed(BENCH_SPINNER_MS)).toBe(false)
   })
@@ -2475,6 +2472,81 @@ describe('working indicators', () => {
     } finally {
       replay.app.stop()
       await replay.ctx.fiber.dispose()
+    }
+  })
+
+  it('streams a running shell tail via non-consuming jobs.readAt and shows plain working phrase with elapsed time', async () => {
+    let handleRef: JobHandle | undefined
+    const test = await bench({
+      running: true,
+      reducedMotion: true,
+      before: async (ctx) => {
+        await mountBenchTools(ctx)
+        await ctx.plugin(LocalJobRegistry)
+        await ctx.plugin(ToolJobs)
+        ctx.tools.register({
+          name: 'bash',
+          description: 'shell',
+          parameters: { type: 'object', properties: { command: { type: 'string' }, description: { type: 'string' } } },
+          output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+          execute: () => Promise.resolve('ok'),
+          presentCall: args => ({
+            card: 'terminal',
+            title: (args as { command: string }).command,
+            description: (args as { description?: string }).description,
+          }),
+        })
+      },
+    })
+    try {
+      test.appendToolCall('c-live', 'bash', { command: 'pnpm test src/api', description: 'Run the API tests' })
+      const jobId = test.ctx.jobs.start({
+        kind: 'bash',
+        label: 'pnpm test src/api',
+        owner: test.agent.id,
+        toolCall: { callId: 'c-live' as ToolCallId, rootCallId: 'c-live' as ToolCallId },
+        run: (handle) => {
+          handleRef = handle
+          let resolveDone!: (outcome: JobOutcome) => void
+          const done = new Promise<JobOutcome>((resolve) => { resolveDone = resolve })
+          return {
+            cancel: () => { resolveDone({ status: 'killed' }) },
+            done,
+          }
+        },
+      })
+      handleRef?.append('line 1\nline 2\nline 3\nline 4\n')
+      await test.settle()
+      const screen = await test.screen()
+      expect(screen).toContain('Running the API tests · 0s')
+      expect(screen).not.toContain('line 1')
+      expect(screen).toContain('line 2')
+      expect(screen).toContain('line 3')
+      expect(screen).toContain('line 4')
+      // Model-facing read must still receive the complete unconsumed stream.
+      expect(test.ctx.jobs.read(jobId, test.agent.id).chunks.map(chunk => chunk.text).join('')).toBe('line 1\nline 2\nline 3\nline 4\n')
+      test.tick(4000)
+      await test.settle()
+      expect(await test.screen()).toContain('● bash Run the API tests · 4s')
+    } finally {
+      test.app.stop()
+      await test.ctx.fiber.dispose()
+    }
+  })
+
+  it('shows elapsed time only on a running shell card when no job registry is mounted', async () => {
+    const test = await bench({ running: true, reducedMotion: true })
+    try {
+      test.appendToolCall('c-no-jobs', 'bash', { command: 'sleep 5' })
+      test.tick(3000)
+      await test.settle()
+      const screen = await test.screen()
+      expect(screen).toContain('● bash')
+      expect(screen).toContain('· 3s')
+      expect(screen).toContain(TOOL_RUNNING_ROW)
+    } finally {
+      test.app.stop()
+      await test.ctx.fiber.dispose()
     }
   })
 

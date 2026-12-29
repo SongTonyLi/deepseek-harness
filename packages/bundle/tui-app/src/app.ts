@@ -60,7 +60,8 @@ import { AppleContainerSandboxProvider } from '@deepseek-ai/dsh-sandbox-apple-co
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
-import { JobId, type JobEvent, type JobRegistry, type JobView } from '@deepseek-ai/dsh-jobs'
+import { JobError, JobId, type JobEvent, type JobRegistry, type JobView } from '@deepseek-ai/dsh-jobs'
+import { applyJobOutput, createLiveTailState, type LiveTailState } from './live-tail.ts'
 import { UserQuestionError, type AskUserQuestionAnswer, type AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import { createCredentialMasker } from '@deepseek-ai/dsh-util-credential-mask'
 import { PartialArguments, assertNever } from '@deepseek-ai/dsh-util-values'
@@ -150,6 +151,7 @@ import {
   shimmer,
   spinnerFrame,
   staggerPhase,
+  toolActivityLabel,
   toolFamily,
   type ToolFamily,
 } from './spinner.ts'
@@ -908,6 +910,12 @@ export class TuiApp {
   private sawSystemPrompt = false
   /** When the running turn started, from its `turn/start` envelope; absent between turns. */
   private turnStartedAt: number | undefined
+  /** Wall-clock start of each running tool call for elapsed displays. */
+  private toolStartedAt = new Map<ToolCallId, number>()
+  /** Running shell jobs bound to live cards via `job/registered`. */
+  private liveShellJobs = new Map<JobId, { callId: ToolCallId; tail: LiveTailState }>()
+  /** Wall-clock start of the current activity-line phrase. */
+  private loaderStartedAt: number | undefined
   private pending: PendingAttachment[] = []
   /** Admission of the staged attachments borrowed by one prompt or shared command. */
   private attachmentFlight: AbortController | undefined
@@ -1555,6 +1563,9 @@ export class TuiApp {
     this.toolStreamArgs.clear()
     this.unconfirmedTools.clear()
     this.pendingToolNames.clear()
+    this.toolStartedAt.clear()
+    this.liveShellJobs.clear()
+    this.loaderStartedAt = undefined
     this.submittedIds.clear()
     this.approvalAsks.clear()
     this.pendingPruneTokens = 0
@@ -1863,6 +1874,9 @@ export class TuiApp {
     } else if (this.loaderMounted()) {
       this.statusSlot.removeChild(this.loader)
       this.pendingToolNames.clear()
+      this.toolStartedAt.clear()
+      this.liveShellJobs.clear()
+      this.loaderStartedAt = undefined
       this.loaderActivity = 'thinking'
       this.clearLiveUsage()
       this.loader.setMessage('thinking')
@@ -2728,8 +2742,9 @@ export class TuiApp {
    */
   private updateTicker(): void {
     const jobsTicking = this.backgroundJobs.some(isLive)
-    if (!this.stopped && this.deps.ctx.fiber.state === FiberState.ACTIVE
-      && (this.turnStartedAt !== undefined || this.subagentsStale || this.panelView.ticking || jobsTicking)) {
+    const active = this.turnStartedAt !== undefined || this.toolStartedAt.size > 0
+      || this.subagentsStale || this.panelView.ticking || jobsTicking
+    if (!this.stopped && this.deps.ctx.fiber.state === FiberState.ACTIVE && active) {
       this.ticker ??= this.deps.tick(() => { this.onTick() }, this.deps.liveRefreshMs)
       return
     }
@@ -2746,6 +2761,53 @@ export class TuiApp {
     this.refreshSubagentPanel()
     if (this.backgroundJobs.some(isLive)) this.refreshJobs()
     if (this.turnStartedAt !== undefined) this.refreshFooter()
+    this.refreshRunningToolElapsed()
+  }
+
+  /**
+   * Pull new output bytes for a running foreground shell job without moving
+   * the model cursor, updating its card's fixed three-row tail window.
+   * @param jobId - the registered job id.
+   * @param entry - linked card id and incremental read state.
+   */
+  private pullLiveShellOutput(jobId: JobId, entry: { callId: ToolCallId; tail: LiveTailState }): void {
+    const jobs = this.deps.ctx.get('jobs')
+    if (jobs === undefined) return
+    const block = this.toolBlocks.get(entry.callId)
+    if (block === undefined || block.outcome.kind !== 'running') {
+      this.liveShellJobs.delete(jobId)
+      return
+    }
+    try {
+      const read = jobs.readAt(jobId, entry.tail.offset, this.agent.session.id)
+      block.setLiveShellTail(applyJobOutput(entry.tail, read))
+      this.tui.requestRender()
+    } catch (error: unknown) {
+      if (error instanceof JobError) {
+        // Removed or foreign jobs fall back cleanly to elapsed time only.
+        this.liveShellJobs.delete(jobId)
+        return
+      }
+      throw error
+    }
+  }
+
+  /** Update elapsed durations on running tool cards and the live activity line. */
+  private refreshRunningToolElapsed(): void {
+    if (this.toolStartedAt.size === 0 && this.loaderStartedAt === undefined) return
+    const now = this.deps.now()
+    let changed = false
+    for (const [callId, startedAt] of this.toolStartedAt) {
+      const block = this.toolBlocks.get(callId)
+      if (block === undefined || block.outcome.kind !== 'running') continue
+      block.setLiveElapsed(formatElapsed(Math.max(0, now - startedAt)))
+      changed = true
+    }
+    if (this.loaderStartedAt !== undefined && this.loaderMounted()) {
+      this.refreshLoader()
+      changed = true
+    }
+    if (changed) this.tui.requestRender()
   }
 
   private statusFacts(): ReturnType<typeof readStatusFacts> {
@@ -2895,7 +2957,12 @@ export class TuiApp {
    */
   private onJobEvent(event: JobEvent): void {
     this.backgrounder.observe(event)
-    if (event.type === 'output') return
+    if (event.type === 'output') {
+      const entry = this.liveShellJobs.get(event.id)
+      if (entry !== undefined) this.pullLiveShellOutput(event.id, entry)
+      return
+    }
+    if (event.type === 'removed') this.liveShellJobs.delete(event.job.id)
     const { job } = event
     if (job.owner !== undefined && job.owner !== this.agent.session.id) return
     this.refreshJobs()
@@ -6343,8 +6410,18 @@ export class TuiApp {
         const { callId, name, arguments: argumentsJson } = event.data
         this.toolStreamArgs.delete(callId)
         this.pendingToolNames.set(callId, name)
-        this.setLoaderActivity(callingActivity(name))
         this.upsertToolCard(callId, name, argumentsJson)
+        this.setLoaderActivity(this.toolActivity(callId, name), this.toolStartedAt.get(callId))
+        break
+      }
+      case 'job/registered': {
+        const callId = event.data.toolCall?.callId
+        if (callId === undefined) break
+        const block = this.toolBlocks.get(callId)
+        if (block === undefined || block.outcome.kind !== 'running' || toolFamily(block.name) !== 'shell') break
+        const entry = { callId, tail: createLiveTailState() }
+        this.liveShellJobs.set(event.data.jobId, entry)
+        this.pullLiveShellOutput(event.data.jobId, entry)
         break
       }
       case 'tool/result': {
@@ -6375,11 +6452,19 @@ export class TuiApp {
         this.updateSpinTicker()
         this.trackReveal(block)
         this.pendingToolNames.delete(result.toolCallId)
+        this.toolStartedAt.delete(result.toolCallId)
+        for (const [jobId, entry] of this.liveShellJobs) {
+          if (entry.callId === result.toolCallId) this.liveShellJobs.delete(jobId)
+        }
+        this.updateTicker()
         this.syncLoaderFromPendingTools()
         break
       }
       case 'turn/end': {
         this.turnStartedAt = undefined
+        this.toolStartedAt.clear()
+        this.liveShellJobs.clear()
+        this.loaderStartedAt = undefined
         this.updateTicker()
         this.endFade()
         this.clearLiveUsage()
@@ -6548,11 +6633,32 @@ export class TuiApp {
   }
 
   /**
-   * Replace the spinner's activity word and redraw its live ↑↓ suffix.
-   * @param activity - `thinking`, `writing`, `calling` / `calling <name>`, or a retry notice.
+   * Plain working phrase for `callId`, using its parsed call presentation
+   * once available.
+   * @param callId - the tool call id.
+   * @param name - the tool name.
+   * @returns a phrase such as `Running the API tests`.
    */
-  private setLoaderActivity(activity: string): void {
+  private toolActivity(callId: ToolCallId | '', name: string): string {
+    if (callId === '') return toolActivityLabel(name)
+    const args = this.toolArguments.get(callId)
+    const view = args === undefined ? undefined : this.presentCall(name, args)
+    return toolActivityLabel(name, view === undefined ? undefined : {
+      title: view.title,
+      ...'description' in view && typeof view.description === 'string' ? { description: view.description } : {},
+    })
+  }
+
+  /**
+   * Replace the spinner's activity word and redraw its elapsed and ↑↓ suffix.
+   * @param activity - plain activity phrase or a retry notice.
+   * @param startedAt - explicit start timestamp when tracking a known tool call.
+   */
+  private setLoaderActivity(activity: string, startedAt?: number): void {
+    const changed = activity !== this.loaderActivity
     this.loaderActivity = activity
+    if (startedAt !== undefined) this.loaderStartedAt = startedAt
+    else if (changed) this.loaderStartedAt = this.deps.now()
     this.refreshLoader()
   }
 
@@ -6568,13 +6674,17 @@ export class TuiApp {
   }
 
   /**
-   * Draw `calling <name>` for the most recently remembered in-flight tool,
-   * or `thinking` when none remain.
+   * Draw the plain working phrase for the most recently remembered in-flight
+   * tool, or `thinking` when none remain.
    */
   private syncLoaderFromPendingTools(): void {
-    let name: string | undefined
-    for (const candidate of this.pendingToolNames.values()) name = candidate
-    this.setLoaderActivity(name === undefined ? 'thinking' : callingActivity(name))
+    let last: [ToolCallId, string] | undefined
+    for (const entry of this.pendingToolNames.entries()) last = entry
+    if (last === undefined) {
+      this.setLoaderActivity('thinking')
+      return
+    }
+    this.setLoaderActivity(this.toolActivity(last[0], last[1]), this.toolStartedAt.get(last[0]))
   }
 
   /**
@@ -6664,6 +6774,9 @@ export class TuiApp {
    */
   private refreshLoader(): void {
     const parts = [this.loaderActivity]
+    if (this.loaderStartedAt !== undefined && isCallingActivity(this.loaderActivity)) {
+      parts.push(`· ${formatElapsed(Math.max(0, this.deps.now() - this.loaderStartedAt))}`)
+    }
     if (this.compacting !== undefined) parts.push(COMPACTION_LOADER_DETAIL)
     const suffix = formatLiveUsage(this.liveUsage)
     if (suffix !== '') parts.push(suffix)
@@ -6673,16 +6786,16 @@ export class TuiApp {
 
   /**
    * Label the spinner for a tool-call delta before its card is paced.
-   * A known name becomes `calling <name>` and is remembered until the call
-   * settles; a delta that has not named a tool yet says `calling`, and does
-   * not replace a label that already names one.
+   * A known name becomes its plain working phrase and is remembered until the
+   * call settles; a delta that has not named a tool yet says `Working`, and
+   * does not replace a label that already names one.
    * @param chunk - one `tool-call-delta` of the live assistant stream.
    */
   private noteStreamedToolCall(chunk: Extract<StreamChunk, { type: 'tool-call-delta' }>): void {
     const name = this.streamedToolName(chunk)
     if (name !== undefined) {
       if (chunk.id !== '') this.pendingToolNames.set(chunk.id, name)
-      this.setLoaderActivity(callingActivity(name))
+      this.setLoaderActivity(this.toolActivity(chunk.id, name), chunk.id === '' ? undefined : this.toolStartedAt.get(chunk.id))
     } else if (!isCallingActivity(this.loaderActivity)) {
       this.setLoaderActivity(callingActivity(undefined))
     }
@@ -6752,6 +6865,12 @@ export class TuiApp {
     }
     const block = new ToolBlock(this.theme, name, call, this.turn)
     block.setStacked(this.chat.children.at(-1) instanceof ToolBlock)
+    if (!this.replaying) {
+      const startedAt = this.deps.now()
+      this.toolStartedAt.set(callId, startedAt)
+      block.setLiveElapsed('0s')
+      this.updateTicker()
+    }
     if (isSubagentTool(name)) block.setSubagent(subagentRowFacts(args))
     block.setExpanded(this.toolsExpanded)
     this.toolBlocks.set(callId, block)
@@ -6775,10 +6894,15 @@ export class TuiApp {
       this.toolArguments.delete(callId)
       this.toolStreamArgs.delete(callId)
       this.pendingToolNames.delete(callId)
+      this.toolStartedAt.delete(callId)
+      for (const [jobId, entry] of this.liveShellJobs) {
+        if (entry.callId === callId) this.liveShellJobs.delete(jobId)
+      }
     }
     this.unconfirmedTools.clear()
     this.updateFadeTicker()
     this.updateSpinTicker()
+    this.updateTicker()
     this.syncLoaderFromPendingTools()
     return true
   }
