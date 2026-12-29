@@ -91,12 +91,12 @@ describe('the reader pane', () => {
     const listed = test.type(KEY.left)
     expect(listed).toContain('sections · ')
     expect(listed).toContain('❯ 1  fix the fade…')
-    expect(listed).toContain('▸ ¶ Reply')
+    expect(listed).toContain('❯ ¶ Reply')
     // Up and Down walk the sections, crossing into the turn either side.
-    expect(test.type(KEY.up)).toContain('▸ ✻ Thinking')
-    expect(test.type(KEY.up)).toContain('▸ ❯ Prompt')
+    expect(test.type(KEY.up)).toContain('❯ ✻ Thinking')
+    expect(test.type(KEY.up)).toContain('❯ ❯ Prompt')
     const crossed = test.type(KEY.up)
-    expect(crossed).toContain('▸ ⬡ system prompt')
+    expect(crossed).toContain('❯ ⬡ system prompt')
     expect(crossed).toContain('❯ 0  session start')
     // Page steps a whole turn, and Home and End reach the conversation's ends.
     expect(test.type(KEY.pageDown)).toContain('❯ 1  fix the fade…')
@@ -281,8 +281,8 @@ describe('the reader pane', () => {
     expect(test.type('[')).toContain('turn 2 of 3')
     // In the list: j and k step sections, g and G reach the conversation's ends.
     test.pane.handleInput(KEY.left)
-    expect(test.type('k')).toContain('▸ ⬡ system prompt')
-    expect(test.type('j')).toContain('▸ ❯ Prompt')
+    expect(test.type('k')).toContain('❯ ⬡ system prompt')
+    expect(test.type('j')).toContain('❯ ❯ Prompt')
     expect(test.type('G')).toContain('❯ 2  run the tests')
     expect(test.type('g')).toContain('❯ 0  session start')
     expect(test.type(']')).toContain('turn 2 of 3')
@@ -513,5 +513,39 @@ describe('the reader pane cache isolation', () => {
     cacheA.clear()
     paneA.render(95)
     expect(askedA).toEqual(['const a = 1'])
+  })
+
+  it('repaints an already-open reader when a running tool settles into failed, exit, or background', () => {
+    let outcome: 'running' | 'failed' | 'exit' | 'background' = 'running'
+    const block: SectionSource = {
+      navigable: true,
+      blockKind: 'tool',
+      turn: 1,
+      name: 'bash',
+      title: 'pnpm test',
+      get outcome() {
+        return outcome === 'exit' ? { kind: 'exit' as const, code: 2 } : { kind: outcome }
+      },
+      parts: () => outcome === 'running'
+        ? [{ kind: 'call', rows: ['$ pnpm test'] }]
+        : [{ kind: 'call', rows: ['$ pnpm test'] }, { kind: 'result', rows: ['done'] }],
+      setHighlight: () => {},
+    }
+    const pane = new ReaderPane({
+      palette: createPalette(false),
+      blocks: () => [block],
+      rows: () => 20,
+      minColumns: READER_MIN_COLUMNS,
+      cursor: { block: 0, part: 0 },
+      cache: new ReaderCache(),
+      onExit: () => {},
+    })
+    expect(pane.render(100).join('\n')).toContain('● bash pnpm test · running')
+    outcome = 'failed'
+    expect(pane.render(100).join('\n')).toContain('✗ bash pnpm test · failed')
+    outcome = 'exit'
+    expect(pane.render(100).join('\n')).toContain('◆ bash pnpm test · exit 2')
+    outcome = 'background'
+    expect(pane.render(100).join('\n')).toContain('◇ bash pnpm test · background')
   })
 })

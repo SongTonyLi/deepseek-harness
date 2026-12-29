@@ -9,6 +9,7 @@
 import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import type { PluginRow, PluginTabs } from './catalog.ts'
 import { paintKeys } from './key-chips.ts'
+import { SELECTION_MARK } from './markers.ts'
 import type { ModalPrompt } from './prompts.ts'
 import type { Palette } from './style.ts'
 import { describeFailure } from './transcript.ts'
@@ -183,7 +184,7 @@ export class PluginPrompt implements ModalPrompt<readonly string[]> {
   private rowLine(row: PluginRow, selected: boolean, width: number): string {
     const { palette } = this
     const box = row.enabled ? palette.success('[✓]') : palette.dim('[ ]')
-    const lead = `${selected ? palette.accent('›') : ' '} ${box} `
+    const lead = `${selected ? palette.bold(palette.accent(SELECTION_MARK)) : ' '} ${box} `
     const room = Math.max(1, width - visibleWidth(lead))
     const state = `  ${row.state}${row.locked === undefined ? '' : ' · locked'}`
     const fitted = truncateToWidth(row.title, Math.max(1, room - visibleWidth(state)), '…')

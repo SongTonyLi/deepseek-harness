@@ -4,6 +4,7 @@
  * directly.
  */
 
+import type { ToolOutcome } from '../src/markers.ts'
 import type { SectionPart, SectionSource, TurnGroup } from '../src/navigation.ts'
 
 /**
@@ -17,7 +18,7 @@ import type { SectionPart, SectionSource, TurnGroup } from '../src/navigation.ts
 export function source(
   blockKind: SectionSource['blockKind'],
   parts: readonly SectionPart[],
-  options: { turn?: number; name?: string; title?: string } = {},
+  options: { turn?: number; name?: string; title?: string; outcome?: ToolOutcome } = {},
   read: () => readonly SectionPart[] = () => parts,
 ): SectionSource {
   const base = {
@@ -31,8 +32,10 @@ export function source(
       return { ...base, blockKind: 'user' }
     case 'assistant':
       return { ...base, blockKind: 'assistant' }
-    case 'tool':
-      return { ...base, blockKind: 'tool', name: options.name ?? 'bash', title: options.title ?? '' }
+    case 'tool': {
+      const outcome = options.outcome ?? (parts.some(part => part.kind === 'result') ? { kind: 'done' } : { kind: 'running' })
+      return { ...base, blockKind: 'tool', name: options.name ?? 'bash', title: options.title ?? '', outcome }
+    }
     default:
       return { ...base, blockKind: 'context', title: options.title ?? 'system prompt' }
   }

@@ -19,6 +19,7 @@ import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui'
 import type { SessionId, TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client'
 import { fadedLine, type BlockFade } from './blocks.ts'
+import { STATE_GLYPH } from './markers.ts'
 import type { Palette } from './style.ts'
 import { paintTodoContent, TODO_GLYPH } from './todos.ts'
 import { turnEndNotice } from './transcript.ts'
@@ -55,7 +56,7 @@ const LABEL_MIN_COLUMNS = 12
 const NOTE_MIN_COLUMNS = 6
 
 /** Glyph a settled descendant row leads with, by outcome. */
-const SUBAGENT_SETTLED_GLYPH = { done: '✓', stopped: '✗' } as const
+const SUBAGENT_SETTLED_GLYPH = { done: STATE_GLYPH.done, stopped: STATE_GLYPH.failed } as const
 
 /** One todo as the board draws it. */
 export interface ActivityBoardTodoRow {
@@ -227,7 +228,7 @@ export function renderActivityBoard(view: ActivityBoardView, render: ActivityBoa
   const lines: string[] = []
   for (const row of view.todos) {
     const content = paintTodoContent(row.content, row.status, text => palette.dim(palette.strikethrough(text)))
-    const paint = row.status === 'completed' ? palette.success : row.status === 'in_progress' ? palette.warning : palette.accent
+    const paint = row.status === 'completed' ? palette.success : row.status === 'in_progress' ? palette.warning : palette.dim
     const glyph = (row.status === 'in_progress' ? render.spinners?.get(row.content) : undefined) ?? TODO_GLYPH[row.status]
     lines.push(fadedLine(`${paint(glyph)} ${content}`, render.todoFades?.get(row.content)))
   }
@@ -250,7 +251,7 @@ function subagentLine(child: ActivityBoardSubagent, render: ActivityBoardRender)
   const { palette } = render
   const settled = child.state !== 'running'
   const glyph = child.state === 'running'
-    ? palette.warning(render.subagentSpinners?.get(child.id) ?? TODO_GLYPH.in_progress)
+    ? palette.warning(render.subagentSpinners?.get(child.id) ?? STATE_GLYPH.running)
     : child.state === 'done' ? palette.success(SUBAGENT_SETTLED_GLYPH.done) : palette.error(SUBAGENT_SETTLED_GLYPH.stopped)
   const paintLabel = (text: string): string => settled ? palette.dim(text) : text
   // The glyph and its space.

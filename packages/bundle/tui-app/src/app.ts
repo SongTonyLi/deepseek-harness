@@ -60,7 +60,8 @@ import { AppleContainerSandboxProvider } from '@deepseek-ai/dsh-sandbox-apple-co
 import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
-import { JobId, type JobEvent, type JobRegistry, type JobView } from '@deepseek-ai/dsh-jobs'
+import { JobError, JobId, type JobEvent, type JobRegistry, type JobView } from '@deepseek-ai/dsh-jobs'
+import { applyJobOutput, createLiveTailState, type LiveTailState } from './live-tail.ts'
 import { UserQuestionError, type AskUserQuestionAnswer, type AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import { createCredentialMasker } from '@deepseek-ai/dsh-util-credential-mask'
 import { PartialArguments, assertNever } from '@deepseek-ai/dsh-util-values'
@@ -101,6 +102,7 @@ import {
   type TeamSnapshot,
 } from './team.ts'
 import { TEAM_GLYPH, teamPanelLine, type TeamMemberRow } from './team-panel.ts'
+import { toolOutcomeFromResult } from './markers.ts'
 import { ToolBackgrounder, movedJobId, type ForegroundCall } from './background.ts'
 import {
   BACKGROUND_GLYPH,
@@ -144,11 +146,10 @@ import {
   THINKING_SPINNER,
   TOOL_SPINNERS,
   activityStatus,
-  callingActivity,
-  isCallingActivity,
   shimmer,
   spinnerFrame,
   staggerPhase,
+  toolActivityLabel,
   toolFamily,
   type ToolFamily,
 } from './spinner.ts'
@@ -165,6 +166,7 @@ import { exportSessionZip } from './export.ts'
 import { CardFlow, StreamPacer } from './pace.ts'
 import { ViewBanner } from './view-banner.ts'
 import { BlockFadeClock, FadeRegistry, FadeTracker, buildFadeRamp, resolveFadeCapability, type FadeCapability, type FadeStyle } from './fade.ts'
+import { formatHelpCommand, HelpBlock } from './help.ts'
 import { InspectorPane, type InspectorView } from './inspector.ts'
 import {
   ESCAPE_HANDOFF_MS,
@@ -205,7 +207,7 @@ import {
   type FooterSegment,
   type FooterSegmentId,
 } from './footer.ts'
-import { ApprovalPrompt, DetailPrompt, ModalQueue, PickPrompt, QuestionPrompt, type ModalPrompt, type PickItem } from './prompts.ts'
+import { ApprovalPrompt, DetailPrompt, ModalQueue, ModalSlot, PickPrompt, QuestionPrompt, type ModalPrompt, type PickItem } from './prompts.ts'
 import { THEME_PRESETS, themePresetLabel, type ThemeSelection } from './theme.ts'
 import { PluginPrompt } from './plugin-prompt.ts'
 import { ThemePrompt } from './theme-prompt.ts'
@@ -225,7 +227,7 @@ import { keyAt, paintKeys } from './key-chips.ts'
 import { PointerTerminal, type Cell } from './pointer.ts'
 import { ReaderPane, type ReaderExit } from './reader-screen.ts'
 import { SyntaxHighlighter, resolveColorDepth } from './highlight.ts'
-import { GuardedMainScreen, pageContentWidth, repaintFloor } from './screen.ts'
+import { GuardedMainScreen, RESIZE_MARK, pageContentWidth, repaintFloor } from './screen.ts'
 import { describeSession, listSessionChoices, type SessionChoice } from './sessions.ts'
 import { readStatusFacts, retryMessage, retryNotice, statusReport } from './status.ts'
 import {
@@ -664,7 +666,7 @@ export interface TuiAppDeps {
 
 /** The terminal's own commands, handled before the shared command registry. */
 const LOCAL_COMMANDS: readonly CompletableCommand[] = [
-  { name: 'help', description: 'Show commands and keys' },
+  { name: 'help', description: 'Show commands and keys (/help <command>, /help keys)', hint: '[command|keys]' },
   { name: 'model', description: 'Pick the model and reasoning effort for the next request (/model provider/model, /model save)' },
   { name: 'effort', description: 'Pick the current model\'s reasoning effort for the next request (/effort <id>, /effort default)' },
   { name: 'preset', description: 'Pick the agent preset before the first turn (/preset <id>)', hint: '<id>' },
@@ -814,7 +816,7 @@ export class TuiApp {
   private readonly chat = new Container()
   private readonly statusSlot = new Container()
   private readonly loader: Loader
-  private readonly modalSlot = new Container()
+  private readonly modalSlot = new ModalSlot()
   /** Draws the focused transcript section, and nothing at all while the keyboard is elsewhere. */
   private readonly inspector: InspectorPane
   private readonly editor: BarCursorEditor
@@ -907,6 +909,14 @@ export class TuiApp {
   private sawSystemPrompt = false
   /** When the running turn started, from its `turn/start` envelope; absent between turns. */
   private turnStartedAt: number | undefined
+  /** Wall-clock start of each running tool call for elapsed displays. */
+  private toolStartedAt = new Map<ToolCallId, number>()
+  /** Running shell jobs bound to live cards via `job/registered`. */
+  private liveShellJobs = new Map<JobId, { callId: ToolCallId; tail: LiveTailState }>()
+  /** Wall-clock start of the current activity-line phrase. */
+  private loaderStartedAt: number | undefined
+  /** Whether the last frame put the activity line above the rows the terminal can still repaint. */
+  private loaderAboveWindow = false
   private pending: PendingAttachment[] = []
   /** Admission of the staged attachments borrowed by one prompt or shared command. */
   private attachmentFlight: AbortController | undefined
@@ -924,6 +934,8 @@ export class TuiApp {
   private cursor: TranscriptCursor | undefined
   /** The section drawn with the focus gutter right now; set only by {@link TuiApp.settleFrame}. */
   private highlighted: HeldSection | undefined
+  /** Clickable fold-row locations from the last settled frame. */
+  private foldHits: { line: number; block: ToolBlock | ContextBlock; aboveWindow: boolean }[] = []
   /** The segment the status bar holds; read only while the bar has focus. */
   private barSelection: FooterSegmentId = FIRST_FOOTER_SEGMENT
   /** The descendant listing the last reconcile produced, in pre-order. */
@@ -993,8 +1005,6 @@ export class TuiApp {
   private toast: { handle: OverlayHandle; clock: ToastClock } | undefined
   /** The chrome motion running right now, and how much of the focused surface it lifts. */
   private chrome: { motion: Motion; scope: MotionScope } | undefined
-  /** The lift the subagent panel's text was last built with, which only a repaint changes. */
-  private panelLift: MotionLevel = 0
   /** The reader on the alternate screen right now, while one is open. */
   private reader: { pane: ReaderPane } | undefined
   /** Instance-owned measurement and drawn-row cache for the reader. */
@@ -1082,6 +1092,8 @@ export class TuiApp {
   private usageExact = false
   /** Spinner label without the live ↑↓ suffix (`thinking`, `writing`, `calling read`, …). */
   private loaderActivity = 'thinking'
+  /** Whether {@link loaderActivity} names a running tool call, whose phrase can be any words. */
+  private loaderCalling = false
   /** Tool names still streamed or executing, in first-seen order. */
   private readonly pendingToolNames = new Map<ToolCallId, string>()
   private stopped = false
@@ -1554,6 +1566,9 @@ export class TuiApp {
     this.toolStreamArgs.clear()
     this.unconfirmedTools.clear()
     this.pendingToolNames.clear()
+    this.toolStartedAt.clear()
+    this.liveShellJobs.clear()
+    this.loaderStartedAt = undefined
     this.submittedIds.clear()
     this.approvalAsks.clear()
     this.pendingPruneTokens = 0
@@ -1593,6 +1608,7 @@ export class TuiApp {
     this.replaying = true
     for (const event of next.history) this.onSessionEvent(next.agent.session, event)
     this.replaying = false
+    this.refreshRunningToolElapsed()
     if (reading) this.notice(READER_GONE)
     this.refreshHeader()
     this.banner.setViews(this.viewLabels, this.asides.has(next)
@@ -1862,7 +1878,11 @@ export class TuiApp {
     } else if (this.loaderMounted()) {
       this.statusSlot.removeChild(this.loader)
       this.pendingToolNames.clear()
+      this.toolStartedAt.clear()
+      this.liveShellJobs.clear()
+      this.loaderStartedAt = undefined
       this.loaderActivity = 'thinking'
+      this.loaderCalling = false
       this.clearLiveUsage()
       this.loader.setMessage('thinking')
     }
@@ -2004,7 +2024,7 @@ export class TuiApp {
     const page = this.screenPage
     if (page === undefined || !this.readerScreen.active) return
     const rows = Math.max(1, this.deps.terminal.rows)
-    this.readerScreen.paint(page.render(this.deps.terminal.columns, rows))
+    this.readerScreen.paint(this.tui.tooNarrow ? [RESIZE_MARK] : page.render(this.deps.terminal.columns, rows))
   }
 
   /**
@@ -2386,18 +2406,14 @@ export class TuiApp {
       this.panelSelection = undefined
       if (this.focus === 'panel') this.setFocus('editor')
       if (mounted) this.panelSlot.removeChild(this.panel)
-      // A panel with no row draws no mark, so it holds no lift either; the
-      // fade tick compares against this to know when to build the text again.
-      this.panelLift = 0
     } else {
       if (!mounted) this.panelSlot.addChild(this.panel)
       const selected = this.panelSelectionIndex(view.rows)
       this.panelSelection = view.rows[selected]?.id
-      this.panelLift = this.panelLiftNow()
       this.panel.setText(renderSubagentPanel(view, {
         palette: this.deps.palette,
         width: this.contentWidth(),
-        ...this.focus === 'panel' ? { selected, level: this.panelLift } : {},
+        ...this.focus === 'panel' ? { selected } : {},
         ...this.listingFailure === undefined ? {} : { failure: this.listingFailure },
       }))
     }
@@ -2731,8 +2747,9 @@ export class TuiApp {
    */
   private updateTicker(): void {
     const jobsTicking = this.backgroundJobs.some(isLive)
-    if (!this.stopped && this.deps.ctx.fiber.state === FiberState.ACTIVE
-      && (this.turnStartedAt !== undefined || this.subagentsStale || this.panelView.ticking || jobsTicking)) {
+    const active = this.turnStartedAt !== undefined || this.toolStartedAt.size > 0
+      || this.subagentsStale || this.panelView.ticking || jobsTicking
+    if (!this.stopped && this.deps.ctx.fiber.state === FiberState.ACTIVE && active) {
       this.ticker ??= this.deps.tick(() => { this.onTick() }, this.deps.liveRefreshMs)
       return
     }
@@ -2749,6 +2766,52 @@ export class TuiApp {
     this.refreshSubagentPanel()
     if (this.backgroundJobs.some(isLive)) this.refreshJobs()
     if (this.turnStartedAt !== undefined) this.refreshFooter()
+    this.refreshRunningToolElapsed()
+  }
+
+  /**
+   * Pull new output bytes for a running foreground shell job without moving
+   * the model cursor, updating its card's fixed three-row tail window.
+   * @param jobId - the registered job id.
+   * @param entry - linked card id and incremental read state.
+   */
+  private pullLiveShellOutput(jobId: JobId, entry: { callId: ToolCallId; tail: LiveTailState }): void {
+    const jobs = this.deps.ctx.get('jobs')
+    if (jobs === undefined) return
+    const block = this.toolBlocks.get(entry.callId)
+    // A result or a removed card leaves the link behind, to be dropped here before anything is read.
+    if (block === undefined || block.outcome.kind !== 'running') {
+      this.liveShellJobs.delete(jobId)
+      return
+    }
+    try {
+      const read = jobs.readAt(jobId, entry.tail.offset, this.agent.session.id)
+      block.setLiveShellTail(applyJobOutput(entry.tail, read))
+      this.tui.requestRender()
+    } catch (error: unknown) {
+      if (error instanceof JobError) {
+        // Removed or foreign jobs fall back cleanly to elapsed time only.
+        this.liveShellJobs.delete(jobId)
+        return
+      }
+      throw error
+    }
+  }
+
+  /** Update elapsed durations on running tool cards and the live activity line. */
+  private refreshRunningToolElapsed(): void {
+    if (this.toolStartedAt.size === 0 && this.loaderStartedAt === undefined) return
+    const now = this.deps.now()
+    let changed = this.toolStartedAt.size > 0
+    for (const [callId, startedAt] of this.toolStartedAt) {
+      this.toolBlocks.get(callId)?.setLiveElapsed(formatElapsed(Math.max(0, now - startedAt)))
+    }
+    // Rewriting a line above the window clears the scrollback, and a prompt can push this one there between frames.
+    if (this.loaderStartedAt !== undefined && this.loaderMounted() && !this.loaderAboveWindow && !this.modals.isActive()) {
+      this.refreshLoader()
+      changed = true
+    }
+    if (changed) this.tui.requestRender()
   }
 
   private statusFacts(): ReturnType<typeof readStatusFacts> {
@@ -2898,7 +2961,12 @@ export class TuiApp {
    */
   private onJobEvent(event: JobEvent): void {
     this.backgrounder.observe(event)
-    if (event.type === 'output') return
+    if (event.type === 'output') {
+      const entry = this.liveShellJobs.get(event.id)
+      if (entry !== undefined) this.pullLiveShellOutput(event.id, entry)
+      return
+    }
+    if (event.type === 'removed') this.liveShellJobs.delete(event.job.id)
     const { job } = event
     if (job.owner !== undefined && job.owner !== this.agent.session.id) return
     this.refreshJobs()
@@ -3311,6 +3379,8 @@ export class TuiApp {
    */
   private onKey(data: string): { consume: true } | undefined {
     if (isKeyRelease(data)) return { consume: true }
+    // A hidden prompt must never accept a choice, even when it already has focus.
+    if (this.tui.tooNarrow && !matchesKey(data, 'ctrl+c')) return { consume: true }
     // An armed quit lasts exactly as long as its own line is on screen, and
     // the next key drops it wherever the keyboard is: only a second `Ctrl+C`
     // reads it, and any other key takes the line down with it.
@@ -3379,7 +3449,7 @@ export class TuiApp {
    * @param step - -1 for up, 1 for down.
    */
   private onScroll(step: -1 | 1): void {
-    if (this.screenPage !== undefined) return
+    if (this.tui.tooNarrow || this.screenPage !== undefined) return
     if (this.modals.isActive() || this.queuedModals > 0) return
     if (this.reader === undefined) this.openReader()
     if (!this.readerScreen.active) return
@@ -3394,24 +3464,32 @@ export class TuiApp {
    * wherever the shell left the cursor, so the frame line under the click is
    * placed by asking the terminal where its cursor is: the renderer left it on
    * a known frame line, and the click is that many rows away. The keys are
-   * read from the frame written when the click arrived, so a frame drawn
-   * while the terminal answers cannot move the target.
+   * and fold rows are read from the frame written when the click arrived, so
+   * a frame drawn while the terminal answers cannot move the target.
    * @param pointer - the terminal the click was reported on, which presses the key.
    * @param cell - the clicked cell.
    */
   private onClick(pointer: PointerTerminal, cell: Cell): void {
+    if (this.tui.tooNarrow) return
     if (this.readerScreen.active) {
       const key = this.readerScreen.keyAt(cell.row, cell.column)
       if (key !== undefined) pointer.press(key)
       return
     }
     const frame = this.tui.keyFrame()
+    const folds = this.foldHits
     pointer.locateCursor((cursorRow) => {
       // The reader can take the terminal while the report is on its way, and
       // its screen draws none of the keys this frame recorded.
       if (this.readerScreen.active) return
-      const key = keyAt(frame.keys, frame.cursorLine + cell.row - cursorRow, cell.column)
-      if (key !== undefined) pointer.press(key)
+      const clickedLine = frame.cursorLine + cell.row - cursorRow
+      const key = keyAt(frame.keys, clickedLine, cell.column)
+      if (key !== undefined) {
+        pointer.press(key)
+        return
+      }
+      const hit = folds.find(entry => entry.line === clickedLine)
+      if (hit !== undefined) this.toggleBlock(hit.block, hit.aboveWindow)
     })
   }
 
@@ -3631,7 +3709,8 @@ export class TuiApp {
       age: () => clock.age(),
       style: () => this.fadeStyle,
     })
-    this.toast = { handle: this.tui.showOverlay(pane, toastOverlay(text, () => toastDrawable(this.viewportFloor))), clock }
+    const visible = (): boolean => !this.tui.tooNarrow && toastDrawable(this.viewportFloor)
+    this.toast = { handle: this.tui.showOverlay(pane, toastOverlay(text, visible)), clock }
     this.motions.add(clock)
     this.updateFadeTicker()
     return clock.lifetimeMs()
@@ -3757,7 +3836,7 @@ export class TuiApp {
   private paintReader(): void {
     const open = this.reader
     if (open === undefined || !this.readerScreen.active) return
-    this.readerScreen.paint(open.pane.render(Math.max(1, this.deps.terminal.columns)))
+    this.readerScreen.paint(this.tui.tooNarrow ? [RESIZE_MARK] : open.pane.render(this.deps.terminal.columns))
   }
 
   /**
@@ -4242,6 +4321,25 @@ export class TuiApp {
   }
 
   /**
+   * Toggle one clicked tool card's or context block's fold state, or open the
+   * reader when that block has scrolled above the repaint window.
+   * @param block - the clicked block.
+   * @param aboveWindow - whether the block starts above the repaint floor.
+   */
+  private toggleBlock(block: ToolBlock | ContextBlock, aboveWindow: boolean): void {
+    if (aboveWindow) {
+      const index = navigableBlocks(this.chat.children).indexOf(block)
+      if (index !== -1) {
+        this.notice(ABOVE_WINDOW_NOTICE)
+        this.openReader({ block: index, part: 0 })
+      }
+      return
+    }
+    block.setExpanded(!block.isExpanded())
+    this.tui.requestRender()
+  }
+
+  /**
    * Handle a submitted editor line: a `/` line runs a command, a nonempty `!`
    * / `!!` line runs in the terminal, and anything else becomes a user message.
    * A one-shot subagent view takes only commands: any other line is refused
@@ -4545,7 +4643,7 @@ export class TuiApp {
     const argument = space === -1 ? '' : line.slice(space + 1).trim()
     switch (name) {
       case 'help':
-        this.showHelp()
+        this.showHelp(argument)
         return
       case 'btw':
         await this.openAside(argument)
@@ -4791,12 +4889,23 @@ export class TuiApp {
    * answers beside its name. Every legend is the one its own surface draws,
    * read from the module that owns it, so this list cannot name a key the
    * screen names differently.
+   * @param argument - empty for the grouped commands and keys, `keys` for the
+   * keys alone, or one command name for that command in full.
    */
-  private showHelp(): void {
+  private showHelp(argument: string): void {
     const palette = this.deps.palette
-    const rows = this.completableCommands()
-      .map(command => `/${command.name.padEnd(12)} ${paintKeys(palette, command.description, palette.dim, 'prose')}`)
-    this.chat.addChild(new Text([...rows, '', ...helpKeyLines().map(line => paintKeys(palette, line))].join('\n'), 0, 1))
+    if (argument === 'keys') {
+      this.showBlock(helpKeyLines().map(line => paintKeys(palette, line)))
+      return
+    }
+    if (argument !== '') {
+      const name = argument.replace(/^\//u, '')
+      const command = this.completableCommands().find(candidate => candidate.name === name)
+      if (command === undefined) this.notice(`unknown command /${name}`, 'error')
+      else this.showBlock(formatHelpCommand(command, palette))
+      return
+    }
+    this.chat.addChild(new HelpBlock(this.completableCommands(), helpKeyLines(), palette))
     this.tui.requestRender()
   }
 
@@ -5673,7 +5782,7 @@ export class TuiApp {
   ): Promise<ApprovalOutcome> {
     // The logged call, when the request names one, shows what the tool is about to do.
     const args = callId === undefined ? undefined : this.toolArguments.get(callId)
-    const detail = args === undefined ? [] : toolCallText(JSON.stringify(args), this.presentCall(toolName, args), toolName).lines
+    const detail = args === undefined ? [] : toolCallText(JSON.stringify(args), this.presentCall(toolName, args), toolName, 'standalone').lines
     // The approval service logs the question and its outcome, and the log draws the outcome line.
     return this.showModal(new ApprovalPrompt(this.deps.palette, toolName, reason, detail), signal)
   }
@@ -6028,18 +6137,6 @@ export class TuiApp {
   }
 
   /**
-   * The lift the subagent panel's selected row is drawn with. The panel's
-   * text is built when something changes it rather than once per frame, so
-   * this is also what the fade tick compares against to know it must build it
-   * again.
-   * @returns the level, and the settled one whenever the panel does not hold
-   * the keyboard.
-   */
-  private panelLiftNow(): MotionLevel {
-    return this.focus === 'panel' ? this.markLift() : 0
-  }
-
-  /**
    * Arm the fade tick while streamed text or a card still draws below the last
    * brightness level and disarm it otherwise, so a session that is not
    * streaming runs no fade timer. Exactly one runs at a time, and a stopped
@@ -6096,20 +6193,31 @@ export class TuiApp {
     const wanted: HeldSection | undefined = section !== undefined && this.focus === 'transcript'
       ? { block: section.block, part: section.cursor.part, level: this.markLift() }
       : undefined
-    const fades = this.fadesMoving() || this.streaming?.spinning() === true || this.spinners.size > 0
+    // Running cards count too: their clock and output stop at rows the window has passed.
+    const fades = this.fadesMoving() || this.streaming?.spinning() === true || this.spinners.size > 0 || this.toolStartedAt.size > 0
     // The walk reads the frame that was just built, so applying one change
     // cannot move the line another change is judged against.
     let start = this.header.render(width).length
     let wantedStart: number | undefined
     let changed = false
+    const foldHits: { line: number; block: ToolBlock | ContextBlock; aboveWindow: boolean }[] = []
     for (const child of this.chat.children) {
+      const floor = repaintFloor(start, viewportTop)
       if (isSectionSource(child) && child === wanted?.block) wantedStart = start
-      if (child instanceof ContextUsageBlock) child.setRepaintFloor(repaintFloor(start, viewportTop))
+      if (child instanceof ContextUsageBlock) child.setRepaintFloor(floor)
       if (fades && (child instanceof AssistantBlock || child instanceof ToolBlock)) {
-        if (child.setRepaintFloor(repaintFloor(start, viewportTop))) changed = true
+        if (child.setRepaintFloor(floor)) changed = true
       }
-      start += child.render(width).length
+      const rendered = child.render(width)
+      if (child instanceof ToolBlock || child instanceof ContextBlock) {
+        const offset = child.foldLine()
+        if (offset !== undefined) foldHits.push({ line: start + offset, block: child, aboveWindow: floor > 0 })
+      }
+      start += rendered.length
     }
+    this.foldHits = foldHits
+    // The status slot follows the chat, and its activity line opens with a blank row.
+    this.loaderAboveWindow = viewportTop > start + 1
     // A block that carries the mark right now was inside the window when this
     // guard put it there, and the window the guard is handed already covers
     // what this frame will impose, so taking the mark off again is repaintable.
@@ -6140,10 +6248,6 @@ export class TuiApp {
     this.reasoningTail?.tick()
     this.blockFades.tick()
     if (this.toast?.clock.expired() === true) this.hideToast()
-    // The panel's text is built when something changes it, so its own lift is
-    // what tells this period to build it again; every other surface reads the
-    // level while it renders.
-    if (this.panelLift !== this.panelLiftNow()) this.refreshSubagentPanel()
     if (this.activitySlot.children.length > 0) this.refreshActivityBoard()
     this.contextUsageBlock?.tick()
     if (this.contextUsageBlock?.needsRepaint() === false) this.contextUsageBlock = undefined
@@ -6204,7 +6308,7 @@ export class TuiApp {
               this.setStreamActivity('writing')
             } else if (chunk.blockType === 'tool-call') {
               this.finishReasoningPace()
-              if (!isCallingActivity(this.loaderActivity)) this.setLoaderActivity(callingActivity(undefined))
+              if (!this.loaderCalling) this.setLoaderActivity(toolActivityLabel(undefined), undefined, true)
             } else if (chunk.blockType !== 'reasoning') {
               this.finishReasoningPace()
             }
@@ -6325,8 +6429,20 @@ export class TuiApp {
         const { callId, name, arguments: argumentsJson } = event.data
         this.toolStreamArgs.delete(callId)
         this.pendingToolNames.set(callId, name)
-        this.setLoaderActivity(callingActivity(name))
+        // A view rebuilt over a running session times its open calls from the log.
+        if (this.replaying && this.agent.status === 'running') this.toolStartedAt.set(callId, event.time)
         this.upsertToolCard(callId, name, argumentsJson)
+        this.setLoaderActivity(this.toolActivity(callId, name), this.toolStartedAt.get(callId), true)
+        break
+      }
+      case 'job/registered': {
+        const callId = event.data.toolCall?.callId
+        if (callId === undefined) break
+        const block = this.toolBlocks.get(callId)
+        if (block === undefined || block.outcome.kind !== 'running' || toolFamily(block.name) !== 'shell') break
+        const entry = { callId, tail: createLiveTailState() }
+        this.liveShellJobs.set(event.data.jobId, entry)
+        this.pullLiveShellOutput(event.data.jobId, entry)
         break
       }
       case 'tool/result': {
@@ -6346,8 +6462,10 @@ export class TuiApp {
           const patch = block.name === 'apply_patch'
           const meta = event.data.meta
           const stopped = patch && typeof meta === 'object' && meta !== null && !Array.isArray(meta) && meta.stopped === true
-          const body = withFailureReason(toolResultBody(view, result.content, patch), isError ? event.data.error?.reason : undefined)
-          block.setResult(body.lines, isError || stopped, body.code, body.diff, body)
+          const reason = isError ? event.data.error?.reason : undefined
+          const body = withFailureReason(toolResultBody(view, result.content, patch, block.title), reason)
+          const outcome = toolOutcomeFromResult(view, isError, stopped)
+          block.setResult(body.lines, outcome.kind === 'failed', body.code, body.diff, body, outcome)
         } else {
           block.setBackground([`${BACKGROUND_GLYPH} moved to the background as ${moved} · /jobs lists it`])
         }
@@ -6355,11 +6473,16 @@ export class TuiApp {
         this.updateSpinTicker()
         this.trackReveal(block)
         this.pendingToolNames.delete(result.toolCallId)
+        this.toolStartedAt.delete(result.toolCallId)
+        this.updateTicker()
         this.syncLoaderFromPendingTools()
         break
       }
       case 'turn/end': {
         this.turnStartedAt = undefined
+        this.toolStartedAt.clear()
+        this.liveShellJobs.clear()
+        this.loaderStartedAt = undefined
         this.updateTicker()
         this.endFade()
         this.clearLiveUsage()
@@ -6528,11 +6651,33 @@ export class TuiApp {
   }
 
   /**
-   * Replace the spinner's activity word and redraw its live ↑↓ suffix.
-   * @param activity - `thinking`, `writing`, `calling` / `calling <name>`, or a retry notice.
+   * Plain working phrase for `callId`, using its parsed call presentation
+   * once available.
+   * @param callId - the tool call id.
+   * @param name - the tool name.
+   * @returns a phrase such as `Running the API tests`.
    */
-  private setLoaderActivity(activity: string): void {
+  private toolActivity(callId: ToolCallId | '', name: string): string {
+    if (callId === '') return toolActivityLabel(name)
+    const args = this.toolArguments.get(callId)
+    const view = args === undefined ? undefined : this.presentCall(name, args)
+    return toolActivityLabel(name, view === undefined ? undefined : {
+      title: view.title,
+      ...'description' in view && typeof view.description === 'string' ? { description: view.description } : {},
+    })
+  }
+
+  /**
+   * Replace the spinner's activity word and redraw its elapsed and ↑↓ suffix.
+   * @param activity - plain activity phrase or a retry notice.
+   * @param startedAt - explicit start timestamp when tracking a known tool call.
+   */
+  private setLoaderActivity(activity: string, startedAt?: number, calling = false): void {
+    const changed = activity !== this.loaderActivity
     this.loaderActivity = activity
+    this.loaderCalling = calling
+    if (startedAt !== undefined) this.loaderStartedAt = startedAt
+    else if (changed) this.loaderStartedAt = this.deps.now()
     this.refreshLoader()
   }
 
@@ -6543,18 +6688,22 @@ export class TuiApp {
    * @param activity - `thinking` for reasoning, `writing` for visible text.
    */
   private setStreamActivity(activity: 'thinking' | 'writing'): void {
-    if (isCallingActivity(this.loaderActivity)) return
+    if (this.loaderCalling) return
     this.setLoaderActivity(activity)
   }
 
   /**
-   * Draw `calling <name>` for the most recently remembered in-flight tool,
-   * or `thinking` when none remain.
+   * Draw the plain working phrase for the most recently remembered in-flight
+   * tool, or `thinking` when none remain.
    */
   private syncLoaderFromPendingTools(): void {
-    let name: string | undefined
-    for (const candidate of this.pendingToolNames.values()) name = candidate
-    this.setLoaderActivity(name === undefined ? 'thinking' : callingActivity(name))
+    let last: [ToolCallId, string] | undefined
+    for (const entry of this.pendingToolNames.entries()) last = entry
+    if (last === undefined) {
+      this.setLoaderActivity('thinking')
+      return
+    }
+    this.setLoaderActivity(this.toolActivity(last[0], last[1]), this.toolStartedAt.get(last[0]), true)
   }
 
   /**
@@ -6565,8 +6714,12 @@ export class TuiApp {
     this.streamedChars = 0
     this.usageExact = false
     this.liveUsage = { inputTokens: this.seedLiveSend(), outputTokens: 0 }
-    if (this.pendingToolNames.size === 0) this.loaderActivity = 'thinking'
-    else this.syncLoaderFromPendingTools()
+    if (this.pendingToolNames.size === 0) {
+      this.loaderActivity = 'thinking'
+      this.loaderCalling = false
+    } else {
+      this.syncLoaderFromPendingTools()
+    }
     this.refreshLiveUsage()
   }
 
@@ -6631,7 +6784,7 @@ export class TuiApp {
     const activity = this.loaderActivity
     if (this.deps.reducedMotion || !message.startsWith(activity)) return paintKeys(palette, message, palette.dim, 'prose')
     const now = this.deps.now()
-    const glyph = spinnerFrame(ACTIVITY_SPINNERS[activityStatus(activity)], now, this.deps.spinnerMs)
+    const glyph = spinnerFrame(ACTIVITY_SPINNERS[activityStatus(activity, this.loaderCalling)], now, this.deps.spinnerMs)
     const rest = message.slice(activity.length)
     return `${palette.accent(glyph)} ${shimmer(palette, activity, now, this.deps.spinnerMs)}${rest === '' ? '' : paintKeys(palette, rest, palette.dim, 'prose')}`
   }
@@ -6644,6 +6797,9 @@ export class TuiApp {
    */
   private refreshLoader(): void {
     const parts = [this.loaderActivity]
+    if (this.loaderStartedAt !== undefined && this.loaderCalling) {
+      parts.push(`· ${formatElapsed(Math.max(0, this.deps.now() - this.loaderStartedAt))}`)
+    }
     if (this.compacting !== undefined) parts.push(COMPACTION_LOADER_DETAIL)
     const suffix = formatLiveUsage(this.liveUsage)
     if (suffix !== '') parts.push(suffix)
@@ -6653,18 +6809,18 @@ export class TuiApp {
 
   /**
    * Label the spinner for a tool-call delta before its card is paced.
-   * A known name becomes `calling <name>` and is remembered until the call
-   * settles; a delta that has not named a tool yet says `calling`, and does
-   * not replace a label that already names one.
+   * A known name becomes its plain working phrase and is remembered until the
+   * call settles; a delta that has not named a tool yet says `Working`, and
+   * does not replace a label that already names one.
    * @param chunk - one `tool-call-delta` of the live assistant stream.
    */
   private noteStreamedToolCall(chunk: Extract<StreamChunk, { type: 'tool-call-delta' }>): void {
     const name = this.streamedToolName(chunk)
     if (name !== undefined) {
       if (chunk.id !== '') this.pendingToolNames.set(chunk.id, name)
-      this.setLoaderActivity(callingActivity(name))
-    } else if (!isCallingActivity(this.loaderActivity)) {
-      this.setLoaderActivity(callingActivity(undefined))
+      this.setLoaderActivity(this.toolActivity(chunk.id, name), chunk.id === '' ? undefined : this.toolStartedAt.get(chunk.id), true)
+    } else if (!this.loaderCalling) {
+      this.setLoaderActivity(toolActivityLabel(undefined), undefined, true)
     }
   }
 
@@ -6731,6 +6887,15 @@ export class TuiApp {
       return
     }
     const block = new ToolBlock(this.theme, name, call, this.turn)
+    // A step that only calls tools commits a message that draws nothing, which does not part two cards.
+    const above = this.chat.children.findLast(child => !(child instanceof AssistantBlock && child.blank()))
+    block.setStacked(above instanceof ToolBlock)
+    if (!this.replaying) {
+      const startedAt = this.deps.now()
+      this.toolStartedAt.set(callId, startedAt)
+      block.setLiveElapsed('0s')
+      this.updateTicker()
+    }
     if (isSubagentTool(name)) block.setSubagent(subagentRowFacts(args))
     block.setExpanded(this.toolsExpanded)
     this.toolBlocks.set(callId, block)
@@ -6754,10 +6919,12 @@ export class TuiApp {
       this.toolArguments.delete(callId)
       this.toolStreamArgs.delete(callId)
       this.pendingToolNames.delete(callId)
+      this.toolStartedAt.delete(callId)
     }
     this.unconfirmedTools.clear()
     this.updateFadeTicker()
     this.updateSpinTicker()
+    this.updateTicker()
     this.syncLoaderFromPendingTools()
     return true
   }

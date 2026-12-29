@@ -115,9 +115,9 @@ describe('the live subagent panel', () => {
     const screen = await test.screen()
     expect(screen).toContain('subagents · 3 listed')
     expect(screen).toContain('↑↓ children · Enter opens · Tab regions · Esc input')
-    expect(panelRow(screen, 'session-kid')).toBe('session-kid · one-shot · resident · running · 1m12s · ↑1.2k ↓300')
-    expect(panelRow(screen, 'reviewer')).toBe('reviewer · continuable · resident · completed · 8s · ↑1.2k ↓300')
-    expect(panelRow(screen, 'session-broken')).toBe('session-broken · unreadable: corrupt')
+    expect(panelRow(screen, 'session-kid')).toBe('❯ ● session-kid · one-shot · resident · running · 1m12s · ↑1.2k ↓300')
+    expect(panelRow(screen, 'reviewer')).toBe('✓ reviewer · continuable · resident · completed · 8s · ↑1.2k ↓300')
+    expect(panelRow(screen, 'session-broken')).toBe('⊘ session-broken · unreadable: corrupt')
   })
 
   it('advances the elapsed readouts on a tick that carries no other change', async () => {
@@ -569,7 +569,7 @@ describe('the live subagent panel', () => {
     await reconcile(test, kid)
     test.terminal.type(KEY.shiftDown)
     await test.settle()
-    expect(panelRow(await test.screen(), 'session-kid')).toBe('session-kid · one-shot · resident · running')
+    expect(panelRow(await test.screen(), 'session-kid')).toBe('❯ ● session-kid · one-shot · resident · running')
   })
 
   it('keeps the rows and reports a rejected listing once per reason', async () => {

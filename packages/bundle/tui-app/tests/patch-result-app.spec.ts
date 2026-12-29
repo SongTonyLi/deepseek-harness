@@ -28,7 +28,7 @@ describe('patch result cards', () => {
   it.each(cases)('shows $name results live and after replay', async (scenario) => {
     const { text, meta, expected } = scenario
     const failed = scenario.name === 'stopped' || scenario.name === 'error'
-    const glyph = `\u001b[38;5;${failed ? '210' : '149'}m◆\u001b[39m`
+    const glyph = `\u001b[38;5;${failed ? '210' : '149'}m${failed ? '✗' : '◆'}\u001b[39m`
     const live = await bench({ before, toolPreviewLines: 50, color: true, reducedMotion: true })
     live.appendToolCall('patch', 'apply_patch', { input })
     live.appendToolResult('patch', [{ type: 'text', text }], scenario.name === 'error', meta)
@@ -36,6 +36,7 @@ describe('patch result cards', () => {
     try {
       const liveScreen = await live.screen()
       for (const fragment of expected) expect(liveScreen).toContain(fragment)
+      if (failed) expect(liveScreen).toContain('· failed')
       expect(live.terminal.output).toContain(glyph)
     } finally {
       live.app.stop()
@@ -46,6 +47,7 @@ describe('patch result cards', () => {
     try {
       const screen = await replay.screen()
       for (const fragment of expected) expect(screen).toContain(fragment)
+      if (failed) expect(screen).toContain('· failed')
       expect(replay.terminal.output).toContain(glyph)
     } finally {
       replay.app.stop()

@@ -210,12 +210,12 @@ describe('tui profile keyless smoke', () => {
       ].join('\n'))
       const run = await runTuiScript(cwd, ['--patch', localSandbox], [
         { marker: 'cli-mock/cli-mock', keys: SHIFT_DOWN },
-        { marker: 'permission auto', keys: ESCAPE },
+        { marker: 'effort default · auto', keys: ESCAPE },
         { marker: 'Shift+↑ read · Shift+↓ status', keys: `default-auto tool${ENTER}` },
         { marker: 'CLI tool round trip complete: CLI_TOOL_ROUND_TRIP', keys: '' },
       ], configPath, { DSH_PERMISSION_MODE: undefined })
       expect(run.exitCode, `stderr:\n${run.stderr}\nstdout:\n${run.stdout}`).toBe(0)
-      expect(run.stdout).toContain('permission auto')
+      expect(run.stdout).toContain('effort default · auto · ')
       expect(run.stdout).toContain('❯ default-auto tool')
       expect(run.stdout).toContain('CLI tool round trip complete: CLI_TOOL_ROUND_TRIP')
       expect(await readFile(join(cwd, '.auto-review-requests'), 'utf8')).toBe('reviewed\n')
@@ -233,7 +233,7 @@ describe('tui profile keyless smoke', () => {
         { marker: '❯ second ask', keys: '' },
         { marker: 'CLI tool round trip complete', keys: '' },
         // The running footer inserts a turn segment; its absence means the turn ended and /compact is accepted.
-        { marker: 'effort off · …/T/', keys: `/compact${ENTER}` },
+        { marker: 'effort off · danger-full-access · …/T/', keys: `/compact${ENTER}` },
         // The summary is folded under the account, so its first row is the last one drawn.
         { marker: 'CLI_COMPACTION_SUMMARY', keys: '' },
       ])

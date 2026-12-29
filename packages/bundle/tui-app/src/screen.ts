@@ -57,8 +57,11 @@ const SETTLE_PASSES = 2
  */
 export const PAGE_MARGIN_COLUMNS = 1
 
-/** Columns a frame keeps for the tree before the margins are worth their cost. */
+/** Below this width the padded editor can recurse while wrapping a single wide grapheme. */
 const MIN_CONTENT_COLUMNS = 8
+
+/** One cell asking the user to widen the terminal, common to both screens. */
+export const RESIZE_MARK = '↔'
 
 /**
  * The columns the tree lays out in at a terminal width, which is what every
@@ -180,6 +183,11 @@ export class GuardedMainScreen extends TuiMainScreen {
     private readonly guard: (viewportTop: number, width: number, frameLines: number) => boolean,
   ) {
     super(terminal, showHardwareCursor)
+  }
+
+  /** Whether the terminal can show only the resize marker, not interactive controls. */
+  get tooNarrow(): boolean {
+    return this.terminal.columns < MIN_CONTENT_COLUMNS
   }
 
   /**
@@ -313,6 +321,7 @@ export class GuardedMainScreen extends TuiMainScreen {
    * against its own geometry.
    */
   override render(width: number): string[] {
+    if (width < MIN_CONTENT_COLUMNS) return [RESIZE_MARK]
     const content = pageContentWidth(width)
     const margin = pageMargin(width)
     // The renderer moves `previousViewportTop` only while it writes a frame, so

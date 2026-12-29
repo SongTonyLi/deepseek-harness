@@ -6603,7 +6603,11 @@ export interface Config {
   prompt?: string
   /** A persisted session id to resume instead of starting a new session. */
   resume?: string
-  /** Collapsed tool-card body rows before `Space` on the focused card, or `Ctrl+O`, expands them. */
+  /**
+   * Body rows a folded tool card draws before `Space` on the focused card, or
+   * `Ctrl+O`, expands it. A settled `read` or search card folds to its
+   * headline whatever the value, and a shell card keeps the end of its output.
+   */
   toolPreviewLines: number
   /**
    * Rows a system prompt or an injected context block draws in the transcript
@@ -6756,7 +6760,9 @@ export interface Config {
    * and plain click-drag to the application instead of scrolling its
    * scrollback or selecting text. The wheel opens and scrolls the full-screen
    * reader unless a modal prompt is open. Most terminals still scroll native
-   * scrollback and select text with `Shift` held (`Option` in iTerm2).
+   * scrollback and select text with `Shift` held (`Option` in iTerm2). A click
+   * on a card's fold row toggles that card alone, or opens it in the reader
+   * once it has scrolled above the repaint window.
    */
   mouse: boolean
   /** Permit local default-browser handoff for authorization pages. */

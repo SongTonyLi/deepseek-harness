@@ -62,6 +62,10 @@ export interface FooterSegment {
   short?: string
   /** What `Enter` on the segment does. */
   detail: FooterSegmentDetail
+  /** Optional semantic color on the unfocused line (defaults to dim; model/turn keep their fixed roles). */
+  tone?: 'warning' | 'success' | 'dim'
+  /** False for segments shown only on the focused bar (usage totals, unset default effort). */
+  unfocused?: boolean
 }
 
 /** One attachment waiting for the next prompt, as the bar names it. */
@@ -184,8 +188,20 @@ const BRACKET_WIDTH = 2
 /** What ends a line the width cut short; one column, so the mark itself fits. */
 const ELLIPSIS = '…'
 
-/** Facts the unfocused line keeps; every other present segment folds into `+N`. */
-const KEY_SEGMENT_IDS: ReadonlySet<FooterSegmentId> = new Set(['model', 'effort', 'turn', 'context', 'todo', 'workspace'])
+/** Context occupancy percentage at or above which the unfocused bar warns. */
+export const CONTEXT_WARNING_PERCENT = 80
+
+/** Unfocused drop priority, first dropped to last kept when width runs out. `model` and `turn` stay longest. */
+const UNFOCUSED_DROP_ORDER: readonly FooterSegmentId[] = [
+  'workspace',
+  'effort',
+  'todo',
+  'goal',
+  'plan',
+  'attachments',
+  'permission',
+  'context',
+]
 
 /** The command that prints every projection section at once. */
 const STATUS_COMMAND_ROW = '/status prints all of these sections'
@@ -258,6 +274,7 @@ function effortSegment(effort: ModelSelection['reasoningEffort']): FooterSegment
   return {
     id: 'effort',
     label: effortLabel(effort),
+    ...unset ? { unfocused: false } : {},
     detail: printed([
       unset ? 'reasoning effort: the model\'s own default' : `reasoning effort: ${effort}`,
       'Shift+Tab or /effort opens the effort list',
@@ -266,10 +283,9 @@ function effortSegment(effort: ModelSelection['reasoningEffort']): FooterSegment
 }
 
 /**
- * Build the status bar's segments in the order it draws them: model, effort,
- * permission, turn, usage, the projection facts, workspace, attachments. The
- * model, effort, and workspace segments are always present; every other
- * segment needs its fact.
+ * Build the status bar's segments in display order: model, effort (unfocused
+ * only when set), running turn, permission preset, context, todos, goal, plan,
+ * attachments, workspace, and usage (focused bar only).
  * @param inputs - the facts the app read for the bound session.
  * @returns the segments, the model segment first.
  */
@@ -287,23 +303,11 @@ export function buildFooterSegments(inputs: FooterInputs): FooterSegment[] {
       '/model picks the provider and model for the next request',
     ]),
   }, effortSegment(effort)]
-  if (inputs.permission !== undefined) {
-    const projected = permissionLines(facts)
-    segments.push({
-      id: 'permission',
-      label: `permission ${inputs.permission}`,
-      detail: printed([
-        // The projection is the durable source; a profile without it still
-        // knows the preset the permission service reports.
-        ...projected.length === 0 ? [`permission: ${inputs.permission}`] : projected,
-        '/permission opens the permission list',
-      ]),
-    })
-  }
   if (turn !== undefined) {
     segments.push({
       id: 'turn',
       label: `turn ${turn.elapsed}`,
+      tone: 'warning',
       detail: printed([
         `turn ${String(turn.number)}`,
         `started: ${formatTimestamp(turn.startedAt)}`,
@@ -312,30 +316,41 @@ export function buildFooterSegments(inputs: FooterInputs): FooterSegment[] {
       ]),
     })
   }
-  if (inputs.usage !== '') {
+  if (inputs.permission !== undefined) {
+    const projected = permissionLines(facts)
     segments.push({
-      id: 'usage',
-      label: inputs.usage,
-      detail: printed([`this terminal: ${inputs.usage}`, ...usageLines(facts), STATUS_COMMAND_ROW]),
+      id: 'permission',
+      label: inputs.permission,
+      detail: printed([
+        // The projection is the durable source; a profile without it still
+        // knows the preset the permission service reports.
+        ...projected.length === 0 ? [`permission: ${inputs.permission}`] : projected,
+        '/permission opens the permission list',
+      ]),
     })
   }
   for (const part of footerStatus(facts)) {
     if (part.id === 'todo') {
-      segments.push({ id: 'todo', label: part.label, detail: openedPage(todoSummary(facts)) })
+      const done = facts.todos !== undefined && facts.todos.items.length > 0 && facts.todos.done === facts.todos.items.length
+      segments.push({
+        id: 'todo',
+        label: part.label,
+        tone: done ? 'success' : 'dim',
+        detail: openedPage(todoSummary(facts)),
+      })
       continue
     }
     const section = STATUS_SECTIONS[part.id]
+    const tone = part.id === 'context' && facts.context !== undefined && facts.context.percent >= CONTEXT_WARNING_PERCENT
+      ? 'warning'
+      : 'dim'
     segments.push({
       id: part.id,
       label: part.label,
+      ...part.id === 'context' ? { tone } : {},
       detail: printed([...section(facts), STATUS_COMMAND_ROW]),
     })
   }
-  segments.push({
-    id: 'workspace',
-    label: workspaceLabel(inputs.cwd, inputs.home),
-    detail: printed([`workspace: ${inputs.cwd}`]),
-  })
   if (inputs.attachments.length > 0) {
     segments.push({
       id: 'attachments',
@@ -344,6 +359,19 @@ export function buildFooterSegments(inputs: FooterInputs): FooterSegment[] {
         ...inputs.attachments.map(attachment => `${attachment.kind}: ${attachment.name}`),
         `/attach <path> adds one${SEPARATOR}/attach clear drops them all`,
       ]),
+    })
+  }
+  segments.push({
+    id: 'workspace',
+    label: workspaceLabel(inputs.cwd, inputs.home),
+    detail: printed([`workspace: ${inputs.cwd}`]),
+  })
+  if (inputs.usage !== '') {
+    segments.push({
+      id: 'usage',
+      label: inputs.usage,
+      unfocused: false,
+      detail: printed([`this terminal: ${inputs.usage}`, ...usageLines(facts), STATUS_COMMAND_ROW]),
     })
   }
   return segments
@@ -429,62 +457,74 @@ function entryHint(width: number, queue: boolean): string {
 }
 
 /**
- * The key facts that fit the middle of the unfocused line.
- * @param facts - the key labels after the anchor, in bar order.
- * @param hidden - segments the bar folds away whatever the width, because
- * they are not among its key facts.
- * @param room - columns the middle has, the anchor and the hint already taken.
- * @returns the labels to draw, the `+N` token last when anything is folded.
+ * Style one unfocused status-bar segment according to its semantic tone.
+ * @param segment - the segment to draw.
+ * @param palette - the active palette.
+ * @returns styled segment text.
  */
-function middleFacts(facts: readonly string[], hidden: number, room: number): string[] {
-  const drawn: string[] = []
-  let used = 0
-  for (const label of facts) {
-    const cost = visibleWidth(SEPARATOR) + visibleWidth(label)
-    if (used + cost > room) break
-    used += cost
-    drawn.push(label)
+function paintUnfocusedSegment(segment: FooterSegment, palette: Palette): string {
+  if (segment.tone === 'warning') return palette.warning(segment.label)
+  if (segment.tone === 'success') return palette.success(segment.label)
+  return palette.dim(segment.label)
+}
+
+/**
+ * Select the unfocused segments that fit `room`, dropping in
+ * {@link UNFOCUSED_DROP_ORDER} while preserving display order and counting
+ * width-dropped segments as `+N more`.
+ * @param candidates - unfocused-eligible segments after the model anchor.
+ * @param room - columns available after the model anchor and entry hint.
+ * @returns surviving segments and the count dropped for width.
+ */
+function fitMiddleSegments(candidates: readonly FooterSegment[], room: number): { kept: FooterSegment[]; dropped: number } {
+  const dropped = new Set<FooterSegmentId>()
+  const widthOf = (): number => {
+    const active = candidates.filter(segment => !dropped.has(segment.id))
+    const labels = active.map(segment => visibleWidth(segment.label))
+    const more = dropped.size > 0 ? visibleWidth(`+${String(dropped.size)} more`) : 0
+    const count = labels.length + (more > 0 ? 1 : 0)
+    const sum = labels.reduce((total, width) => total + width, 0) + more
+    return sum + count * visibleWidth(SEPARATOR)
   }
-  let folded = hidden + facts.length - drawn.length
-  if (folded === 0) return drawn
-  const token = (): string => `+${String(folded)}`
-  const fits = (): boolean => used + visibleWidth(SEPARATOR) + visibleWidth(token()) <= room
-  // The count itself is a fact: a drawn label gives way so the line can say
-  // how much it is not showing.
-  while (!fits() && drawn.length > 0) {
-    used -= visibleWidth(SEPARATOR) + visibleWidth(drawn.pop() as string)
-    folded += 1
+  for (const id of UNFOCUSED_DROP_ORDER) {
+    if (widthOf() <= room) break
+    if (candidates.some(segment => segment.id === id)) dropped.add(id)
   }
-  if (fits()) drawn.push(token())
-  return drawn
+  return {
+    kept: candidates.filter(segment => !dropped.has(segment.id)),
+    dropped: dropped.size,
+  }
 }
 
 /**
  * The unfocused line, built from both ends inward: the anchored model label,
- * the entry keys reserved at the right edge, and the key facts filling
- * whatever middle is left, every segment they cannot hold folded into `+N`.
+ * the entry keys reserved at the right edge, and present facts dropped by
+ * {@link UNFOCUSED_DROP_ORDER} into `+N more` when width runs out.
  * @param segments - the segments in bar order.
- * @param palette - the palette that distinguishes the model, live facts, and entry keys.
+ * @param palette - the palette that distinguishes the model, warnings, completion, and entry keys.
  * @param width - terminal columns the line must fit.
  * @param queue - whether follow-ups are drawn, which rewrites Shift+↑.
- * @returns one line with colored key facts and dim secondary facts.
+ * @returns one line with priority-dropped facts and dim secondary text.
  */
 function unfocusedLine(segments: readonly FooterSegment[], palette: Palette, width: number, queue: boolean): string {
   const [anchor, ...rest] = segments
   const model = anchorLabel(anchor)
-  const hint = entryHint(width, queue)
-  const reserved = hint === '' ? 0 : visibleWidth(hint) + HINT_GAP
-  const facts = rest.filter(segment => KEY_SEGMENT_IDS.has(segment.id)).map((segment) => {
-    if (segment.id === 'turn') return palette.warning(segment.label)
-    if (segment.id === 'context') return palette.link(segment.label)
-    if (segment.id === 'todo') return palette.success(segment.label)
-    return palette.dim(segment.label)
-  })
-  const drawn = middleFacts(facts, rest.length - facts.length, width - visibleWidth(model) - reserved)
-  const left = [model === '' ? '' : palette.model(model), ...drawn]
-    .filter(token => token !== '').join(palette.dim(SEPARATOR))
-  if (hint === '') return fitLine(left, width)
-  const padding = ' '.repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(hint)))
+  const candidates = rest.filter(segment => segment.unfocused !== false)
+  const leftBeside = (hint: string): string => {
+    const reserved = hint === '' ? 0 : visibleWidth(hint) + HINT_GAP
+    const { kept, dropped } = fitMiddleSegments(candidates, width - visibleWidth(model) - reserved)
+    const middle = kept.map(segment => paintUnfocusedSegment(segment, palette))
+    if (dropped > 0) middle.push(palette.dim(`+${String(dropped)} more`))
+    return [model === '' ? '' : palette.model(model), ...middle]
+      .filter(token => token !== '').join(palette.dim(SEPARATOR))
+  }
+  // The entry keys shorten, then leave, before they would be cut: the model and a running turn are never dropped.
+  const preferred = entryHint(width, queue)
+  const hint = (preferred === '' ? [] : [preferred, ...entryHints({ queue }).slice(-1)])
+    .find(form => visibleWidth(leftBeside(form)) + HINT_GAP + visibleWidth(form) <= width)
+  if (hint === undefined) return fitLine(leftBeside(''), width)
+  const left = leftBeside(hint)
+  const padding = ' '.repeat(width - visibleWidth(left) - visibleWidth(hint))
   return fitLine(`${left}${padding}${paintKeys(palette, hint, palette.link)}`, width)
 }
 

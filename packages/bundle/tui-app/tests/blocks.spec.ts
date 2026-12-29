@@ -87,25 +87,33 @@ describe('blocks', () => {
     expect(lines.slice(2).map(line => line.trimEnd())).toEqual(['  hmm', ''])
   })
 
-  it('colours a subagent row glyph by status, dim for a child handed to the background', () => {
+  it('colours a subagent row glyph by status, deferred for a child handed to the background', () => {
     const on = createPalette(true)
     const block = new ToolBlock({ ...theme, palette: on }, 'subagent', { title: '', lines: [] }, 1)
     block.setSubagent({ description: 'Rank', meta: [] })
-    expect(block.render(40)[1]).toContain(on.warning(SUBAGENT_RUNNING_GLYPH))
+    expect(block.render(40)[1]).toContain(on.warning('●'))
     block.setResult(['answer'], false)
-    expect(block.render(40)[1]).toContain(on.success(SUBAGENT_RUNNING_GLYPH))
+    expect(block.render(40)[1]).toContain(on.success('◆'))
     block.setResult(['started subagent child-1'], false)
-    expect(block.render(40)[1]).toContain(on.dim(SUBAGENT_RUNNING_GLYPH))
+    expect(block.render(40)[1]).toContain(on.dim('◌'))
     block.setResult(['boom'], true)
-    expect(block.render(40)[1]).toContain(on.error(SUBAGENT_RUNNING_GLYPH))
+    expect(block.render(40)[1]).toContain(on.error('✗'))
+    block.setBackground(['◇ moved to the background as tool-1 · /jobs lists it'])
+    expect(block.render(40)[1]).toContain(on.accent('◇'))
   })
 
-  it('draws a tool card header with the status-coloured glyph, the name in the tool colour, and the title in the subject colour', () => {
+  it('draws a tool card header with the outcome glyph, suffix, tool color, and subject color', () => {
     const on = createPalette(true)
     const block = new ToolBlock({ ...theme, palette: on }, 'edit', { title: 'src/a.ts', lines: [] }, 1)
-    expect(block.render(40)[1]).toBe(`${on.warning('◆')} ${on.bold(on.tool('edit'))} ${on.subject('src/a.ts')}`)
+    expect(block.render(40)[1]).toBe(`${on.warning('●')} ${on.bold(on.tool('edit'))} ${on.subject('src/a.ts')}`)
     block.setResult([], true)
-    expect(block.render(40)[1]?.startsWith(on.error('◆'))).toBe(true)
+    expect(block.render(40)[1]).toBe(`${on.error('✗')} ${on.bold(on.tool('edit'))} ${on.subject('src/a.ts')}${on.error(' · failed')}`)
+    block.setResult(['exit 2'], false, undefined, undefined, { shellOutput: true }, { kind: 'exit', code: 2 })
+    expect(block.render(40)[1]).toBe(`${on.warning('◆')} ${on.bold(on.tool('edit'))} ${on.subject('src/a.ts')}${on.warning(' · exit 2')}`)
+    block.setResult(['signal SIGTERM'], false, undefined, undefined, { shellOutput: true }, { kind: 'signal', name: 'SIGTERM' })
+    expect(block.render(48)[1]).toBe(`${on.warning('◆')} ${on.bold(on.tool('edit'))} ${on.subject('src/a.ts')}${on.warning(' · signal SIGTERM')}`)
+    block.setBackground(['◇ moved to the background as job-1 · /jobs lists it'])
+    expect(block.render(48)[1]).toBe(`${on.accent('◇')} ${on.bold(on.tool('edit'))} ${on.subject('src/a.ts')}${on.accent(' · background')}`)
   })
 
   it('draws a steered or injected prompt dim on a darker band', () => {
@@ -150,7 +158,7 @@ describe('blocks', () => {
     expect(block.render(40)[1]).toBe('⠋ bash ls')
     expect(block.setRepaintFloor(2)).toBe(true)
     expect(block.spinning()).toBe(false)
-    expect(block.render(40)[1]).toBe('◆ bash ls')
+    expect(block.render(40)[1]).toBe('● bash ls')
   })
 
   it('draws notices in their tone', () => {
@@ -162,7 +170,7 @@ describe('blocks', () => {
   it('draws reasoning, text, and the interrupted marker as they arrive', () => {
     const trimmed = (lines: string[]): string[] => lines.map(line => line.trimEnd())
     const block = new AssistantBlock(theme, 1)
-    expect(block.render(40)).toEqual([''])
+    expect(block.render(40)).toEqual([])
     block.appendReasoning('thinking ')
     block.appendReasoning('hard\n')
     expect(trimmed(block.render(40))).toEqual(['', '✻ Thinking', '  thinking hard', ''])
@@ -175,15 +183,116 @@ describe('blocks', () => {
 
   it('draws a tool card with its status glyph and folded body', () => {
     const block = new ToolBlock(theme, 'bash', { title: 'ls', lines: ['cwd: /w'] }, 1)
-    expect(block.render(40)).toEqual(['', '◆ bash ls', '  │ cwd: /w', `  │ ${TOOL_RUNNING_ROW}`])
+    expect(block.render(40)).toEqual(['', '● bash ls', '  │ cwd: /w', `  │ ${TOOL_RUNNING_ROW}`])
     block.setResult(['a', 'b', 'c'], false)
-    expect(block.render(40)).toEqual(['', '◆ bash ls', '  │ cwd: /w', '  │ a', '  │ … 2 more rows · Ctrl+O expands'])
+    expect(block.render(40)).toEqual(['', '◆ bash ls', '  │ cwd: /w', '  │ a', '  │ +2 rows'])
+    expect(block.foldLine()).toBe(4)
     block.setExpanded(true)
     expect(block.render(40)).toHaveLength(6)
+    expect(block.foldLine()).toBeUndefined()
     const failed = new ToolBlock(theme, 'bash', { title: '', lines: [] }, 1)
     failed.setResult(['boom'], true)
-    expect(failed.render(40)).toEqual(['', '◆ bash', '  │ boom'])
+    expect(failed.render(40)).toEqual(['', '✗ bash · failed', '  │ boom'])
     failed.invalidate()
+  })
+
+  it('marks the header of a folded summary or subagent card while its empty result section is held', () => {
+    const read = new ToolBlock(theme, 'read', { title: 'a.ts', lines: [] }, 1)
+    read.setResult(['   1│ a'], false, undefined, undefined, { summary: ' · 1 line' })
+    const child = new ToolBlock(theme, 'subagent', { title: '', lines: [] }, 1)
+    child.setSubagent({ description: 'Rank', meta: [] })
+    child.setResult(['answer'], false)
+    for (const block of [read, child]) {
+      block.setHighlight(block.parts().length - 1)
+      expect(block.render(60)[1]?.startsWith('┃ ◆')).toBe(true)
+    }
+  })
+
+  it('offers no fold row on a summary card whose result has no line', () => {
+    const empty = new ToolBlock(theme, 'search', { title: 'TODO', lines: [] }, 1)
+    empty.setResult([], false, undefined, undefined, { summary: ' · 0 matches' })
+    expect(empty.render(60)).toEqual(['', '◆ search TODO · 0 matches'])
+    expect(empty.foldLine()).toBeUndefined()
+  })
+
+  it('draws shell JSON short enough to keep whole as a tree, with no fold row', () => {
+    const tree = jsonTreeText('{"a":1}')
+    if (tree === undefined) throw new Error('expected JSON tree')
+    const shell = new ToolBlock({ ...theme, toolPreviewLines: 8 }, 'bash', { title: '', lines: ['$ cat a.json'] }, 1)
+    shell.setResult(tree.lines, false, undefined, undefined, { json: tree.json, shellOutput: true })
+    expect(shell.render(60)).toEqual(['', '◆ bash', '  │ $ cat a.json', '  │ ╰─ a: 1'])
+    expect(shell.foldLine()).toBeUndefined()
+  })
+
+  it('tags a settled subagent row with its outcome label when it neither finished nor failed', () => {
+    const block = new ToolBlock(theme, 'subagent', { title: '', lines: [] }, 1)
+    block.setSubagent({ description: 'Rank', meta: [] })
+    block.setResult(['exit 2'], false, undefined, undefined, {}, { kind: 'exit', code: 2 })
+    expect(block.render(40)[1]?.endsWith('[exit 2]')).toBe(true)
+  })
+
+  it('draws nothing for a committed message with no text, reasoning, or interrupt mark', () => {
+    const block = new AssistantBlock(theme, 1)
+    block.commit('', '', false)
+    expect(block.render(40)).toEqual([])
+    block.commit('', '', true)
+    expect(block.render(40).map(line => line.trimEnd())).toEqual(['', '[interrupted]'])
+  })
+
+  it('collapses read and search cards to one summary line, keeps shell tail, and stacks consecutive cards', () => {
+    const read = new ToolBlock(theme, 'read', { title: 'src/api/client.ts', lines: [] }, 1)
+    read.setResult(['   1│ a', '   2│ b', '   3│ c', '   4│ d'], false, undefined, undefined, { summary: ' · 4 lines' })
+    expect(read.render(60)).toEqual(['', '◆ read src/api/client.ts · 4 lines'])
+    expect(read.foldLine()).toBe(1)
+    read.setExpanded(true)
+    expect(read.render(60)).toHaveLength(6)
+    expect(read.foldLine()).toBeUndefined()
+
+    const shell = new ToolBlock({ ...theme, toolPreviewLines: 3 }, 'bash', { title: 'tests', lines: ['$ pnpm test'] }, 1)
+    shell.setStacked(true)
+    shell.setResult(['r1', 'r2', 'r3', 'r4', 'r5'], false, undefined, undefined, { shellOutput: true })
+    expect(shell.render(60)).toEqual([
+      '◆ bash tests',
+      '  │ $ pnpm test',
+      '  │ +3 earlier rows',
+      '  │ r4',
+      '  │ r5',
+    ])
+    expect(shell.foldLine()).toBe(2)
+  })
+
+  it('holds a fixed three-row live tail window with elapsed time on a running shell card', () => {
+    const shell = new ToolBlock(theme, 'bash', { title: 'Run the API tests', lines: ['$ pnpm test'] }, 1)
+    shell.setLiveElapsed('4s')
+    shell.setLiveShellTail(['line 1'])
+    expect(shell.render(60)).toEqual([
+      '',
+      '● bash Run the API tests · 4s',
+      '  │ $ pnpm test',
+      '  │ line 1',
+      '  │ ',
+      '  │ ',
+    ])
+    // A tail that reads the same leaves the card as measured.
+    const drawn = shell.render(60)
+    shell.setLiveShellTail(['line 1'])
+    expect(shell.render(60)).toBe(drawn)
+    shell.setLiveShellTail(['line 1', 'line 2', 'line 3', 'line 4'])
+    expect(shell.render(60)).toEqual([
+      '',
+      '● bash Run the API tests · 4s',
+      '  │ $ pnpm test',
+      '  │ line 2',
+      '  │ line 3',
+      '  │ line 4',
+    ])
+    shell.setResult(['done'], false, undefined, undefined, { shellOutput: true })
+    expect(shell.render(60)).toEqual([
+      '',
+      '◆ bash Run the API tests',
+      '  │ $ pnpm test',
+      '  │ done',
+    ])
   })
 
   it('fills a changed row with its own tint and paints the sign apart from it', () => {
@@ -216,7 +325,7 @@ describe('blocks', () => {
     // The palette draws no colour here, so the fill costs the rows nothing.
     expect(block.render(20)).toEqual([
       '',
-      '◆ edit Edit a.ts',
+      '● edit Edit a.ts',
       '  │ a.ts',
       '  │ - old',
       '  │ + fresh',
@@ -232,7 +341,7 @@ describe('blocks', () => {
       '  │ + three',
     ])
     block.setExpanded(false)
-    expect(block.render(60).at(-1)).toBe('  │ … 2 more rows · Ctrl+O expands')
+    expect(block.render(60).at(-1)).toBe('  │ +2 rows')
   })
 
   it('draws a folded subagent card as one row: the tool while it runs, then the outcome at the right edge', () => {
@@ -241,22 +350,24 @@ describe('blocks', () => {
     block.setSubagent({ description: 'Rank endpoints', meta: ['deepseek-chat'] })
     expect(block.render(60)).toEqual(['', `${SUBAGENT_RUNNING_GLYPH} subagent  Rank endpoints deepseek-chat`])
     block.setResult(['the slowest is /search'], false)
-    expect(block.render(40)).toEqual(['', `${SUBAGENT_RUNNING_GLYPH} Rank endpoints deepseek-chat    [done]`])
+    expect(block.render(40)).toEqual(['', '◆ Rank endpoints deepseek-chat    [done]'])
     block.setResult(['started subagent child-1'], false)
-    expect(block.render(40).at(-1)).toMatch(/ \[started\]$/)
+    expect(block.render(40).at(-1)).toMatch(/^◌ .* \[started\]$/)
     block.setResult(['boom'], true)
-    expect(block.render(40).at(-1)).toMatch(/ \[failed\]$/)
+    expect(block.render(40).at(-1)).toMatch(/^✗ .* \[failed\]$/)
     block.setExpanded(true)
     expect(block.render(40)).toContain('  │ boom')
+    expect(block.render(40)[1]).toContain('✗ subagent · failed')
   })
 
   it('draws a call moved to the background with its job row, folded as a subagent row or open as a card', () => {
     const block = new ToolBlock(theme, 'subagent', { title: '', lines: [] }, 1)
     block.setSubagent({ description: 'Rank endpoints', meta: [] })
     block.setBackground(['◇ moved to the background as tool-1 · /jobs lists it'])
-    expect(block.render(40).at(-1)).toMatch(/ \[background\]$/)
+    expect(block.render(40).at(-1)).toMatch(/^◇ .* \[background\]$/)
     block.setExpanded(true)
     expect(block.render(60)).toContain('  │ ◇ moved to the background as tool-1 · /jobs lists it')
+    expect(block.render(60)[1]).toContain('◇ subagent · background')
     expect(block.parts().at(-1)).toEqual({ kind: 'result', rows: ['◇ moved to the background as tool-1 · /jobs lists it'] })
   })
 
@@ -306,7 +417,7 @@ describe('blocks', () => {
     // The run drawn first has climbed further toward the settled color than the one drawn last.
     expect(colors.length).toBeGreaterThanOrEqual(2)
     expect(colors[0]).toBeGreaterThan(colors.at(-1) as number)
-    expect(row.replace(/\u001b\[[0-9;]*m/g, '')).toBe('\u25c6 bash ls -l')
+    expect(row.replace(/\u001b\[[0-9;]*m/g, '')).toBe('● bash ls -l')
   })
 
   it('draws a cut row without the columns past the front, and the rows after it not at all', () => {
@@ -329,19 +440,19 @@ describe('blocks', () => {
     frame(100)
     expect(block.revealFrame()).toBe(false)
     expect(block.revealing()).toBe(false)
-    expect(block.render(40)).toEqual(['', '\u25c6 bash ls', '  \u2502 \u2026'])
+    expect(block.render(40)).toEqual(['', '● bash ls', '  \u2502 \u2026'])
   })
 
   it('flows without color when the card is given no style, or the terminal draws none', () => {
     const plain = new ToolBlock(theme, 'bash', { title: 'ls', lines: [] }, 1)
     const { frame } = flowOut(plain)
     frame(100)
-    expect(plain.render(40)).toEqual(['', '\u25c6 bash ls', '  \u2502 \u2026'])
+    expect(plain.render(40)).toEqual(['', '● bash ls', '  \u2502 \u2026'])
 
     const none = new ToolBlock(theme, 'bash', { title: 'ls', lines: [] }, 1)
     const { frame: noneFrame } = flowOut(none, () => ({ capability: 'none', ramp: [] }))
     noneFrame(100)
-    expect(none.render(40)).toEqual(['', '\u25c6 bash ls', '  \u2502 \u2026'])
+    expect(none.render(40)).toEqual(['', '● bash ls', '  \u2502 \u2026'])
   })
 
   it('flushes the reply tail when the width changes', () => {
@@ -431,7 +542,7 @@ describe('blocks', () => {
     expect(block.setRepaintFloor(2)).toBe(true)
     expect(block.setRepaintFloor(1)).toBe(false)
     // The header sits at index 1, which the floor of 2 keeps out of the trail.
-    expect(block.render(40)[1]).toBe('\u25c6 bash ls')
+    expect(block.render(40)[1]).toBe('● bash ls')
 
     const settled = new ToolBlock(theme, 'bash', { title: 'ls', lines: ['cwd: /w'] }, 1)
     expect(settled.setRepaintFloor(2)).toBe(false)
@@ -509,9 +620,29 @@ describe('navigable sections', () => {
     expect(block.parts()).toEqual([{ kind: 'user', rows: ['read the spec', 'then fix it'] }])
   })
 
+  it('gives a settled message with only white space no row and no section', () => {
+    const block = new AssistantBlock(theme, 2)
+    block.appendText('\n\n')
+    block.commit('\n\n', '', false)
+    expect(block.blank()).toBe(true)
+    expect(block.render(40)).toEqual([])
+    expect(block.parts()).toEqual([])
+    block.commit('', '  \n', false)
+    expect(block.render(40)).toEqual([])
+    expect(block.parts()).toEqual([])
+  })
+
+  it('draws the reasoning of a step alone when its reply is only white space', () => {
+    const block = new AssistantBlock(theme, 2)
+    block.commit('\n\n', 'weighing it up', false)
+    expect(block.parts()).toEqual([{ kind: 'reasoning', rows: ['weighing it up'] }])
+    expect(block.render(40).at(-1)).toBe('')
+    expect(block.render(40).filter(line => line === '')).toHaveLength(2)
+  })
+
   it('reports a message as its reasoning and its Markdown source, reasoning only once it has some', () => {
     const block = new AssistantBlock(theme, 2)
-    expect(block.parts()).toEqual([{ kind: 'reply', rows: [''] }])
+    expect(block.parts()).toEqual([])
     block.appendReasoning('weighing it\nup')
     expect(block.parts()).toEqual([{ kind: 'reasoning', rows: ['weighing it', 'up'] }])
     block.appendText('# done')
@@ -523,11 +654,11 @@ describe('navigable sections', () => {
 
   it('replaces the call half and drops the loading row once the tool answers', () => {
     const block = new ToolBlock(theme, 'read', { title: '', lines: [] }, 1)
-    expect(block.render(40)).toEqual(['', '◆ read', `  │ ${TOOL_RUNNING_ROW}`])
+    expect(block.render(40)).toEqual(['', '● read', `  │ ${TOOL_RUNNING_ROW}`])
     block.setCall('read', { title: 'a.ts', lines: [] })
     expect(block.name).toBe('read')
     expect(block.title).toBe('a.ts')
-    expect(block.render(40)).toEqual(['', '◆ read a.ts', `  │ ${TOOL_RUNNING_ROW}`])
+    expect(block.render(40)).toEqual(['', '● read a.ts', `  │ ${TOOL_RUNNING_ROW}`])
     block.setResult(['ok'], false)
     expect(block.render(40)).toEqual(['', '◆ read a.ts', '  │ ok'])
   })
@@ -596,12 +727,12 @@ describe('the focus gutter', () => {
     long.setHighlight(0)
     // The card holds the focus, so its marker names the key that opens this
     // block alone rather than the one that opens every block.
-    expect(long.render(40)).toEqual(['│ ', '┃ ◆ bash', '┃   │ a', '│   │ … 2 more rows · Space expands'])
+    expect(long.render(40)).toEqual(['│ ', '┃ ◆ bash', '┃   │ a', '│   │ +2 rows'])
     // The result has no drawn row of its own here, so the marker that stands
     // for the rows the fold took carries the mark: a card the inspector
     // reports as marked always marks a line.
     long.setHighlight(1)
-    expect(long.render(40)).toEqual(['│ ', '│ ◆ bash', '│   │ a', '┃   │ … 2 more rows · Space expands'])
+    expect(long.render(40)).toEqual(['│ ', '│ ◆ bash', '│   │ a', '┃   │ +2 rows'])
     long.setExpanded(true)
     expect(long.render(40)).toEqual(['│ ', '│ ◆ bash', '│   │ a', '│   │ b', '┃   │ c'])
     long.setHighlight(0)
@@ -615,7 +746,7 @@ describe('the focus gutter', () => {
     block.setHighlight(0)
     expect(block.render(40)).toEqual([
       '│ ',
-      '┃ \u001b[2m◆ bash ls\u001b[22m',
+      '┃ \u001b[2m● bash ls\u001b[22m',
       '┃ \u001b[2m  │ cwd: /w\u001b[22m',
       `┃ \u001b[2m  │ ${TOOL_RUNNING_ROW}\u001b[22m`,
     ])
@@ -708,7 +839,7 @@ describe('folding a block', () => {
       '  rule 1',
       '  rule 2',
       '  rule 3',
-      '  … 26 more rows · Ctrl+O expands',
+      '  +26 rows',
     ])
     // What the model was given is never cut from what the keyboard reads.
     expect(block.parts()[0]?.rows).toEqual(RULES)
@@ -734,7 +865,7 @@ describe('folding a block', () => {
       '│   sandbox',
       '│   allow python',
       '┃   git',
-      '│   … 2 more rows · Space expands',
+      '│   +2 rows',
     ])
     // A contribution the fold left out entirely has no row of its own to
     // mark, so the marker that stands for the rows the fold took carries the
@@ -748,31 +879,27 @@ describe('folding a block', () => {
       '│',
       '│ ⬡ snapshot · workspace',
       '│   sandbox',
-      '┃   … 3 more rows · Space expands',
+      '┃   +3 rows',
     ])
     cut.setHighlight(0)
     expect(cut.render(40).map(line => line.trimEnd())).toEqual([
       '│',
       '│ ⬡ snapshot · workspace',
       '┃   sandbox',
-      '│   … 3 more rows · Space expands',
+      '│   +3 rows',
     ])
   })
 
   it('counts one row left out in the singular', () => {
     const block = new ContextBlock({ ...theme, contextPreviewLines: 1 }, 'system prompt', [{ kind: 'system', rows: ['keep', 'cut'] }], 0)
-    expect(block.render(40).at(-1)).toBe('  … 1 more row · Ctrl+O expands')
+    expect(block.render(40).at(-1)).toBe('  +1 row')
   })
 
-  it('wraps the marker to the width every other row it draws is wrapped to', () => {
+  it('keeps the compact fold marker within a narrow card width', () => {
     const block = new ContextBlock({ ...theme, contextPreviewLines: 1 }, 'system prompt', [{ kind: 'system', rows: RULES }], 0)
-    // pi-tui refuses to write a line wider than the terminal, so the row that
-    // names the fold is wrapped like the rows it stands for.
-    expect(block.render(24)).toEqual(['', '⬡ system prompt', '  rule 0', '  … 29 more rows ·', '  Ctrl+O expands'])
+    expect(block.render(24)).toEqual(['', '⬡ system prompt', '  rule 0', '  +29 rows'])
     block.setHighlight(0)
-    // The gutter still marks the focused contribution's own row and leaves
-    // every row of the marker to the block.
-    expect(block.render(24)).toEqual(['│ ', '│ ⬡ system prompt', '┃   rule 0', '│   … 29 more rows ·', '│   Space expands'])
+    expect(block.render(24)).toEqual(['│ ', '│ ⬡ system prompt', '┃   rule 0', '│   +29 rows'])
   })
 
   it('is the marker every foldable block carries, and nothing else carries', () => {
@@ -939,8 +1066,9 @@ describe('render reuse', () => {
     const json = new ToolBlock({ ...theme, palette, toolPreviewLines: 2 }, 'mystery', { title: '', lines: [] }, 1)
     json.setResult(tree.lines, false, undefined, undefined, { json: tree.json, shellOutput: true })
     const rendered = json.render(80)
-    expect(rendered[2]).toBe(`  ${palette.dim('│')} ${palette.dim('├─ ')}${palette.tool('ok')}: ${palette.link('true')}`)
-    expect(rendered.at(-1)).toBe(`  ${palette.dim('│')} … 2 more rows · ${palette.italic(palette.accent('Ctrl+O'))} expands`)
+    expect(rendered[2]).toBe(`  ${palette.dim('│')} ${palette.dim('+2 earlier rows')}`)
+    expect(rendered[3]).toBe(`  ${palette.dim('│')} ${palette.dim('   ├─ ')}${palette.heading('[0]')}: ${palette.warning('1')}`)
+    expect(rendered[4]).toBe(`  ${palette.dim('│')} ${palette.dim('   ╰─ ')}${palette.heading('[1]')}: ${palette.warning('2')}`)
     expect(json.parts()[1]).toMatchObject({ kind: 'result', rows: tree.lines, json: tree.json, shellOutput: true })
     const titledCall = new ToolBlock({ ...theme, palette }, 'mystery', { title: 'JSON', lines: tree.lines, json: tree.json }, 1)
     expect(titledCall.parts()[0]).toMatchObject({ kind: 'call', json: [undefined, ...tree.json] })
@@ -1070,20 +1198,20 @@ describe('flowing a tool card out', () => {
     // A flow the card has not rendered under waits for the render to measure it.
     expect(block.revealing()).toBe(true)
     expect(block.revealFrame()).toBe(true)
-    expect(block.render(40)).toEqual(['', '\u25c6'])
+    expect(block.render(40)).toEqual(['', '●'])
     expect(block.revealing()).toBe(true)
 
     // The header is nine columns: the front crosses four of them in two milliseconds.
     advance(2)
     expect(block.revealFrame()).toBe(true)
-    expect(block.render(40)).toEqual(['', '\u25c6 bas'])
+    expect(block.render(40)).toEqual(['', '● bas'])
     // The next row starts after the header; a row is drawn from its first column.
     advance(4)
     block.revealFrame()
-    expect(block.render(40)).toEqual(['', '\u25c6 bash ls', '  \u2502 '])
+    expect(block.render(40)).toEqual(['', '● bash ls', '  \u2502 '])
     advance(1)
     block.revealFrame()
-    expect(block.render(40)).toEqual(['', '\u25c6 bash ls', '  \u2502 \u2026'])
+    expect(block.render(40)).toEqual(['', '● bash ls', '  \u2502 \u2026'])
     // Nothing is left to draw, and with no color there is no trail to wait for.
     expect(block.revealFrame()).toBe(false)
     expect(block.revealing()).toBe(false)

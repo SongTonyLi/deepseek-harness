@@ -112,7 +112,7 @@ describe('session commands', () => {
     const screen = test.terminal.text()
     expect(screen).toContain('resumed: session session-older')
     expect(screen).toContain('❯ earlier prompt')
-    expect(screen).toContain('opened-model · effort default')
+    expect(screen).toContain('opened-model · /work')
     typeLine(test.terminal, '/quit')
     expect(test.quits[0]?.agent.session.id).toBe('session-older')
   })
@@ -400,17 +400,19 @@ describe('session commands', () => {
     const test = await bench({
       before: (ctx) => { ctx.provide('permissionPresets', { current: (session: Session) => presets.get(session.id) } as never) },
     })
-    expect(test.terminal.text()).not.toContain('permission')
-    expect(test.terminal.text()).not.toContain('+1')
+    expect(test.terminal.text()).not.toContain('workspace-write')
     presets.set(test.session.id, 'workspace-write')
     test.session.append('permission/preset', { preset: 'workspace-write' })
     await test.settle()
-    // Unfocused, the new permission fact folds into +N rather than crowding the key line.
-    expect(test.terminal.text()).toContain('+1')
+    // Unfocused, the bar names the bare preset; its details keep the label.
+    expect(test.terminal.text()).toContain('test-model · workspace-write')
     expect(test.terminal.text()).not.toContain('permission workspace-write')
     test.terminal.type(KEY.shiftDown)
+    test.terminal.type(KEY.right)
+    test.terminal.type(KEY.right)
+    test.terminal.type(KEY.enter)
     await test.settle()
-    expect(test.terminal.text()).toContain('permission workspace-write')
+    expect(test.terminal.text()).toContain('permission: workspace-write')
   })
 })
 
@@ -435,7 +437,7 @@ describe('attachments', () => {
     typeLine(test.terminal, `/attach ${join(dir, 'shot.png')}`)
     await test.settle()
     expect(test.terminal.text()).toContain('attached file notes.txt')
-    expect(test.terminal.text()).toContain('+1')
+    expect(test.terminal.text()).toContain('2 attached')
     typeLine(test.terminal, '/attach')
     await test.settle()
     expect(test.terminal.text()).toContain('attached: notes.txt, shot.png')

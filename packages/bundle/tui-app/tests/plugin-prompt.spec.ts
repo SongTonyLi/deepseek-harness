@@ -39,7 +39,10 @@ function open(tabs: PluginTabs, source: Partial<PluginSource> = {}): { prompt: P
 describe('PluginPrompt', () => {
   it('opens on the plugins when no bundle is listed and names an empty list', () => {
     const { prompt, screen } = open({ bundles: [], plugins: [row('a')] })
+    const colored = createPalette(true, false, 'truecolor')
     expect(screen()).toContain('a description')
+    expect(screen()).toContain('[Plugins (1)]')
+    expect(screen()).toContain(`${colored.bold(colored.accent('❯'))} ${colored.success('[✓]')}`)
     prompt.handleInput(KEY.tab)
     expect(screen()).toContain('no bundles are listed')
     prompt.handleInput(KEY.enter)

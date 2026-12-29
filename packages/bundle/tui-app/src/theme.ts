@@ -99,8 +99,8 @@ const PRESETS: Readonly<Record<ThemePreset, PresetDefinition>> = {
     backgrounds: {
       band: { hex: '#303030', ansi256: 236, indexed: true },
       injectedBand: { hex: '#1c1c1c', ansi256: 234, indexed: true },
-      addedBand: { hex: '#005f00', ansi256: 22, indexed: true },
-      removedBand: { hex: '#5f0000', ansi256: 52, indexed: true },
+      addedBand: { hex: '#20303b', ansi256: 22 },
+      removedBand: { hex: '#37222c', ansi256: 52 },
     },
   },
   'tokyo-night-day': {

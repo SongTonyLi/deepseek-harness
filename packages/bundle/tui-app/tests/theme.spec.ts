@@ -19,13 +19,16 @@ describe('the default theme', () => {
     expect(palette.hue.blue('x')).toBe('\u001b[38;5;111mx\u001b[39m')
   })
 
-  it('keeps the preset colors exact on a truecolor terminal and its tints indexed', () => {
+  it('keeps the preset colors exact on a truecolor terminal and prompt bands indexed', () => {
     const palette = createPalette(true, false, 'truecolor')
     expect(palette.accent('x')).toBe('\u001b[38;2;122;162;247mx\u001b[39m')
     expect(palette.band('x')).toBe('\u001b[48;5;236mx\u001b[49m')
     expect(palette.injectedBand('x')).toBe('\u001b[48;5;234mx\u001b[49m')
-    expect(palette.addedBand('x')).toBe('\u001b[48;5;22mx\u001b[49m')
-    expect(palette.removedBand('x')).toBe('\u001b[48;5;52mx\u001b[49m')
+    expect(palette.addedBand('x')).toBe('\u001b[48;2;32;48;59mx\u001b[49m')
+    expect(palette.removedBand('x')).toBe('\u001b[48;2;55;34;44mx\u001b[49m')
+    const ansi = createPalette(true, false, 'ansi256')
+    expect(ansi.addedBand('x')).toBe('\u001b[48;5;22mx\u001b[49m')
+    expect(ansi.removedBand('x')).toBe('\u001b[48;5;52mx\u001b[49m')
   })
 })
 

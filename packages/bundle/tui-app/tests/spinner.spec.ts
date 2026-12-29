@@ -9,8 +9,7 @@ import {
   THINKING_SPINNER,
   TOOL_SPINNERS,
   activityStatus,
-  callingActivity,
-  isCallingActivity,
+  toolActivityLabel,
   shimmer,
   spinnerFrame,
   staggerPhase,
@@ -142,32 +141,67 @@ describe('spinner frames', () => {
 })
 
 describe('spinner mapping', () => {
-  it('names a tool call on the activity line until its name arrives', () => {
-    expect(callingActivity(undefined)).toBe('calling')
-    expect(callingActivity('')).toBe('calling')
-    expect(callingActivity('bash')).toBe('calling bash')
-    expect(isCallingActivity('calling')).toBe(true)
-    expect(isCallingActivity('calling bash')).toBe(true)
-    expect(isCallingActivity('callings')).toBe(false)
-    expect(isCallingActivity('thinking')).toBe(false)
+  it('names a tool call with plain working phrases', () => {
+    expect(toolActivityLabel(undefined)).toBe('Working')
+    expect(toolActivityLabel('')).toBe('Working')
+    expect(toolActivityLabel('bash')).toBe('Running command')
+    expect(toolActivityLabel('bash', { title: 'pnpm test', description: 'Run the API tests' })).toBe('Running the API tests')
+    expect(toolActivityLabel('bash', { title: 'pnpm test' })).toBe('Running pnpm test')
+    expect(toolActivityLabel('read', { title: 'Read src/api/client.ts' })).toBe('Reading src/api/client.ts')
+    expect(toolActivityLabel('edit', { title: 'Edit src/api/client.ts' })).toBe('Editing src/api/client.ts')
+    expect(toolActivityLabel('write', { title: 'Write src/api/client.ts' })).toBe('Writing src/api/client.ts')
+    expect(toolActivityLabel('apply_patch', { title: 'Apply patch (2 files)' })).toBe('Editing 2 files')
+    expect(toolActivityLabel('grep', { title: 'Grep get\\(' })).toBe('Searching get\\(')
+    expect(toolActivityLabel('web_fetch', { title: 'https://example.com/a' })).toBe('Fetching https://example.com/a')
+    expect(toolActivityLabel('web_search', { title: 'tokyo night' })).toBe('Searching tokyo night')
+    expect(toolActivityLabel('skill', { title: 'Load skill brainstorming' })).toBe('Load skill brainstorming')
+    expect(toolActivityLabel('subagent', { title: 'Audit pickers' })).toBe('Delegating Audit pickers')
+    expect(toolActivityLabel('custom_tool')).toBe('Working on custom_tool')
   })
 
-  it('maps each activity label to its status, and a tool call to calling whichever tool it names', () => {
+  it('still names a call whose presenter gave no headline, and prefers a delegation description', () => {
+    expect(toolActivityLabel('str_replace_editor')).toBe('Editing')
+    expect(toolActivityLabel('skill')).toBe('Loading a skill')
+    expect(toolActivityLabel('subagent', { title: 'Explore', description: 'Audit pickers' })).toBe('Delegating Audit pickers')
+  })
+
+  it('shows a shell description as written unless it starts with Run', () => {
+    const say = (description: string): string => toolActivityLabel('bash', { title: 'ls', description })
+    expect(say('List files in current directory')).toBe('List files in current directory')
+    expect(say('Show working tree status')).toBe('Show working tree status')
+    expect(say('run the linter')).toBe('Running the linter')
+  })
+
+  it('reads the string editor command as its verb', () => {
+    const say = (title: string): string => toolActivityLabel('str_replace_editor', { title })
+    expect(say('view /a.ts')).toBe('Reading /a.ts')
+    expect(say('create /a.ts')).toBe('Writing /a.ts')
+    expect(say('str_replace /a.ts')).toBe('Editing /a.ts')
+    expect(say('insert /a.ts')).toBe('Editing /a.ts')
+  })
+
+  it('keeps one bounded line of a long or multi-line subject', () => {
+    const heredoc = `cat <<'EOF' > notes.txt\n${'line\n'.repeat(30)}EOF`
+    expect(toolActivityLabel('bash', { title: heredoc })).toBe("Running cat <<'EOF' > notes.txt")
+    const long = toolActivityLabel('bash', { title: 'x'.repeat(200) })
+    expect(long).toBe(`Running ${'x'.repeat(59)}…`)
+  })
+
+  it('maps each activity label to its status, and any label of a running tool to calling', () => {
     const cases: ReadonlyArray<readonly [string, ActivityStatus]> = [
       ['thinking', 'thinking'],
       ['writing', 'writing'],
-      ['calling', 'calling'],
-      ['calling bash', 'calling'],
-      ['calling edit', 'calling'],
-      ['calling todo_write', 'calling'],
-      ['calling plugin_manager', 'calling'],
       ['retrying (1/5) in 4s · RATE_LIMIT: busy', 'retrying'],
       [COMPACTING_ACTIVITY, 'compacting'],
       ['', 'thinking'],
       ['compacting context', 'thinking'],
+      ['Running the API tests', 'thinking'],
     ]
     for (const [label, status] of cases) {
       expect(activityStatus(label), label).toBe(status)
+    }
+    for (const label of ['Running the API tests', 'List files', 'writing']) {
+      expect(activityStatus(label, true), label).toBe('calling')
     }
   })
 

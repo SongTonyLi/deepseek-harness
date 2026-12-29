@@ -12,7 +12,9 @@
  * @module @deepseek-ai/dsh-tui-app/spinner
  */
 
-import { isSubagentTool } from './transcript.ts'
+import { stripTerminalSequences, truncateToWidth } from '@earendil-works/pi-tui'
+import { cardHeadline, isSubagentTool } from './transcript.ts'
+import type { ToolCallView } from '@deepseek-ai/dsh-tools'
 import type { Palette } from './style.ts'
 
 /**
@@ -139,35 +141,80 @@ const TOOL_PREFIXES: ReadonlyArray<readonly [string, ToolFamily]> = [
 /** The activity line's label while a compaction condenses history. */
 export const COMPACTING_ACTIVITY = 'compacting'
 
+/** Columns of a headline or description the activity line repeats. */
+const ACTIVITY_SUBJECT_COLUMNS = 60
+
+/** What the activity line calls each string editor command, which opens that tool's headline. */
+const EDITOR_VERBS: ReadonlyMap<string, string> = new Map([
+  ['view', 'Reading'],
+  ['create', 'Writing'],
+  ['str_replace', 'Editing'],
+  ['insert', 'Editing'],
+])
+
 /**
- * The activity line's label for a streamed or executing tool call.
- * @param name - the tool name when one is known.
- * @returns `calling <name>`, or `calling` when the name has not arrived.
+ * @param text - a presenter headline or description.
+ * @returns its first nonblank line, cut to {@link ACTIVITY_SUBJECT_COLUMNS}.
  */
-export function callingActivity(name: string | undefined): string {
-  return name ? `calling ${name}` : 'calling'
+function activitySubject(text: string): string {
+  const line = text.trim().replace(/[\r\n][\s\S]*$/u, '')
+  return stripTerminalSequences(truncateToWidth(line.trimEnd(), ACTIVITY_SUBJECT_COLUMNS, '…'))
 }
 
 /**
- * Whether the activity line already names a tool call.
- * @param activity - the activity line's current label.
- * @returns true for `calling` and `calling <name>`.
+ * @param verb - what the call is doing.
+ * @param subject - what it does that to; empty when the presenter named nothing.
+ * @returns the verb, followed by the subject when there is one.
  */
-export function isCallingActivity(activity: string): boolean {
-  return activity === 'calling' || activity.startsWith('calling ')
+function phrase(verb: string, subject: string): string {
+  return subject === '' ? verb : `${verb} ${subject}`
+}
+
+/**
+ * The activity line's plain working label for a tool call, using the
+ * presenter's headline or description when available (for example
+ * `Running the API tests` or `Reading src/api/client.ts`). A shell
+ * description is shown as written, with a leading `Run` read as `Running`.
+ * @param name - the tool name when one is known.
+ * @param view - optional `presentCall` view for a richer label.
+ * @returns one line naming the call, or `Working` before the name has arrived.
+ */
+export function toolActivityLabel(name: string | undefined, view?: Pick<ToolCallView, 'title'> & { description?: string }): string {
+  if (!name) return 'Working'
+  const title = activitySubject(view?.title === undefined ? '' : cardHeadline(name, view.title))
+  const description = activitySubject(view?.description ?? '')
+  if (name === 'read' || name === 'read_image') return phrase('Reading', title)
+  if (name === 'write') return phrase('Writing', title)
+  if (name === 'apply_patch') return phrase('Editing', title.replace(/^\((.*)\)$/u, '$1'))
+  if (name === 'str_replace_editor') {
+    const space = title.indexOf(' ')
+    const verb = EDITOR_VERBS.get(title.slice(0, space))
+    return verb === undefined ? phrase('Editing', title) : phrase(verb, title.slice(space + 1))
+  }
+  if (EDIT_TOOLS.has(name)) return phrase('Editing', title)
+  if (name === 'web_fetch') return phrase('Fetching', title)
+  // The skill headline is already a phrase of its own.
+  if (name === 'skill') return title === '' ? 'Loading a skill' : title
+  if (SEARCH_TOOLS.has(name)) return phrase('Searching', title)
+  if (SHELL_TOOLS.has(name) || name.startsWith('terminal_')) {
+    if (description !== '') return description.replace(/^run\s+/iu, 'Running ')
+    return title === '' ? 'Running command' : `Running ${title}`
+  }
+  if (isSubagentTool(name) || SUBAGENT_TOOLS.has(name)) return phrase('Delegating', description === '' ? title : description)
+  return `Working on ${name}`
 }
 
 /**
  * The status the activity line animates for its label.
- * @param activity - the label: `thinking`, `writing`, `calling` or
- * `calling <name>`, a scheduled retry starting with `retrying`, or
- * {@link COMPACTING_ACTIVITY}.
- * @returns the label's status; `calling` whichever tool the label names, and
- * `thinking` for any other label.
+ * @param activity - the label: `thinking`, `writing`, a tool call's phrase, a
+ * scheduled retry starting with `retrying`, or {@link COMPACTING_ACTIVITY}.
+ * @param calling - whether the label names a running tool call, whose phrase
+ * can be any words.
+ * @returns the label's status; `thinking` for any other label.
  */
-export function activityStatus(activity: string): ActivityStatus {
+export function activityStatus(activity: string, calling = false): ActivityStatus {
+  if (calling) return 'calling'
   if (activity === 'writing') return 'writing'
-  if (isCallingActivity(activity)) return 'calling'
   if (activity.startsWith('retrying')) return 'retrying'
   if (activity === COMPACTING_ACTIVITY) return 'compacting'
   return 'thinking'

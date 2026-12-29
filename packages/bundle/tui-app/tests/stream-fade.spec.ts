@@ -676,6 +676,8 @@ describe('syntax colour', () => {
     test.appendToolCall('call-1', 'read', {})
     test.appendToolResult('call-1', [{ type: 'text', text: '1: const rows = 42' }])
     test.appendToolCall('call-2', 'edit', {})
+    // A settled read card shows its summary until the cards are expanded.
+    test.terminal.type(KEY.ctrlO)
     await test.settle()
     // The grammar is a real import, so the rows draw plain first and are
     // painted once the highlighter asks for the frame again; the line number

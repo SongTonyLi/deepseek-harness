@@ -335,6 +335,34 @@ describe('shell draft colour', () => {
   })
 })
 
+describe('autocomplete selection marker', () => {
+  it('draws ❯ on the selected completion row in color and NO_COLOR and preserves literal arrows', async () => {
+    for (const enabled of [false, true]) {
+      const palette = createPalette(enabled)
+      const editor = new BarCursorEditor(new TuiMainScreen(new FakeTerminal()), editorTheme(palette))
+      editor.setAutocompleteProvider({
+        triggerCharacters: ['/'],
+        getSuggestions: () => Promise.resolve({
+          prefix: '/',
+          items: [
+            { value: 'permission', label: 'permission', description: 'Preset → policy' },
+            { value: 'theme', label: 'theme', description: 'Pick colors' },
+          ],
+        }),
+        applyCompletion: (_lines, line, _col, item) => ({ lines: [`/${item.value}`], cursorLine: line, cursorCol: item.value.length + 1 }),
+      })
+      editor.handleInput('/')
+      await new Promise(resolve => setTimeout(resolve, 10))
+      const selected = editor.render(60).find(line => line.includes('permission'))
+      expect(selected).toBeDefined()
+      expect(selected).toContain('❯ permission')
+      expect(selected).toContain('Preset → policy')
+      expect(selected).not.toContain('→ permission')
+      if (enabled) expect(selected?.trimEnd()).toBe(palette.bold(palette.accent('❯ permission  Preset → policy')))
+    }
+  })
+})
+
 describe('cursor shape sequences', () => {
   it('are the exact DECSCUSR sequences for a blinking bar and the terminal default', () => {
     expect(SET_BLINKING_BAR_CURSOR).toBe('\u001b[5 q')

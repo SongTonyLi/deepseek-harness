@@ -16,13 +16,14 @@
  * @module @deepseek-ai/dsh-tui-app/subagent-panel
  */
 
-import { visibleWidth } from '@earendil-works/pi-tui'
+import { visibleWidth, truncateToWidth } from '@earendil-works/pi-tui'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { fitLegend } from './frame.ts'
 import { paintKeys } from './key-chips.ts'
 import { HINTS } from './keys.ts'
-import { pulse, type MotionLevel } from './motion.ts'
+import { SELECTION_PREFIX, STATE_GLYPH, selectedPrefix } from './markers.ts'
 import type { Palette } from './style.ts'
 import { formatElapsed, formatTokens } from './transcript.ts'
 
@@ -85,12 +86,19 @@ export interface SubagentPanelInputs {
   now: number
 }
 
+/** Visual state derived for one subagent panel row. */
+export type SubagentRowState = 'running' | 'completed' | 'stopped' | 'idle' | 'diagnostic'
+
 /** One panel row. */
 export interface SubagentPanelRow {
   /** The child session id: the panel's selection key and the detail target. */
   id: SessionId
   /** Whether `Enter` opens this row's session details; false for a diagnostic row. */
   enterable: boolean
+  /** Structured state driving the row's glyph and palette role. */
+  state: SubagentRowState
+  /** Tree depth of the entry, starting at 1. */
+  depth: number
   /** The row text, led by its depth indent. */
   text: string
   /** Whether this row's elapsed value advances with the clock. */
@@ -113,12 +121,6 @@ export interface SubagentPanelRender {
   palette: Palette
   /** Index of the selected row; absent while the panel does not hold the keyboard. */
   selected?: number
-  /**
-   * How far above its settled drawing the selected row is lifted right now,
-   * which is what makes the keyboard landing here visible; omitted and `0`
-   * both draw the settled row. The lift never changes the row count.
-   */
-  level?: MotionLevel
   /**
    * Terminal columns the focused heading fits its legend into. A heading
    * wider than the terminal wraps, and a docked row the panel adds that way
@@ -159,10 +161,23 @@ function rowOf(
   const indent = DEPTH_INDENT.repeat(entry.depth - 1)
   if (entry.kind === 'diagnostic') {
     const identity = address === undefined ? entry.id : `${address}${SEPARATOR}${entry.id}`
-    return { id: entry.id, enterable: false, ticking: false, text: `${indent}${identity}${SEPARATOR}unreadable: ${entry.reason}` }
+    return {
+      id: entry.id,
+      enterable: false,
+      state: 'diagnostic',
+      depth: entry.depth,
+      ticking: false,
+      text: `${indent}${identity}${SEPARATOR}unreadable: ${entry.reason}`,
+    }
   }
-  const status = facts?.running === true ? 'running' : facts?.lastTurnCompleted === true ? 'completed' : 'idle'
-  const parts = [entry.mode, 'resident', status]
+  const state: SubagentRowState = facts?.running === true
+    ? 'running'
+    : facts?.lastTurnCompleted === true
+      ? 'completed'
+      : facts?.lastTurnCompleted === false
+        ? 'stopped'
+        : 'idle'
+  const parts = [entry.mode, 'resident', state]
   const elapsed = elapsedOf(facts, now)
   if (elapsed !== undefined) parts.push(elapsed)
   if (facts?.usage !== undefined) {
@@ -173,6 +188,8 @@ function rowOf(
   return {
     id: entry.id,
     enterable: true,
+    state,
+    depth: entry.depth,
     ticking: facts?.activeSince !== undefined,
     text: `${indent}${label}${SEPARATOR}${parts.join(SEPARATOR)}`,
   }
@@ -196,10 +213,10 @@ export function subagentPanelView(inputs: SubagentPanelInputs): SubagentPanelVie
  * Render the panel. Unfocused it is one dim summary line — the listed count
  * and the first child's key label. Focused it is the heading with navigation
  * keys, one line per drawn row, the overflow count, and the last listing
- * failure. The selected row is accented while the panel holds the keyboard,
- * and lifted above that accent while a landing is still moving.
+ * failure. The selected row draws `❯` and bold accent text at rest so it
+ * stays unmistakable with or without color.
  * @param view - the rows one draw produced.
- * @param render - the palette, the selected row, its lift, the width, and the listing failure.
+ * @param render - the palette, the selected row, the width, and the listing failure.
  * @returns the panel text, one line when unfocused and one line per row when focused.
  */
 export function renderSubagentPanel(view: SubagentPanelView, render: SubagentPanelRender): string {
@@ -216,9 +233,40 @@ export function renderSubagentPanel(view: SubagentPanelView, render: SubagentPan
   const hints = focusHints(render.width - visibleWidth(counts) - visibleWidth(SEPARATOR))
   const lines = [`${palette.dim(`${counts}${SEPARATOR}`)}${paintKeys(palette, hints)}`]
   for (const [index, row] of view.rows.entries()) {
-    lines.push(index === selected ? pulse(palette, palette.accent(row.text), render.level ?? 0) : palette.dim(row.text))
+    const isSelected = index === selected
+    const indent = DEPTH_INDENT.repeat(Math.max(0, row.depth - 1))
+    const marker = stateMarker(palette, row.state)
+    const rawBody = row.text.slice(indent.length)
+    const bodyRoom = Math.max(1, render.width - visibleWidth(SELECTION_PREFIX) - indent.length - 2)
+    const body = truncateToWidth(rawBody, bodyRoom, '…')
+    const painted = isSelected ? palette.bold(palette.accent(body)) : palette.dim(body)
+    lines.push(truncateToWidth(`${selectedPrefix(isSelected, palette)}${indent}${marker} ${painted}`, Math.max(1, render.width), '…'))
   }
   if (view.hidden > 0) lines.push(palette.dim(`+${String(view.hidden)} more${SEPARATOR}/subagents lists them all`))
   if (render.failure !== undefined) lines.push(palette.dim(`listing failed: ${render.failure}`))
   return lines.join('\n')
+}
+
+/**
+ * Render one subagent row's state glyph in its semantic palette role.
+ * @param palette - the active terminal palette.
+ * @param state - the row's structured state.
+ * @returns the styled single-column state glyph.
+ */
+function stateMarker(palette: Palette, state: SubagentRowState): string {
+  switch (state) {
+    case 'running':
+      return palette.warning(STATE_GLYPH.running)
+    case 'completed':
+      return palette.success(STATE_GLYPH.done)
+    case 'stopped':
+      return palette.error(STATE_GLYPH.failed)
+    case 'diagnostic':
+      return palette.warning(STATE_GLYPH.blocked)
+    case 'idle':
+      return palette.dim(STATE_GLYPH.pending)
+    /* v8 ignore next 2 -- closed-union exhaustiveness guard */
+    default:
+      return assertNever(state, 'subagent row state')
+  }
 }

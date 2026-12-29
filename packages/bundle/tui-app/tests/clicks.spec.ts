@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { visibleWidth } from '@earendil-works/pi-tui'
+import { createSystemMessage } from '@deepseek-ai/dsh-llm'
 import { DISABLE_MOUSE, ENABLE_MOUSE, type Cell } from '../src/pointer.ts'
 import { KEY, bench, type Bench } from './bench.ts'
 
@@ -170,6 +171,88 @@ describe('clicking a drawn key', () => {
     expect(test.terminal.output).not.toContain(LEAVE_READER)
     expect(test.calls.cancels).toBe(0)
     expect(await test.screen()).toContain(' ● READER ')
+  })
+
+  it('toggles only the card whose fold row is clicked', async () => {
+    const test = await bench({ clickableKeys: true, toolPreviewLines: 1 })
+    test.appendPrompt('run two checks')
+    test.appendToolCall('c1', 'read', { path: 'a.ts' })
+    test.appendToolResult('c1', [{ type: 'text', text: 'first-1\nfirst-2\nfirst-3' }])
+    test.appendToolCall('c2', 'read', { path: 'b.ts' })
+    test.appendToolResult('c2', [{ type: 'text', text: 'second-1\nsecond-2\nsecond-3' }])
+    await test.settle()
+    // The lowest fold row is the second card's.
+    test.terminal.click(await mainCell(test, '+3 rows'))
+    await test.settle()
+    const after = await test.screen()
+    expect(after).toContain('second-3')
+    expect(after).not.toContain('first-3')
+  })
+
+  it('toggles only the context block whose fold row is clicked', async () => {
+    const test = await bench({ clickableKeys: true, contextPreviewLines: 2 })
+    for (const name of ['first', 'second']) {
+      const rules = Array.from({ length: 5 }, (_, index) => `${name} rule ${String(index)}`).join('\n')
+      test.session.append('system/message', { turn: 0, step: 1, message: createSystemMessage(rules) }, { surfaceOp: 'append' })
+    }
+    await test.settle()
+    test.terminal.click(await mainCell(test, '+3 rows'))
+    await test.settle()
+    const after = await test.screen()
+    expect(after).toContain('second rule 4')
+    expect(after).not.toContain('first rule 4')
+  })
+
+  it('opens the reader for a fold row whose card starts above the repaint window', async () => {
+    const test = await bench({ clickableKeys: true, toolPreviewLines: 8 })
+    test.terminal.rows = 10
+    test.appendToolCall('c1', 'read', { path: 'a.ts' })
+    test.appendToolResult('c1', [{ type: 'text', text: Array.from({ length: 20 }, (_, index) => `row ${String(index)}`).join('\n') }])
+    await test.settle()
+    const lines = await fullFrame(test)
+    const header = lines.findIndex(line => line.includes('◆ read'))
+    expect(header).toBeGreaterThanOrEqual(0)
+    expect(header).toBeLessThan(lines.length - test.terminal.rows)
+    test.terminal.click(await mainCell(test, ' rows'))
+    await test.settle()
+    expect(await test.screen()).toContain(' ● READER ')
+  })
+
+  it('does nothing for a fold row whose card left the transcript before the cursor report arrived', async () => {
+    const test = await bench({ clickableKeys: true, toolPreviewLines: 8 })
+    test.terminal.rows = 10
+    test.appendToolCall('c1', 'read', { path: 'a.ts' })
+    test.appendToolResult('c1', [{ type: 'text', text: Array.from({ length: 20 }, (_, index) => `row ${String(index)}`).join('\n') }])
+    await test.settle()
+    const fold = await mainCell(test, ' rows')
+    test.terminal.cursorReply = 'held'
+    test.terminal.click(fold)
+    // A new session replaces the transcript while the answer is on its way.
+    typeLine(test, '/new')
+    await test.settle()
+    test.terminal.answerCursor()
+    await test.settle()
+    const screen = await test.screen()
+    expect(screen).not.toContain(' ● READER ')
+    expect(screen).not.toContain('opened in the reader')
+  })
+
+  it('toggles the card under the click when an earlier one settles before the cursor report', async () => {
+    const test = await bench({ clickableKeys: true, toolPreviewLines: 3 })
+    test.appendToolCall('c1', 'read', { path: 'a.ts' })
+    test.appendToolCall('c2', 'read', { path: 'b.ts' })
+    test.appendToolResult('c2', [{ type: 'text', text: 'second-1\nsecond-2\nsecond-3' }])
+    await test.settle()
+    const fold = await mainCell(test, '+1 row')
+    test.terminal.cursorReply = 'held'
+    test.terminal.click(fold)
+    test.appendToolResult('c1', [{ type: 'text', text: 'first-1\nfirst-2\nfirst-3' }])
+    await test.settle()
+    test.terminal.answerCursor()
+    await test.settle()
+    const after = await test.screen()
+    expect(after).toContain('second-3')
+    expect(after).not.toContain('first-3')
   })
 })
 

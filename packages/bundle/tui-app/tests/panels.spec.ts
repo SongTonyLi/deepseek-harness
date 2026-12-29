@@ -11,7 +11,7 @@ import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { FADE_TICK_MS } from '../src/fade.ts'
 import { ENTRY_HINTS, HINTS, widestHint } from '../src/keys.ts'
 import { LANDING_TICKS, SEGMENT_TICKS } from '../src/motion.ts'
-import { BENCH_SPINNER_MS, KEY, bench, spinning, type Bench } from './bench.ts'
+import { BENCH_SPINNER_MS, KEY, bench, mountBenchTools, spinning, type Bench } from './bench.ts'
 import { observedCut } from './observation-stub.ts'
 
 function typeLine(terminal: { type(data: string): void }, text: string): void {
@@ -46,12 +46,11 @@ describe('status', () => {
     }))
     const test = await bench({ projections: projections.stub })
     await test.settle()
-    expect(test.terminal.text()).toContain('ctx 42%')
-    expect(test.terminal.text()).toContain('+1')
+    expect(test.terminal.text()).toContain('context 42%')
     extra.todos = [{ id: '1', content: 'write tests', status: 'completed' }, { id: '2', content: 'ship', status: 'pending' }]
     projections.fire(test.session)
     await test.settle()
-    expect(test.terminal.text()).toContain('todo 1/2')
+    expect(test.terminal.text()).toContain('todos 1/2')
     typeLine(test.terminal, '/status')
     await test.settle()
     expect(test.terminal.text()).toContain('context: ~54k / 128k (42%)')
@@ -903,6 +902,33 @@ describe('the status bar ends and the region cycle', () => {
 })
 
 describe('approval detail', () => {
+  it('names the file an edit approval is about', async () => {
+    const test = await bench({
+      before: async (ctx) => {
+        await mountBenchTools(ctx)
+        ctx.tools.register({
+          name: 'edit',
+          description: 'edit',
+          parameters: { type: 'object', properties: {} },
+          output: { schema: { type: 'string' }, render: (_args: unknown, value: unknown) => [{ type: 'text', text: String(value) }] },
+          execute: () => Promise.resolve('unused'),
+          presentCall: () => ({ card: 'diff', title: 'Edit src/secrets.ts', diffs: [{ path: 'src/secrets.ts', oldText: 'a', newText: 'b' }] }),
+        })
+      },
+    })
+    test.appendToolCall('call-edit', 'edit', {})
+    await test.settle()
+    test.terminal.output = ''
+    void test.ctx.waterfall(
+      'approval/request',
+      { agent: test.agent, toolName: 'edit', callId: 'call-edit' as ToolCallId },
+      () => Promise.resolve<ApprovalOutcome>('unavailable'),
+    )
+    await test.settle()
+    const screen = await test.screen()
+    expect(screen.slice(screen.indexOf('Allow edit?'))).toContain('src/secrets.ts')
+  })
+
   it('shows the logged tool call above the options when the request names it', async () => {
     const test = await bench()
     test.appendToolCall('call-9', 'bash', { command: 'rm -rf build' })
@@ -972,11 +998,12 @@ describe('the lift under the editor', () => {
     await test.settle()
     // The panel draws its text when something changes it rather than once per
     // frame, so the fade tick is what walks its lift back down.
-    expect(await repaint(test)).toContain(`${PEAK}session-kid`)
+    expect(await repaint(test)).toContain('\u001b[1m\u001b[38;5;111m❯\u001b[39m\u001b[22m')
+    expect(await repaint(test)).toContain('\u001b[1m\u001b[38;5;111msession-kid')
     test.runTick(FADE_TICK_MS, LANDING_TICKS * FADE_TICK_MS)
     await test.settle()
     const settled = await repaint(test)
-    expect(settled).toContain('\u001b[38;5;111msession-kid')
+    expect(settled).toContain('\u001b[1m\u001b[38;5;111msession-kid')
     expect(settled).not.toContain(PEAK)
     expect(test.tickArmed(FADE_TICK_MS)).toBe(false)
   })

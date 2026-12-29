@@ -14,6 +14,7 @@
 import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { fitLegend } from './frame.ts'
 import { paintKeys } from './key-chips.ts'
+import { SELECTION_MARK, STATE_GLYPH } from './markers.ts'
 import { PAGE_CLOSE_HINT, type ScreenPage, type ScreenPageAction } from './screen-page.ts'
 import type { Palette } from './style.ts'
 import { memberRoleText, teamBrowseRows } from './team.ts'
@@ -97,18 +98,18 @@ const GAP = '  '
 
 /** Glyph of each member status; a running member animates instead while motion is on. */
 const MEMBER_GLYPH: Record<TeamMemberRow['status'], string> = {
-  running: '●',
-  inactive: '○',
-  provisioning: '◌',
-  failed: '✗',
+  running: STATE_GLYPH.running,
+  inactive: STATE_GLYPH.pending,
+  provisioning: STATE_GLYPH.deferred,
+  failed: STATE_GLYPH.failed,
 }
 
 /** Glyph of each task status; a deleted task is never drawn. */
 const TASK_GLYPH: Record<TeamTaskRow['status'], string> = {
-  pending: '○',
-  in_progress: '◐',
-  completed: '✓',
-  deleted: '✗',
+  pending: STATE_GLYPH.pending,
+  in_progress: STATE_GLYPH.running,
+  completed: STATE_GLYPH.done,
+  deleted: STATE_GLYPH.failed,
 }
 
 /** One exchange the page lists. */
@@ -498,7 +499,7 @@ function memberLines(
     const name = truncateToWidth(member.name, nameWidth, '…', true)
     const picked = index === selectedIndex
     lines.push([
-      picked ? palette.accent('▸') : ' ',
+      picked ? palette.bold(palette.accent(SELECTION_MARK)) : ' ',
       ' ',
       paintStatus(palette, member.status, frame ?? MEMBER_GLYPH[member.status]),
       ' ',

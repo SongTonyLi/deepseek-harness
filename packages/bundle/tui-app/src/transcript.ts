@@ -248,7 +248,7 @@ export function formatUsage(totals: UsageTotals): string {
   if (totals.inputTokens === 0 && totals.outputTokens === 0) return ''
   const parts = [`↑${formatTokens(totals.inputTokens)}`, `↓${formatTokens(totals.outputTokens)}`]
   if (totals.cacheReadTokens > 0) parts.push(`cache ${formatTokens(totals.cacheReadTokens)}`)
-  parts.push(`ctx ${formatTokens(totals.lastInputTokens)}`)
+  parts.push(`last prompt ${formatTokens(totals.lastInputTokens)}`)
   return parts.join(' ')
 }
 
@@ -345,6 +345,8 @@ export interface ToolBody {
   diff?: (DiffMark | undefined)[]
   /** Whether these rows are shell output to distinguish from the syntax-colored command. */
   shellOutput?: boolean
+  /** Compact settled headline suffix for collapsed `read` and `search` cards (e.g. ` · 4 lines`). */
+  summary?: string
 }
 
 /** A tool card's call half. */
@@ -432,8 +434,21 @@ export function diffRows(diff: FileDiff): string[] {
  * @returns the rows and their spans; the `…` gap markers carry no span.
  */
 export function diffBody(diff: FileDiff): Required<Pick<ToolBody, 'lines' | 'code' | 'diff'>> {
-  const lang = extensionOf(diff.path)
-  const rows = hunks(numberDiffLines(diffLines(diff.oldText, diff.newText), diff.oldStart, diff.newStart), DIFF_CONTEXT_LINES)
+  return paintDiffRows(hunkRows(diff), extensionOf(diff.path))
+}
+
+/** The rows one hunk shows, numbered, with `undefined` where unchanged rows were elided. */
+function hunkRows(diff: FileDiff): (NumberedDiffLine | undefined)[] {
+  return hunks(numberDiffLines(diffLines(diff.oldText, diff.newText), diff.oldStart, diff.newStart), DIFF_CONTEXT_LINES)
+}
+
+/**
+ * Draw one file's rows behind one line-number gutter.
+ * @param rows - the rows, `undefined` marking elided ones.
+ * @param lang - the file's language; absent when its path names none.
+ * @returns the drawn rows and their spans.
+ */
+function paintDiffRows(rows: readonly (NumberedDiffLine | undefined)[], lang: string | undefined): ReturnType<typeof diffBody> {
   const digits = rows.reduce((widest, row) => Math.max(widest, row?.number === undefined ? 0 : String(row.number).length), 0)
   const lines: string[] = []
   const code: (CodeSpan | undefined)[] = []
@@ -479,19 +494,56 @@ function numberDiffLines(lines: readonly DiffLine[], oldStart: number | undefine
 }
 
 /**
- * Concatenate bodies: a heading row per diff, then that diff's rows.
- * @param diffs - the files in display order.
+ * Whether a card headline already names the file at `path`: as the path
+ * itself, as its tail (an applied edit reports the resolved path), or as the
+ * last word of a headline that opens with a command.
+ * @param headline - the card headline.
+ * @param path - a diff's file path.
+ * @returns true when a path row under the headline would repeat it.
+ */
+function namesFile(headline: string, path: string): boolean {
+  // A call's own argument may be written relative to the working directory.
+  const tail = headline.replace(/^\.[\\/]/u, '')
+  return tail !== '' && (path === tail || headline.endsWith(` ${path}`)
+    || path.endsWith(`/${tail}`) || path.endsWith(`\\${tail}`))
+}
+
+/**
+ * Concatenate bodies: a heading row per file, then that file's hunks, a gap
+ * row between two hunks of one file.
+ * @param diffs - the hunks in display order.
+ * @param headline - the card headline above the rows; when every diff is one
+ * file it names, the path row is left out. Absent keeps every path.
  * @returns one body for the whole card half.
  */
-function diffsBody(diffs: readonly FileDiff[]): ReturnType<typeof diffBody> {
+function diffsBody(diffs: readonly FileDiff[], headline?: string): ReturnType<typeof diffBody> {
+  const files: { path: string; rows: (NumberedDiffLine | undefined)[] }[] = []
+  for (const diff of diffs) {
+    const rows = hunkRows(diff)
+    const file = files.at(-1)
+    if (file?.path !== diff.path) {
+      files.push({ path: diff.path, rows })
+      continue
+    }
+    // Each hunk marks its own elided rows; one gap row stands between two of them.
+    if (file.rows.at(-1) === undefined) file.rows.pop()
+    file.rows.push(undefined, ...rows[0] === undefined ? rows.slice(1) : rows)
+  }
+  const only = files.length === 1 ? files[0] : undefined
+  const omit = only !== undefined && headline !== undefined && namesFile(headline, only.path)
   const lines: string[] = []
   const code: (CodeSpan | undefined)[] = []
   const marks: (DiffMark | undefined)[] = []
-  for (const diff of diffs) {
-    const body = diffBody(diff)
-    lines.push(diff.path, ...body.lines)
-    code.push(undefined, ...body.code)
-    marks.push(undefined, ...body.diff)
+  for (const file of files) {
+    if (!omit) {
+      lines.push(file.path)
+      code.push(undefined)
+      marks.push(undefined)
+    }
+    const body = paintDiffRows(file.rows, extensionOf(file.path))
+    lines.push(...body.lines)
+    code.push(...body.code)
+    marks.push(...body.diff)
   }
   return { lines, code, diff: marks }
 }
@@ -529,9 +581,16 @@ export function cardHeadline(toolName: string, title: string): string {
  * @param argumentsJson - the verbatim argument JSON.
  * @param view - the tool's `presentCall` view, when it has one.
  * @param toolName - the tool the call names, whose repeat the headline drops.
+ * @param drawn - `standalone` where no headline is drawn above the rows, as in
+ * an approval prompt, so every diff keeps its path.
  * @returns the card's call text.
  */
-export function toolCallText(argumentsJson: string, view: ToolCallView | undefined, toolName: string): ToolCallText {
+export function toolCallText(
+  argumentsJson: string,
+  view: ToolCallView | undefined,
+  toolName: string,
+  drawn: 'card' | 'standalone' = 'card',
+): ToolCallText {
   if (view === undefined) {
     const parsed = parseArguments(argumentsJson)
     const summary = parsed === undefined ? argumentsJson : JSON.stringify(parsed)
@@ -553,8 +612,10 @@ export function toolCallText(argumentsJson: string, view: ToolCallView | undefin
       if (view.title === '') return { title, lines: extra }
       return { title, ...shellCommandBody(view.title, extra) }
     }
-    case 'diff':
-      return { title: cardHeadline(toolName, view.title), ...diffsBody(view.diffs) }
+    case 'diff': {
+      const title = cardHeadline(toolName, view.title)
+      return { title, ...diffsBody(view.diffs, drawn === 'card' ? title : undefined) }
+    }
     default:
       return assertNever(view, 'tui tool call view')
   }
@@ -581,14 +642,20 @@ export function toolResultLines(view: ToolResultView | undefined, content: reado
 
 /**
  * {@link toolResultLines} with code spans for `read` and `diff` cards, JSON
- * token ranges for complete object or array output, and the shell-output
- * marker for terminal cards.
+ * token ranges for complete object or array output, the shell-output marker
+ * for terminal cards, and compact summaries for collapsed `read`/`search` cards.
  * @param view - the tool's `presentResult` view, when it has one.
  * @param content - the model-facing result content.
  * @param includeDiffContent - retain result text alongside a diff view.
+ * @param callTitle - card headline used to drop a redundant single-file diff path.
  * @returns the rows and their aligned presentation metadata.
  */
-export function toolResultBody(view: ToolResultView | undefined, content: readonly ContentBlock[], includeDiffContent = false): ToolBody {
+export function toolResultBody(
+  view: ToolResultView | undefined,
+  content: readonly ContentBlock[],
+  includeDiffContent = false,
+  callTitle?: string,
+): ToolBody {
   if (view === undefined) return contentResultBody(content)
   switch (view.card) {
     case 'generic':
@@ -609,7 +676,7 @@ export function toolResultBody(view: ToolResultView | undefined, content: readon
       return { lines, shellOutput: true, ...json === undefined ? {} : { json } }
     }
     case 'diff': {
-      const body = diffsBody(view.diffs)
+      const body = diffsBody(view.diffs, callTitle)
       if (!includeDiffContent) return body
       const text = contentText(content)
       if (text === '') return body
@@ -622,13 +689,23 @@ export function toolResultBody(view: ToolResultView | undefined, content: readon
         ? view.files.flatMap(file => file.matches.map(match => `${file.path}:${String(match.lineNumber)}: ${match.line}`))
         : [...view.paths]
       if (view.truncated) lines.push(`… ${String(view.total)} total`)
-      return { lines }
+      // A truncated result's total is exact, counted before the cap.
+      const found = view.shape === 'matches'
+        ? view.files.reduce((sum, file) => sum + file.matches.length, 0)
+        : view.paths.length
+      const count = String(view.truncated ? view.total : found)
+      const unit = view.shape === 'matches'
+        ? (count === '1' ? 'match' : 'matches')
+        : (count === '1' ? 'file' : 'files')
+      return { lines, summary: ` · ${count} ${unit}` }
     }
     case 'read': {
       const lang = view.lang
       const rows = view.lines.map(line => ({ prefix: `${String(line.number).padStart(4)}│ `, source: line.text }))
+      const count = rows.length
       return {
         lines: rows.map(row => `${row.prefix}${row.source}`),
+        summary: ` · ${String(count)} ${count === 1 ? 'line' : 'lines'}`,
         ...lang === undefined ? {} : { code: rows.map(row => ({ lang, ...row })) },
       }
     }
@@ -702,6 +779,28 @@ export function foldRows(lines: readonly string[], keep: number, marker: (hidden
   return [...lines.slice(0, keep), marker(lines.length - keep)]
 }
 
+/**
+ * Cut rows to a maximum, keeping the last `keep` rows and naming what was left
+ * out on one leading row.
+ * @param lines - the full rows.
+ * @param keep - rows kept after the marker.
+ * @param marker - builds the leading row from the number of rows left out.
+ * @returns the rows to draw; a copy of `lines` when they all fit.
+ */
+export function foldTailRows(lines: readonly string[], keep: number, marker: (hidden: number) => string): string[] {
+  if (lines.length <= keep) return [...lines]
+  return [marker(lines.length - keep), ...lines.slice(-keep)]
+}
+
+/**
+ * The fold marker for earlier rows hidden above a shell card's tail.
+ * @param hidden - rows omitted before the kept tail.
+ * @returns e.g. `+12 earlier rows` or `+1 earlier row`.
+ */
+export function shellFoldMarker(hidden: number): string {
+  return `+${String(hidden)} earlier row${hidden === 1 ? '' : 's'}`
+}
+
 /** Where folded rows are drawn, which decides the key their marker names. */
 export type FoldOpener =
   /** The transcript block the walk marks, which one press of `Space` opens. */
@@ -711,21 +810,18 @@ export type FoldOpener =
   /** The docked inspector, whose remaining rows the reader draws. */
   | 'inspector'
 
-/** The key each fold marker names, the one place these words are written. */
-const FOLD_KEYS: Record<FoldOpener, string> = {
-  marked: 'Space expands',
-  transcript: 'Ctrl+O expands',
-  inspector: 'Ctrl+G reads it',
-}
+/** The key the docked inspector's fold marker names, kept as a literal for the single-owner check. */
+const INSPECTOR_FOLD_KEY = 'Ctrl+G reads it'
 
 /**
- * The one fold grammar, on the row that stands for what a fold left out: how
- * many rows are not drawn, and the key that reaches them from where the
- * keyboard is.
+ * The fold grammar for rows left out of a folded preview: transcript cards
+ * show only the count (`+5 rows`, with keys living in legends and help), while
+ * the docked inspector still names `Ctrl+G reads it`.
  * @param hidden - rows the fold left out.
  * @param opens - where the folded rows are drawn.
  * @returns the marker row, unstyled.
  */
 export function foldMarker(hidden: number, opens: FoldOpener): string {
-  return `… ${String(hidden)} more row${hidden === 1 ? '' : 's'} · ${FOLD_KEYS[opens]}`
+  if (opens === 'inspector') return `… ${String(hidden)} more row${hidden === 1 ? '' : 's'} · ${INSPECTOR_FOLD_KEY}`
+  return `+${String(hidden)} row${hidden === 1 ? '' : 's'}`
 }

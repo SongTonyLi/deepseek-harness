@@ -123,7 +123,7 @@ describe('/theme on the terminal', () => {
       test.terminal.output = ''
       typeLine(test.terminal, '/theme')
       await test.settle()
-      expect(test.terminal.text().split('\n').slice(-12).join('\n')).toContain('→ Tokyo Night ✓')
+      expect(test.terminal.text().split('\n').slice(-12).join('\n')).toContain('❯ Tokyo Night ✓')
 
       test.terminal.output = ''
       test.terminal.type(KEY.up)
@@ -131,7 +131,7 @@ describe('/theme on the terminal', () => {
       await test.settle()
       const visible = test.terminal.text().split('\n').slice(-12).join('\n')
       expect(visible).toContain('Save these colors')
-      expect(visible).toContain('→ Accent: focus, prompt glyph, selection')
+      expect(visible).toContain('❯ Accent: focus, prompt glyph, selection')
     } finally {
       test.app.stop()
       await test.ctx.fiber.dispose()

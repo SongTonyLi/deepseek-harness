@@ -214,7 +214,7 @@ describe('walking the transcript', () => {
     const reading = await test.screen()
     expect(reading).toContain(' ● READER ')
     // The walk had reached the reasoning, which is the section the reader opens on.
-    expect(reading).toContain('▸ ✻ Thinking')
+    expect(reading).toContain('❯ ✻ Thinking')
     test.terminal.type(KEY.ctrlG)
     await test.settle()
     const back = await test.screen()
@@ -711,7 +711,7 @@ describe('the framed inspector', () => {
     // opens the rest; the walk still reads every model-facing row.
     expect(test.terminal.text()).toContain('rule 3')
     expect(test.terminal.text()).not.toContain('rule 19')
-    expect(test.terminal.text()).toContain('… 16 more rows · Ctrl+O expands')
+    expect(test.terminal.text()).toContain('+16 rows')
     const before = test.terminal.written.length
 
     test.terminal.type(KEY.shiftUp)
@@ -752,7 +752,7 @@ describe('folding the block the focus holds', () => {
     test.terminal.type(KEY.shiftUp)
     await test.settle()
     // The block holds the focus, so its marker names the key that opens it.
-    expect(test.terminal.text()).toContain('… 16 more rows · Space expands')
+    expect(test.terminal.text()).toContain('+16 rows')
 
     test.terminal.type(KEY.space)
     await test.settle()
@@ -764,7 +764,7 @@ describe('folding the block the focus holds', () => {
     expect(test.terminal.written.slice(before)).not.toContain(CLEAR_SCROLLBACK)
     const folded = await test.screen()
     expect(folded).not.toContain('rule 19')
-    expect(folded).toContain('… 16 more rows · Space expands')
+    expect(folded).toContain('+16 rows')
   })
 
   it('keeps what one block draws across a trip through the input', async () => {
@@ -817,8 +817,7 @@ describe('folding the block the focus holds', () => {
     test.terminal.type(KEY.space)
     await test.settle()
     // The marker wrapped, so no row ran over the edge.
-    expect(test.terminal.text()).toContain('│   … 16 more rows · Space')
-    expect(test.terminal.text()).toContain('│   expands')
+    expect(test.terminal.text()).toContain('│   +16 rows')
   })
 
   it('consumes Space on a block that does not fold', async () => {

@@ -142,8 +142,8 @@ describe('footerStatus', () => {
       plan: { active: true, pending: false },
     }
     expect(footerStatus(facts)).toEqual([
-      { id: 'context', label: 'ctx 42%' },
-      { id: 'todo', label: 'todo 1/2' },
+      { id: 'context', label: 'context 42%' },
+      { id: 'todo', label: 'todos 1/2' },
       { id: 'goal', label: 'goal active' },
       { id: 'plan', label: 'plan' },
     ])
@@ -212,7 +212,7 @@ describe('statusReport', () => {
       'session: 2 turns · 5 steps · model 45.3s · tools 3.1s · first token 0.8s avg · 42 tok/s',
       'todos: 1 done · 1 active · 1 pending',
       '  ✓ a',
-      '  ▸ b',
+      '  ● b',
       '  ○ c',
       'goal: blocked · round 3/8 · ship it',
       '  blocked: waiting',

@@ -12,6 +12,7 @@
 
 import { visibleWidth, wrapTextWithAnsi, type EditorTheme, type MarkdownTheme, type SelectListTheme } from '@earendil-works/pi-tui'
 import type { DiffMark } from './diff.ts'
+import { rewriteSelectListPrefix } from './markers.ts'
 import { DEFAULT_THEME, resolveTheme, swatchOpen, type Hue, type PaletteDepth, type ThemeRole, type ThemeSelection } from './theme.ts'
 
 /** One styling function: wraps `text` in an SGR pair, or returns it verbatim. */
@@ -363,7 +364,7 @@ export function markdownTheme(palette: Palette, highlight?: CodeHighlighter): Ma
 export function selectListTheme(palette: Palette): SelectListTheme {
   return {
     selectedPrefix: palette.accent,
-    selectedText: text => palette.bold(palette.accent(text)),
+    selectedText: text => rewriteSelectListPrefix(text, palette),
     description: palette.dim,
     scrollInfo: palette.dim,
     noMatch: palette.dim,
