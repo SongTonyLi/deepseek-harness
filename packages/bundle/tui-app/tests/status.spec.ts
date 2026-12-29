@@ -142,8 +142,8 @@ describe('footerStatus', () => {
       plan: { active: true, pending: false },
     }
     expect(footerStatus(facts)).toEqual([
-      { id: 'context', label: 'ctx 42%' },
-      { id: 'todo', label: 'todo 1/2' },
+      { id: 'context', label: 'context 42%' },
+      { id: 'todo', label: 'todos 1/2' },
       { id: 'goal', label: 'goal active' },
       { id: 'plan', label: 'plan' },
     ])

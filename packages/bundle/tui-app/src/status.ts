@@ -138,15 +138,15 @@ export interface StatusPart {
 }
 
 /**
- * The short footer parts: `ctx 42%`, `todo 2/5` (done over total),
+ * The short footer parts: `context 42%`, `todos 2/5` (done over total),
  * `goal active`, and `plan` (`plan…` while a mode switch is pending).
  * @param facts - the facts one status read produced.
  * @returns one part per present fact, in footer order; empty when nothing is known.
  */
 export function footerStatus(facts: StatusFacts): StatusPart[] {
   const parts: StatusPart[] = []
-  if (facts.context !== undefined) parts.push({ id: 'context', label: `ctx ${String(facts.context.percent)}%` })
-  if (facts.todos !== undefined) parts.push({ id: 'todo', label: `todo ${String(facts.todos.done)}/${String(facts.todos.items.length)}` })
+  if (facts.context !== undefined) parts.push({ id: 'context', label: `context ${String(facts.context.percent)}%` })
+  if (facts.todos !== undefined) parts.push({ id: 'todo', label: `todos ${String(facts.todos.done)}/${String(facts.todos.items.length)}` })
   if (facts.goal !== undefined) parts.push({ id: 'goal', label: `goal ${facts.goal.phase}` })
   if (facts.plan?.pending === true) parts.push({ id: 'plan', label: 'plan…' })
   else if (facts.plan?.active === true) parts.push({ id: 'plan', label: 'plan' })

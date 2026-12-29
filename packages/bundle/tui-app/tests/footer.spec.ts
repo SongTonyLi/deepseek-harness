@@ -89,8 +89,8 @@ describe('buildFooterSegments', () => {
     expect(buildFooterSegments(inputs())[0]?.id).toBe(FIRST_FOOTER_SEGMENT)
   })
 
-  it('orders every present fact from the model to the attachments', () => {
-    expect(ids(crowded())).toEqual(['model', 'effort', 'permission', 'turn', 'usage', 'context', 'todo', 'goal', 'plan', 'workspace', 'attachments'])
+  it('orders every present fact from model and effort through usage on the focused bar', () => {
+    expect(ids(crowded())).toEqual(['model', 'effort', 'turn', 'permission', 'context', 'todo', 'goal', 'plan', 'attachments', 'workspace', 'usage'])
   })
 
   it('carries the turn only while one is running, labelled with its elapsed time', () => {
@@ -109,21 +109,21 @@ describe('buildFooterSegments', () => {
     const built = buildFooterSegments(inputs({
       selection: { ...model, reasoningEffort: ReasoningEffortId('high') },
       permission: 'read-only',
-      usage: '↑1.2k ↓300 ctx 900',
+      usage: '↑1.2k ↓300 last prompt 900',
       facts,
       attachments: [{ name: 'notes.txt', kind: 'file' }, { name: 'shot.png', kind: 'image' }],
     }))
     expect(built.map(one => one.label)).toEqual([
       'deepseek/deepseek-chat',
       'effort high',
-      'permission read-only',
-      '↑1.2k ↓300 ctx 900',
-      'ctx 42%',
-      'todo 1/1',
+      'read-only',
+      'context 42%',
+      'todos 1/1',
       'goal active',
       'plan',
-      '/work',
       '2 attached',
+      '/work',
+      '↑1.2k ↓300 last prompt 900',
     ])
   })
 
@@ -258,20 +258,23 @@ describe('workspaceLabel', () => {
 describe('footerSelectionIndex', () => {
   it('finds the held segment and falls back to the first one once its fact is gone', () => {
     const built = buildFooterSegments(inputs({ attachments: [{ name: 'notes.txt', kind: 'file' }] }))
-    expect(footerSelectionIndex(built, 'attachments')).toBe(3)
+    expect(footerSelectionIndex(built, 'attachments')).toBe(2)
     expect(footerSelectionIndex(buildFooterSegments(inputs()), 'attachments')).toBe(0)
   })
 })
 
 describe('renderFooter', () => {
   const palette = createPalette(false)
-  const usage = buildFooterSegments(inputs({ usage: '↑10 ↓4 ctx 10' }))
+  const usage = buildFooterSegments(inputs({ usage: '↑10 ↓4 last prompt 10' }))
 
-  it('builds the unfocused line from both ends: the model left, the entry keys right, the facts between', () => {
+  it('builds the unfocused line from both ends: model left, entry keys right, hiding usage and default effort', () => {
     const lines = renderFooter(usage, { palette, width: WIDE })
     expect(lines).toHaveLength(1)
     const [line = ''] = lines
-    expect(line.startsWith('deepseek-chat · effort default · /work · +1')).toBe(true)
+    expect(line.startsWith('deepseek-chat · /work')).toBe(true)
+    expect(line).not.toContain('effort default')
+    expect(line).not.toContain('last prompt')
+    expect(line).not.toContain('more')
     expect(line.endsWith('Shift+↑ read · Shift+↓ status')).toBe(true)
     expect(visibleWidth(line)).toBe(WIDE)
     const styled = renderFooter(usage, { palette: createPalette(true), width: WIDE })
@@ -280,13 +283,23 @@ describe('renderFooter', () => {
     expect(styled[0]).not.toContain('\n')
   })
 
-  it('distinguishes the model, live turn, and context by color, and draws each entry key as a chip', () => {
+  it('distinguishes model, live turn, >=80% context warning, and complete todos by color', () => {
     const [line = ''] = renderFooter(buildFooterSegments(crowded()), { palette: createPalette(true), width: WIDE })
     expect(line).toContain('\u001b[38;5;140mdeepseek-chat\u001b[39m')
     expect(line).toContain('\u001b[38;5;179mturn 1m12s\u001b[39m')
-    expect(line).toContain('\u001b[38;5;141mctx 42%\u001b[39m')
+    expect(line).toContain('\u001b[2mcontext 42%\u001b[22m')
+    expect(line).toContain('\u001b[38;5;149mtodos 1/1\u001b[39m')
     expect(line).toContain(`${chip('Shift+↑')}\u001b[38;5;141m read · \u001b[39m${chip('Shift+↓')}\u001b[38;5;141m status\u001b[39m`)
     expect(visibleWidth(line)).toBe(WIDE)
+
+    const warn = renderFooter(buildFooterSegments(inputs({
+      facts: {
+        context: { used: 80_000, window: 100_000, percent: 80 },
+        todos: { items: [{ content: 'a', status: 'completed' }, { content: 'b', status: 'pending' }], done: 1, active: 0, pending: 1 },
+      },
+    })), { palette: createPalette(true), width: WIDE })[0] ?? ''
+    expect(warn).toContain('\u001b[38;5;179mcontext 80%\u001b[39m')
+    expect(warn).toContain('\u001b[2mtodos 1/2\u001b[22m')
   })
 
   it('reserves both entry keys while the width can spare them, then degrades, then drops them', () => {
@@ -298,9 +311,8 @@ describe('renderFooter', () => {
     expect(at(60)).toContain('Shift+↑↓ nav')
     expect(at(60)).not.toContain('Shift+↑ read')
     expect(at(36)).not.toContain('Shift+')
-    // The keys are reserved before any fact, so the facts fold instead.
     expect(at(60)).toContain('deepseek-chat')
-    expect(at(60)).toMatch(/\+\d/u)
+    expect(at(60)).toMatch(/\+\d+ more/u)
     for (const width of [95, 60, 36]) expect(visibleWidth(at(width))).toBeLessThanOrEqual(width)
   })
 
@@ -315,59 +327,71 @@ describe('renderFooter', () => {
     expect(visibleWidth(label)).toBe(20)
   })
 
-  it('keeps model, effort, a running turn, context, todo, and workspace on the unfocused line', () => {
-    const [line] = renderFooter(buildFooterSegments(crowded()), { palette, width: WIDE })
-    expect(line).toContain('deepseek-chat')
-    expect(line).toContain('effort high')
-    expect(line).toContain('turn 1m12s')
-    expect(line).toContain('ctx 42%')
-    expect(line).toContain('todo 1/1')
-    expect(line).toContain('/work')
-    expect(line).toContain('Shift+↓')
-    expect(line).toMatch(/\+\d/u)
-    expect(line).not.toContain('permission')
-    expect(line).not.toContain('goal active')
-    expect(line).not.toContain('2 attached')
-    expect(line).not.toContain('↑1.2k')
-    expect(line).not.toContain('Enter sends')
-    expect(line).not.toContain('Shift+↑ transcript')
-    expect(line).not.toContain('←→ segments')
+  it('drops unfocused segments strictly by priority as width narrows and names +N more', () => {
+    const built = buildFooterSegments(crowded())
+    const wide = renderFooter(built, { palette, width: 160 })[0] ?? ''
+    expect(wide).toContain('deepseek-chat')
+    expect(wide).toContain('turn 1m12s')
+    expect(wide).toContain('workspace-write')
+    expect(wide).toContain('context 42%')
+    expect(wide).toContain('todos 1/1')
+    expect(wide).toContain('goal active')
+    expect(wide).toContain('plan')
+    expect(wide).toContain('1 attached')
+    expect(wide).toContain('/work')
+    expect(wide).toContain('effort high')
+    expect(wide).not.toContain('↑1.2k')
+    expect(wide).not.toContain('more')
+
+    const seenDrops: string[] = []
+    const expectedOrder = ['/work', 'effort high', 'todos 1/1', 'goal active', 'plan', '1 attached', 'workspace-write', 'context 42%']
+    let previous = new Set(expectedOrder)
+    for (let width = 160; width >= 26; width -= 1) {
+      const line = renderFooter(built, { palette, width })[0] ?? ''
+      expect(visibleWidth(line)).toBeLessThanOrEqual(width)
+      const now = new Set(expectedOrder.filter(label => line.includes(label)))
+      for (const label of previous) {
+        if (!now.has(label) && !seenDrops.includes(label)) seenDrops.push(label)
+      }
+      previous = now
+      // turn 1m12s and model stay longest across every width in this range.
+      if (width >= 30) expect(line).toContain('turn 1m12s')
+    }
+    expect(seenDrops).toEqual(expectedOrder)
   })
 
   it('omits the overflow token when nothing is folded', () => {
     const [line = ''] = renderFooter(buildFooterSegments(inputs()), { palette, width: WIDE })
-    expect(line.startsWith('deepseek-chat · effort default · /work')).toBe(true)
-    expect(line).not.toMatch(/\+\d/u)
+    expect(line.startsWith('deepseek-chat · /work')).toBe(true)
+    expect(line).not.toContain('more')
   })
 
   it('brackets and accents the selected segment, and expands it on the second line', () => {
-    const lines = renderFooter(usage, { palette, selected: 1, width: WIDE })
+    const effortIdx = footerSelectionIndex(usage, 'effort')
+    const lines = renderFooter(usage, { palette, selected: effortIdx, width: WIDE })
     expect(lines).toHaveLength(2)
-    expect(lines[0]).toBe('deepseek-chat · [effort default] · ↑10 ↓4 ctx 10 · /work')
+    expect(lines[0]).toBe('deepseek-chat · [effort default] · /work · ↑10 ↓4 last prompt 10')
     expect(lines[1]).toBe('reasoning effort: the model\'s own default · ←→ segments · Enter details · Tab regions · Esc input')
-    const styled = renderFooter(usage, { palette: createPalette(true), selected: 1, width: WIDE })
+    const styled = renderFooter(usage, { palette: createPalette(true), selected: effortIdx, width: WIDE })
     const [bar, expansion] = styled
     expect(bar).toContain('\u001b[38;5;111m[effort default]\u001b[39m')
     expect(bar).toContain('\u001b[2mdeepseek-chat\u001b[22m')
     expect(bar).toContain('\u001b[2m/work\u001b[22m')
     expect(expansion).toContain('reasoning effort: the model\'s own default')
-    // Each arrow of the pair is its own chip, so each presses its own key.
     expect(expansion).toContain(`${chip('←')}${chip('→')}\u001b[2m segments · \u001b[22m${chip('Enter')}`)
   })
 
   it('lifts the selected label while a walk is still moving and settles back onto the accent', () => {
     const styled = createPalette(true)
-    const at = (level: MotionLevel): string => renderFooter(usage, { palette: styled, selected: 1, level, width: WIDE })[0] ?? ''
-    // The peak is the one moment the bar draws bold; the settled label is the
-    // plain accent, whatever the terminal's motion setting.
+    const effortIdx = footerSelectionIndex(usage, 'effort')
+    const at = (level: MotionLevel): string => renderFooter(usage, { palette: styled, selected: effortIdx, level, width: WIDE })[0] ?? ''
     expect(at(2)).toContain('\u001b[1m\u001b[38;5;111m\u001b[38;5;111m[effort default]')
     expect(at(1)).toContain('\u001b[38;5;111m\u001b[38;5;111m[effort default]')
-    expect(at(0)).toBe(renderFooter(usage, { palette: styled, selected: 1, width: WIDE })[0])
+    expect(at(0)).toBe(renderFooter(usage, { palette: styled, selected: effortIdx, width: WIDE })[0])
     expect(at(0)).not.toContain('\u001b[1m')
-    // A lift never changes how much of the bar is drawn.
     for (const level of [0, 1, 2] as MotionLevel[]) {
       expect(visibleWidth(at(level))).toBe(visibleWidth(at(0)))
-      expect(renderFooter(usage, { palette: styled, selected: 1, level, width: WIDE })).toHaveLength(2)
+      expect(renderFooter(usage, { palette: styled, selected: effortIdx, level, width: WIDE })).toHaveLength(2)
     }
   })
 
@@ -378,15 +402,14 @@ describe('renderFooter', () => {
       expect(line).toContain('deepseek-chat')
       expect(visibleWidth(line)).toBeLessThanOrEqual(40)
     }
-    // A window cut on either side says so where it was cut.
-    expect(renderFooter(built, { palette, selected: 4, width: 40 })[0]).toContain('‹')
+    expect(renderFooter(built, { palette, selected: 5, width: 40 })[0]).toContain('‹')
     expect(renderFooter(built, { palette, selected: 1, width: 40 })[0]).toContain('›')
   })
 
   it('keeps the selected segment in a sliding window that fits the terminal', () => {
     const built = buildFooterSegments(crowded())
-    const last = built.length - 1
-    const lines = renderFooter(built, { palette, selected: last, width: 36 })
+    const attach = footerSelectionIndex(built, 'attachments')
+    const lines = renderFooter(built, { palette, selected: attach, width: 36 })
     expect(lines[0]).toContain('1 attached')
     expect(lines[0]).toContain('deepseek-chat')
     expect(lines[0]).not.toContain('effort high')
@@ -479,7 +502,8 @@ describe('FooterBar', () => {
     bar.invalidate()
     const wide = bar.render(WIDE)
     expect(wide[0]).toContain('1 attached')
-    selected = built.length - 1
+    const attach = footerSelectionIndex(built, 'attachments')
+    selected = attach
     const narrow = bar.render(36)
     expect(narrow[0]).toContain('1 attached')
     expect(narrow[0]).not.toContain('goal active')

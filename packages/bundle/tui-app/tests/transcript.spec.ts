@@ -128,10 +128,10 @@ describe('transcript', () => {
   it('folds usage and formats the footer summary', () => {
     expect(formatUsage(EMPTY_USAGE)).toBe('')
     const once = addUsage(EMPTY_USAGE, { inputTokens: 100, outputTokens: 20 })
-    expect(formatUsage(once)).toBe('↑100 ↓20 ctx 100')
+    expect(formatUsage(once)).toBe('↑100 ↓20 last prompt 100')
     const twice = addUsage(once, { inputTokens: 150, outputTokens: 30, cacheReadTokens: 900 })
     expect(twice).toEqual({ inputTokens: 250, outputTokens: 50, cacheReadTokens: 900, lastInputTokens: 1050 })
-    expect(formatUsage(twice)).toBe('↑250 ↓50 cache 900 ctx 1.1k')
+    expect(formatUsage(twice)).toBe('↑250 ↓50 cache 900 last prompt 1.1k')
   })
 
   it('estimates tokens from streamed characters and formats a live call', () => {

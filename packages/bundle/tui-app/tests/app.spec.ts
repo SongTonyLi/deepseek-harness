@@ -94,8 +94,8 @@ describe('TuiApp', () => {
     expect(test.terminal.title).toBe('dsh · /work')
     const screen = test.terminal.text()
     expect(screen).toContain('session session-tui-test')
-    expect(screen).toContain('test-model · effort default')
-    expect(screen).toContain('/work')
+    expect(screen).toContain('test-model · /work')
+    expect(screen).not.toContain('effort default')
 
     typeLine(test.terminal, 'hello there')
     await test.settle()
@@ -299,10 +299,9 @@ describe('TuiApp', () => {
     const screen = test.terminal.text()
     expect(screen).toContain('final thought')
     expect(screen).toContain('Hello there')
-    expect(screen).toContain('+1')
     test.terminal.type(KEY.shiftDown)
     await test.settle()
-    expect(test.terminal.text()).toContain('↑1.2k ↓34 ctx 1.2k')
+    expect(test.terminal.text()).toContain('↑1.2k ↓34 last prompt 1.2k')
   })
 
   it('drops an abandoned attempt that streamed nothing and keeps one that did', async () => {
@@ -358,12 +357,12 @@ describe('TuiApp', () => {
     )
     test.terminal.type(KEY.shiftDown)
     const screen = await test.screen()
-    expect(screen).toContain('↑1.2k ↓34 ctx 1.2k')
+    expect(screen).toContain('↑1.2k ↓34 last prompt 1.2k')
     expect(screen).not.toContain('thinking ↑')
     test.setStatus('idle')
     const idle = await test.screen()
     expect(idle).not.toContain('thinking')
-    expect(idle).toContain('↑1.2k ↓34 ctx 1.2k')
+    expect(idle).toContain('↑1.2k ↓34 last prompt 1.2k')
   })
 
   it('seeds the next call\'s send from the last committed prompt when context is unknown', async () => {
@@ -1803,11 +1802,10 @@ describe('the status bar', () => {
     test.appendAssistant([{ type: 'text', text: 'done' }], { usage: { inputTokens: 10, outputTokens: 4 } })
     await test.settle()
     test.terminal.type(KEY.shiftDown)
-    test.terminal.type(KEY.right)
-    test.terminal.type(KEY.right)
+    test.terminal.type(KEY.shiftRight)
     test.terminal.type(KEY.enter)
     await test.settle()
-    expect(test.terminal.text()).toContain('this terminal: ↑10 ↓4 ctx 10')
+    expect(test.terminal.text()).toContain('this terminal: ↑10 ↓4 last prompt 10')
     // A session switch drops the terminal's own totals, so the usage segment goes with them.
     test.terminal.type(KEY.escape)
     typeLine(test.terminal, '/new')

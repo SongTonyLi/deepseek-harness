@@ -248,7 +248,7 @@ export function formatUsage(totals: UsageTotals): string {
   if (totals.inputTokens === 0 && totals.outputTokens === 0) return ''
   const parts = [`↑${formatTokens(totals.inputTokens)}`, `↓${formatTokens(totals.outputTokens)}`]
   if (totals.cacheReadTokens > 0) parts.push(`cache ${formatTokens(totals.cacheReadTokens)}`)
-  parts.push(`ctx ${formatTokens(totals.lastInputTokens)}`)
+  parts.push(`last prompt ${formatTokens(totals.lastInputTokens)}`)
   return parts.join(' ')
 }
 
