@@ -21,11 +21,11 @@
   en: 2ea8535980a74564
   zh: 45d11e0a487f22dd
 /deepseek-ai-dsh-tui-app/use-this-package/the-screen:
-  en: b4f4b8f866927db0
-  zh: d4841829f85be893
+  en: a48f874dc60d6d84
+  zh: 5cb29f9af5661f11
 /deepseek-ai-dsh-tui-app/use-this-package/keys-and-commands:
-  en: 0513a4ed62b4cd1a
-  zh: 9f9be20a276f1e8b
+  en: 00e63a2a3446b8f3
+  zh: cdfcb43f49f05e06
 /deepseek-ai-dsh-tui-app/use-this-package/background-tool-calls:
   en: 322ae3c6d76383ec
   zh: 8c38eee4b57ed8dd
@@ -42,8 +42,8 @@
   en: 1354f4f002a282eb
   zh: 98ce0fa0ef7e3156
 /deepseek-ai-dsh-tui-app/use-this-package/configuration:
-  en: da2c20f374d16966
-  zh: 304290517e4e286c
+  en: 52688817d433174d
+  zh: 714b70492a45c573
 /deepseek-ai-dsh-tui-app/understand-the-implementation:
   en: f124d406565fef39
   zh: 90344b5eec319cad
@@ -51,14 +51,14 @@
   en: d33a48a155a43ca1
   zh: 92b1de7e442042cf
 /deepseek-ai-dsh-tui-app/understand-the-implementation/rendering-model:
-  en: 8864104559552fe7
-  zh: 46a90fe170732151
+  en: 208ce9469c0d92c1
+  zh: ba62c8d3373af74d
 /deepseek-ai-dsh-tui-app/understand-the-implementation/patch-surface-over-base:
   en: 0a0150744983bba9
   zh: 67a45eab9377a4b7
 /deepseek-ai-dsh-tui-app/understand-the-implementation/source-map:
-  en: 286cdd8c3fa22fd2
-  zh: ab0da5cdac3529f0
+  en: d329e5e633077d16
+  zh: de8321eb7d4b2381
 /deepseek-ai-dsh-tui-app/understand-the-implementation/invariant-ownership:
   en: 0ddf6de8928026d5
   zh: 24feedcbb9e9d676
