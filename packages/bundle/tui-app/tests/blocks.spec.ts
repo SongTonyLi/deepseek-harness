@@ -1248,6 +1248,55 @@ describe('flowing a tool card out', () => {
     expect(block.render(40)).toEqual(['', '\u25c6 bash ls', '  \u2502'])
   })
 
+  it('keeps revealing a shell card when output changes before every frame', () => {
+    const block = new ToolBlock(theme, 'bash', { title: 'Run tests', lines: ['$ test'] }, 1)
+    block.setLiveShellTail(['step 0'])
+    const { frame } = flowOut(block, undefined, 1)
+    for (let step = 1; step <= 4; step += 1) {
+      block.setLiveShellTail([`step ${String(step)}`])
+      frame(10)
+      block.render(40)
+    }
+    expect(block.render(40)).toContain('  │ step 4')
+    block.setResult(['all tests passed'], false, undefined, undefined, { shellOutput: true })
+    block.render(40)
+    frame(20)
+    frame(20)
+    expect(block.render(40)).toEqual(['', '◆ bash Run tests', '  │ $ test', '  │ all tests passed'])
+    expect(block.revealing()).toBe(false)
+  })
+
+  it('keeps a finished result whole when syntax highlighting rewraps the command', () => {
+    const shellTheme = { ...theme }
+    const title = `echo ${'x'.repeat(27)} | wc -c`
+    const block = new ToolBlock(shellTheme, 'bash', toolCallText('{}', { card: 'terminal', title }, 'bash'), 1)
+    block.setResult(['28'], false, undefined, undefined, { shellOutput: true })
+    const { frame } = flowOut(block)
+    frame(40)
+    expect(block.render(40).at(-1)).toBe('  │ 28')
+
+    // Colouring the pipe at the wrap point leaves a space on the continuation row.
+    shellTheme.codeHighlight = { lines: code => [code.replace('|', '\u001b[31m|\u001b[39m')] }
+    block.invalidate()
+    expect(block.render(40).at(-1)).toBe('  │ 28')
+    expect(block.revealing()).toBe(false)
+  })
+
+  it.each(['resize', 'focus'])('keeps the end of a revealed result when %s wraps it onto another row', (change) => {
+    const block = new ToolBlock(theme, 'bash', { title: 'test', lines: [] }, 1)
+    const result = `${'x'.repeat(34)}OK`
+    block.setResult([result], false, undefined, undefined, { shellOutput: true })
+    const { frame } = flowOut(block)
+    frame(40)
+    expect(block.render(40).at(-1)).toBe(`  │ ${result}`)
+    expect(block.revealing()).toBe(false)
+
+    if (change === 'focus') block.setHighlight(1)
+    const lines = block.render(change === 'resize' ? 38 : 40)
+    expect(lines.at(-1)).toMatch(/│ OK$/u)
+    expect(block.revealing()).toBe(false)
+  })
+
   it('draws every row once the card unfolds', () => {
     const block = new ToolBlock({ ...theme, toolPreviewLines: 8 }, 'bash', { title: 'ls', lines: [] }, 1)
     block.setFlow(flowClock(1).flow)
