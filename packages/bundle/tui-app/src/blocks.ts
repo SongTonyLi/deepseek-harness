@@ -1135,7 +1135,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   private drawnLines = 0
   /** The width the last render was given, which the flow measures its pace against. */
   private flowWidth = 1
-  /** Whether {@link columns} was measured after the last call, result, or fold change. */
+  /** Whether the latest call or result has been measured for its reveal. */
   private measured = false
   private toolName: string
   private call: ToolCallText
@@ -1212,7 +1212,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
   setLiveElapsed(elapsed: string | undefined): void {
     if (this.elapsedFrozen || this.liveElapsed === elapsed) return
     this.liveElapsed = elapsed
-    this.showLiveChange()
+    this.revision += 1
   }
 
   /**
@@ -1225,18 +1225,7 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     const next = lines.slice(-LIVE_SHELL_TAIL_ROWS)
     if (this.liveShellTail?.length === next.length && this.liveShellTail.every((line, index) => line === next[index])) return
     this.liveShellTail = next
-    this.showLiveChange()
-  }
-
-  /**
-   * Take a change to the running card's clock or output. A card that had
-   * flowed out whole draws it at once, since no frame tick is left to reveal
-   * it; one still flowing catches it up.
-   */
-  private showLiveChange(): void {
-    if (this.flow !== undefined && this.columns > 0 && this.flow.shown() >= this.columns) this.flow.settle()
     this.revision += 1
-    this.measured = false
   }
 
   /**
@@ -1477,7 +1466,12 @@ export class ToolBlock implements Component, ToolSection, Foldable {
     const call = this.spun(layout.call)
     const full = call === layout.call ? layout.lines : [...lead === 1 ? [''] : [], ...call, ...layout.result]
     const widths = layout.widths ??= layout.lines.slice(lead).map(line => visibleWidth(line))
-    this.columns = widths.reduce((sum, columns) => sum + columns, 0)
+    const columns = widths.reduce((sum, lineWidth) => sum + lineWidth, 0)
+    // Live updates and rewraps don't start a new reveal. A finished card has no frame tick left to draw extra columns.
+    if (columns > this.columns && this.measured && this.flow !== undefined && this.flow.shown() >= this.columns) {
+      this.flow.settle()
+    }
+    this.columns = columns
     this.flowWidth = width
     this.measured = true
     this.flow?.clamp(this.columns)
