@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, FiberState } from '@deepseek-ai/cordis'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Group from '@deepseek-ai/cordis-plugin-group'
@@ -101,7 +101,10 @@ async function boot(persistenceRoot?: string) {
   } as never
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(join(dir, 'cordis.yml')).href } })
   await ctx.loader.await()
-  for (const entry of ctx.loader.entries()) await entry.fiber?.await()
+  for (const entry of ctx.loader.entries()) {
+    const settled = await entry.fiber?.settle()
+    if (settled?.state === FiberState.FAILED) throw settled.reason
+  }
   expect(ctx.get('agentPresets')).toBeDefined()
   const adapter = new MockAdapter([textResponse('chat answer'), textResponse('standard answer')])
   ctx.llm.registerAdapter(['mock'], adapter)

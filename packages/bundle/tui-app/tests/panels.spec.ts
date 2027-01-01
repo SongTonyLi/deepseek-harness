@@ -386,9 +386,11 @@ describe('catalog commands', () => {
     const test = await bench({
       before: (ctx) => {
         ctx.provide('settings', {
-          describe: () => [{ ns: 'web-search-deepseek', revision: 2, value: stored, user: {}, applies: 'live', secrets: [] }],
+          describe: () => [
+            { ns: 'web-search-deepseek', revision: 2, value: stored },
+            { ns: 'web', revision: 3, value: { searchProvider: 'deepseek-official' } },
+          ],
           mutate: (...args: unknown[]) => { writes.push(['mutate', ...args]); return Promise.resolve() },
-          replace: (...args: unknown[]) => { writes.push(['replace', ...args]); return Promise.resolve() },
         } as never)
       },
     })
@@ -407,18 +409,30 @@ describe('catalog commands', () => {
     test.terminal.type(KEY.escape)
     await test.settle()
     typeLine(test.terminal, '/search deepseek')
+    await test.settle()
     typeLine(test.terminal, '/search openrouter deepseek/custom')
     typeLine(test.terminal, '/search google')
     typeLine(test.terminal, '/search deepseek extra')
     await test.settle()
     expect(writes).toEqual([
-      ['mutate', 'web-search-deepseek', [{ op: 'set', path: ['baseURL'], value: 'https://openrouter.ai/api/v1' }], 2],
-      ['mutate', 'web-search-deepseek', [{ op: 'set', path: ['apiKeyEnv'], value: 'OPENROUTER_API_KEY' }], 2],
-      ['mutate', 'web-search-deepseek', [{ op: 'set', path: ['model'], value: 'deepseek/deepseek-v4-flash-0731' }], 2],
-      ['replace', 'web-search-deepseek', {}, 2],
-      ['mutate', 'web-search-deepseek', [{ op: 'set', path: ['baseURL'], value: 'https://openrouter.ai/api/v1' }], 2],
-      ['mutate', 'web-search-deepseek', [{ op: 'set', path: ['apiKeyEnv'], value: 'OPENROUTER_API_KEY' }], 2],
-      ['mutate', 'web-search-deepseek', [{ op: 'set', path: ['model'], value: 'deepseek/custom' }], 2],
+      ['mutate', 'web', [{ op: 'set', path: ['searchProvider'], value: 'deepseek-official' }], 3],
+      ['mutate', 'web-search-deepseek', [
+        { op: 'set', path: ['baseURL'], value: 'https://openrouter.ai/api/v1' },
+        { op: 'set', path: ['apiKeyEnv'], value: 'OPENROUTER_API_KEY' },
+        { op: 'set', path: ['model'], value: 'deepseek/deepseek-v4-flash-0731' },
+      ], 2],
+      ['mutate', 'web-search-deepseek', [
+        { op: 'unset', path: ['baseURL'] },
+        { op: 'unset', path: ['apiKeyEnv'] },
+        { op: 'unset', path: ['model'] },
+      ], 2],
+      ['mutate', 'web', [{ op: 'unset', path: ['searchProvider'] }], 3],
+      ['mutate', 'web', [{ op: 'set', path: ['searchProvider'], value: 'deepseek-official' }], 3],
+      ['mutate', 'web-search-deepseek', [
+        { op: 'set', path: ['baseURL'], value: 'https://openrouter.ai/api/v1' },
+        { op: 'set', path: ['apiKeyEnv'], value: 'OPENROUTER_API_KEY' },
+        { op: 'set', path: ['model'], value: 'deepseek/custom' },
+      ], 2],
     ])
     const screen = test.terminal.text()
     expect(screen).toContain('web search: DeepSeek')
@@ -433,15 +447,17 @@ describe('catalog commands', () => {
       selected: { provider: 'openrouter', model: 'deepseek/picked' },
       before: (ctx) => {
         ctx.provide('settings', {
-          describe: () => [{ ns: 'web-search-deepseek', revision: 1, value: {}, user: {}, applies: 'live', secrets: [] }],
+          describe: () => [
+            { ns: 'web-search-deepseek', revision: 1, value: {} },
+            { ns: 'web', revision: 2, value: {} },
+          ],
           mutate: (...args: unknown[]) => { writes.push(args); return Promise.resolve() },
-          replace: () => Promise.resolve(),
         } as never)
       },
     })
     typeLine(test.terminal, '/search openrouter')
     await test.settle()
-    expect(writes.at(-1)).toEqual(['web-search-deepseek', [{ op: 'set', path: ['model'], value: 'deepseek/picked' }], 1])
+    expect(writes.at(-1)).toEqual(['web-search-deepseek', expect.arrayContaining([{ op: 'set', path: ['model'], value: 'deepseek/picked' }]), 1])
     expect(test.terminal.text()).toContain('web search: OpenRouter deepseek/picked')
   })
 

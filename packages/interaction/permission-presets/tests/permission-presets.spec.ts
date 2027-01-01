@@ -63,7 +63,9 @@ async function mounted(options: {
     const provider = ctx.sandbox as WorkspaceReadSandbox
     provider.confinesReads = options.reads
   }
-  await ctx.use(PermissionPresetService, options.config ?? {})
+  const presets = ctx.use(PermissionPresetService, options.config ?? {})
+  // Without the projection registry the service waits for it, which one case asserts.
+  await (options.projection === false ? presets.settle() : presets)
   return ctx
 }
 
@@ -77,7 +79,7 @@ async function seededSession(ctx: Context, id: string, seed: readonly SessionEve
   return agent.session
 }
 
-async function mountAuto(ctx: Context, admit: () => void = () => {}) {
+function mountAuto(ctx: Context, admit: () => void = () => {}) {
   return ctx.use(Object.assign((pluginCtx: Context) => {
     pluginCtx.permissionPresets.registerAuto(admit)
   }, { inject: ['permissionPresets'] }))
@@ -138,7 +140,8 @@ describe('PermissionPresetService', () => {
 
   it('publishes an effect-scoped current-session preset and removes it on unload', async () => {
     const ctx = await mounted()
-    const fiber = await mountAuto(ctx)
+    const fiber = mountAuto(ctx)
+    await fiber
     expect(ctx.permissionPresets.names).toEqual(['workspace-write', 'danger-full-access', AUTO_PRESET])
     expect(ctx.permissionPresets.resolve(AUTO_PRESET)).toEqual({
       sandbox: 'danger-full-access', approval: 'ask',
@@ -158,7 +161,8 @@ describe('PermissionPresetService', () => {
 
   it('refuses calls of a Session that still selects Auto after its integration left', async () => {
     const ctx = await mounted()
-    const fiber = await mountAuto(ctx)
+    const fiber = mountAuto(ctx)
+    await fiber
     let ran = 0
     ctx.tools.register(defineTool({
       name: 'probe', description: 'Probe.', parameters: {},
@@ -763,7 +767,8 @@ describe('new-session default', () => {
   it('allows a live dynamic preset such as Auto as default and falls back when absent', async () => {
     const ctx = await mountedStore()
     let admissions = 0
-    const fiber = await mountAuto(ctx, () => { admissions += 1 })
+    const fiber = mountAuto(ctx, () => { admissions += 1 })
+    await fiber
     expect(ctx.permissionPresets.catalog().defaultOptions.map(option => option.value))
       .toEqual(['workspace-write', 'danger-full-access', AUTO_PRESET])
 
@@ -864,13 +869,23 @@ describe('PermissionPresetService.setPreset', () => {
   it('surfaces a listener veto during the switch with its own message', async () => {
     const ctx = await mountedStore()
     const session = (await ctx.agents.create({ sessionId: brandString<SessionId>('set-preset-veto') })).agent.session
-    ctx.on('internal/dispatch', (_mode, name, args) => {
-      if (name !== 'session/event') return
-      if ((args[1] as { type?: string }).type === 'sandbox/mode') throw new Error('close the terminal first')
+    ctx.on('session/before-append', (_session, event) => {
+      if (event.type === 'sandbox/mode') return new Error('close the terminal first')
     })
 
     expect(() => ctx.permissionPresets.setPreset({ sessionId: session.id, preset: 'danger-full-access' }))
       .toThrow(expect.objectContaining({ code: 'gateway/bad-request', message: 'close the terminal first' }))
+  })
+
+  it('surfaces a non-Error before-append throw as text', async () => {
+    const ctx = await mountedStore()
+    const session = (await ctx.agents.create({ sessionId: brandString<SessionId>('set-preset-string-throw') })).agent.session
+    ctx.on('session/before-append', (_session, event) => {
+      if (event.type === 'sandbox/mode') throw 'terminal lock busy'
+    })
+
+    expect(() => ctx.permissionPresets.setPreset({ sessionId: session.id, preset: 'danger-full-access' }))
+      .toThrow(expect.objectContaining({ code: 'gateway/bad-request', message: 'terminal lock busy' }))
   })
 
   it('a wire call names only the Session, so no Agent notice is queued', async () => {

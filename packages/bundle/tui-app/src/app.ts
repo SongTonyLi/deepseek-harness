@@ -35,7 +35,7 @@ import {
   type RgbColor,
   type Terminal,
 } from '@earendil-works/pi-tui'
-import { FiberState, type Context } from '@deepseek-ai/cordis'
+import { type Context } from '@deepseek-ai/cordis'
 import type { Agent, AssistantStreamFrame, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { AuthorizationDeclinedError, type AuthorizationPrompt } from '@deepseek-ai/dsh-authorization'
 import { formatFileMention } from '@deepseek-ai/dsh-file-reference'
@@ -230,6 +230,7 @@ import { ReaderPane, type ReaderExit } from './reader-screen.ts'
 import { SyntaxHighlighter, resolveColorDepth } from './highlight.ts'
 import { GuardedMainScreen, RESIZE_MARK, pageContentWidth, repaintFloor } from './screen.ts'
 import { describeSession, listSessionChoices, type SessionChoice } from './sessions.ts'
+import { deleteSession } from './delete-session.ts'
 import { readStatusFacts, retryMessage, retryNotice, statusReport } from './status.ts'
 import {
   COMPACTION_ACCOUNT_PARTS,
@@ -673,6 +674,7 @@ const LOCAL_COMMANDS: readonly CompletableCommand[] = [
   { name: 'preset', description: 'Pick the agent preset before the first turn (/preset <id>)', hint: '<id>' },
   { name: 'permission', description: 'Pick the permission preset (/permission <preset>)', hint: '<preset>' },
   { name: 'sessions', description: 'Switch to another session' },
+  { name: 'delete', description: 'Permanently delete an inactive session and its dependent sessions after confirmation' },
   { name: 'resume', description: 'Resume a previous session' },
   { name: 'new', description: 'Start a new session' },
   { name: 'clear', description: 'Start a new session with empty context; previous session stays on disk (resumable with /resume)' },
@@ -1867,6 +1869,14 @@ export class TuiApp {
     return items
   }
 
+  /**
+   * Show a problem found while the application was starting.
+   * @param text - the message.
+   */
+  warn(text: string): void {
+    this.notice(text, 'error')
+  }
+
   private notice(text: string, tone: Tone = 'dim'): void {
     this.chat.addChild(new NoticeBlock(this.theme, text, tone))
     this.tui.requestRender()
@@ -2750,7 +2760,7 @@ export class TuiApp {
     const jobsTicking = this.backgroundJobs.some(isLive)
     const active = this.turnStartedAt !== undefined || this.toolStartedAt.size > 0
       || this.subagentsStale || this.panelView.ticking || jobsTicking
-    if (!this.stopped && this.deps.ctx.fiber.state === FiberState.ACTIVE && active) {
+    if (!this.stopped && this.deps.ctx.fiber.isReady && active) {
       this.ticker ??= this.deps.tick(() => { this.onTick() }, this.deps.liveRefreshMs)
       return
     }
@@ -4681,6 +4691,9 @@ export class TuiApp {
       case 'theme':
         await this.chooseTheme(argument)
         return
+      case 'delete':
+        await this.openSessionPicker('delete')
+        return
       case 'sessions':
       case 'resume':
         await this.openSessionPicker()
@@ -5560,15 +5573,26 @@ export class TuiApp {
   }
 
   /**
-   * Open the one persisted-session picker shared by `/sessions` and `/resume`.
+   * Open the persisted-session picker.
+   * @param action - switch sessions or confirm permanent deletion.
    * @returns when the active picker operation settles.
    */
-  private openSessionPicker(): Promise<void> {
+  private openSessionPicker(action: 'switch' | 'delete' = 'switch'): Promise<void> {
     if (this.sessionPicker !== undefined) return this.sessionPicker.done
     const controller = new AbortController()
     const operation: CancellableOperation = { controller, done: Promise.resolve() }
     this.sessionPicker = operation
-    operation.done = this.chooseSession(this.bound, controller.signal).finally(() => {
+    const bound = this.bound
+    const { signal } = controller
+    const task = action === 'delete'
+      ? deleteSession(this.deps.ctx, bound.agent.session.id, signal, {
+        held: () => [this.bound, ...this.parents].map(view => view.agent.session.id),
+        abandoned: () => this.operationAbandoned(bound, signal),
+        pick: (title, items, options) => this.showModal(new PickPrompt(this.deps.palette, title, items, options), signal),
+        notice: (message, tone) => { this.notice(message, tone) },
+      })
+      : this.chooseSession(bound, signal)
+    operation.done = task.finally(() => {
       if (this.sessionPicker === operation) this.sessionPicker = undefined
     })
     return operation.done
@@ -6052,7 +6076,7 @@ export class TuiApp {
     const spinning = this.streaming?.spinning() === true
       || this.spinners.size > 0 || this.boardSpinners.size > 0 || this.boardChildSpinners.size > 0
     const motion = this.screenPage?.animates() === true || this.teamLineSpins
-    if (!this.stopped && this.deps.ctx.fiber.state === FiberState.ACTIVE && (this.loaderAnimates() || spinning || motion)) {
+    if (!this.stopped && this.deps.ctx.fiber.isReady && (this.loaderAnimates() || spinning || motion)) {
       this.spinTicker ??= this.deps.tick(() => { this.onSpinTick() }, this.deps.spinnerMs)
       return
     }
@@ -6178,7 +6202,7 @@ export class TuiApp {
    * app runs none.
    */
   private updateFadeTicker(): void {
-    if (!this.stopped && this.deps.ctx.fiber.state === FiberState.ACTIVE && this.fadesMoving()) {
+    if (!this.stopped && this.deps.ctx.fiber.isReady && this.fadesMoving()) {
       this.fadeTicker ??= this.deps.tick(() => { this.onFadeTick() }, this.deps.fadeStepMs)
       return
     }

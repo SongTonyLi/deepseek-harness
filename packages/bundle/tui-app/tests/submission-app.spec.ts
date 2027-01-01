@@ -29,7 +29,8 @@ async function staged(commands = false) {
     test.app.stop()
     await test.ctx.fiber.dispose()
   })
-  const provider = await test.ctx.use({ apply(ctx: Context) { ctx.provide('attachments', store) } })
+  const provider = test.ctx.use({ apply(ctx: Context) { ctx.provide('attachments', store) } })
+  await provider
   if (commands) await test.ctx.use(CommandRuntime)
   await stage(test)
   return { test, store, provider }

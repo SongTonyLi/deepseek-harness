@@ -293,8 +293,8 @@ describe('transcript', () => {
       .toEqual(['https://x (200)'])
     expect(toolResultLines({
       card: 'web', kind: 'search', truncated: false, answer: 'ans',
-      sources: [{ url: 'https://a', title: 'A' }, { url: 'https://b' }],
-    }, text)).toEqual(['ans', 'A — https://a', 'https://b'])
+      sources: [{ url: 'https://a', title: 'A' }, { url: 'https://b', image: { url: 'https://b/image', alt: 'B' } }, { url: 'https://c', image: { url: 'https://c/image' } }],
+    }, text)).toEqual(['ans', 'A — https://a', 'https://b', 'Image: B — https://b/image', 'https://c', 'Image: https://c/image'])
     expect(toolResultLines({ card: 'web', kind: 'search', truncated: false, sources: [] }, text)).toEqual([])
     expect(() => toolResultLines({ card: 'other' } as never, text)).toThrow()
   })

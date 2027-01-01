@@ -19,7 +19,7 @@ export type HelpGroup = (typeof HELP_GROUPS)[number]
 /** The commands of each named group, in row order; a command in none of them is listed under `Other`. */
 const GROUP_COMMANDS: Readonly<Record<Exclude<HelpGroup, 'Other'>, readonly string[]>> = {
   'Conversation': ['retry', 'queue', 'btw', 'parent', 'turns', 'outline', 'tools', 'attach', 'compact', 'status', 'context'],
-  'Sessions': ['new', 'clear', 'resume', 'sessions', 'fork', 'title', 'quit', 'exit'],
+  'Sessions': ['new', 'clear', 'resume', 'sessions', 'delete', 'fork', 'title', 'quit', 'exit'],
   'Model and permissions': ['model', 'effort', 'preset', 'permission', 'login', 'signin'],
   'Work and team': ['todos', 'jobs', 'subagents', 'team', 'team-play', 'team-panel', 'team-tools', 'changes', 'deliverables'],
   'Setup and files': ['help', 'theme', 'settings', 'search', 'plugins', 'plugin', 'sandbox', 'skills', 'export'],

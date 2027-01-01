@@ -458,7 +458,8 @@ describe('HMR safety', () => {
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     await ctx.use(AgentLoop)
-    const fiber = await ctx.use(NoProgressReminder, { idleTurns: 1, requireGoal: false })
+    const fiber = ctx.use(NoProgressReminder, { idleTurns: 1, requireGoal: false })
+    await fiber
     ctx.tools.register(defineContentToolFixture({
       name: 'todo_write',
       description: 't',
