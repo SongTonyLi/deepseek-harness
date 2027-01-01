@@ -10,7 +10,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
-import { pluginFiberPhase } from './plugin-phase.ts'
+import { pluginFiberPhase } from '@deepseek-ai/dsh-host-plugin-inventory'
 import type { BundleInfo, ChangeResult, PluginInfo, PluginManager } from '@deepseek-ai/dsh-plugin-manager'
 import { SessionLogOffset, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
@@ -35,15 +35,24 @@ function indent(depth: number): string {
   return '  '.repeat(depth)
 }
 
-/** The settings service, or a printable error naming its absence. */
-function requireSettings(ctx: Context): SettingsForms {
+/**
+ * Resolve the settings service for a terminal command.
+ * @param ctx - plugin context carrying the optional settings service.
+ * @returns the settings service, or throws a printable error naming its absence.
+ */
+export function requireSettings(ctx: Context): SettingsForms {
   const settings = ctx.get('settings')
   if (settings === undefined) throw new Error('settings are not mounted in this profile')
   return settings
 }
 
-/** One namespace's redacted descriptor, or a printable error when it is not registered. */
-function requireDescriptor(settings: SettingsForms, ns: string): SettingsDescriptor {
+/**
+ * Read a namespace and its revision without exposing secret values.
+ * @param settings - mounted settings service.
+ * @param ns - namespace to look up.
+ * @returns its redacted descriptor, or throws a printable error when it is not registered.
+ */
+export function requireDescriptor(settings: SettingsForms, ns: string): SettingsDescriptor {
   const descriptor = settings.describe({ redactSecrets: true }).find(candidate => candidate.ns === ns)
   if (descriptor === undefined) throw new Error(`settings namespace "${ns}" is not registered`)
   return descriptor
@@ -154,7 +163,7 @@ export function listPlugins(ctx: Context): string[] {
   const rows: string[] = []
   for (const entry of loader.entries()) {
     if (entry.options.group) continue
-    const phase = pluginFiberPhase(entry.fiber?.state)
+    const phase = pluginFiberPhase(entry.fiber)
     rows.push(`${entry.id}  ${entry.options.name}  ${entry.disabled ? 'disabled' : 'enabled'}  ${phase ?? 'none'}`)
   }
   return rows

@@ -35,13 +35,17 @@ export interface SessionChoice {
  * @param ctx - plugin context carrying the session query engine.
  * @param currentId - the session the terminal drives, excluded from the result.
  * @param signal - cancels the listing.
+ * @param inactiveOnly - require durable history without a live Session for deletion.
  * @returns the choices, or an empty list when no query engine is composed.
  */
-export async function listSessionChoices(ctx: Context, currentId: SessionId, signal: AbortSignal): Promise<SessionChoice[]> {
+export async function listSessionChoices(
+  ctx: Context, currentId: SessionId, signal: AbortSignal, inactiveOnly = false,
+): Promise<SessionChoice[]> {
   const query = ctx.get('sessionQuery')
   if (query === undefined) return []
   const archived = new Set(ctx.get('workspaceRegistry')?.archivedSessionIds)
   const records = (await query.listSessions(signal))
+    .filter(record => !inactiveOnly || (record.persisted && !record.live))
     // Forks and rewind children remain switchable regardless of parent lineage.
     .filter(record => (record.header.origin === undefined || record.header.origin === 'rewind')
       && record.header.id !== currentId && !archived.has(record.header.id))

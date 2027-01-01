@@ -9,7 +9,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { FiberState, type Context, type Volatile } from '@deepseek-ai/cordis'
+import { type Context, type Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
@@ -29,6 +29,7 @@ import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-r
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-cmdline'
 import { TuiApp, type BoundSession, type SessionHost } from './app.ts'
+import { restoreSearchRoute } from './search-route.ts'
 import { CONTEXT_PREVIEW_LINES } from './blocks.ts'
 import { FADE_STEPS, FADE_TICK_MS } from './fade.ts'
 import { STREAM_PACE_FRAMES, TOOL_REVEAL_FRAMES } from './pace.ts'
@@ -580,18 +581,18 @@ async function run(ctx: Context, config: Config, host: TuiHost): Promise<() => P
   // Loader siblings mount concurrently. Await the complete application before
   // creating an Agent so its scoped tools and adapters are not half-composed.
   await ctx.get('loader')?.await()
+  const searchWarning = !ctx.fiber.isDisposed && ctx.fiber.isLive ? await restoreSearchRoute(ctx) : undefined
   const core = coreServices(ctx)
   // Early process shutdown can dispose the tree while settlement is pending.
   // Before the first Agent opens, a child plugin fiber may still be LOADING.
-  const startupLive = !ctx.fiber.isDisposed
-    && (ctx.fiber.state === FiberState.ACTIVE || ctx.fiber.state === FiberState.LOADING)
+  const startupLive = !ctx.fiber.isDisposed && ctx.fiber.isLive
   if (!startupLive || core === undefined) return () => Promise.resolve()
   const cwd = process.cwd()
   const sessions = sessionHost(ctx, core, cwd, config)
   const initial = config.resume === undefined
     ? await sessions.create()
     : await sessions.resume(brandString<SessionId>(config.resume))
-  if (ctx.fiber.state !== FiberState.ACTIVE || coreServices(ctx) === undefined) {
+  if (!ctx.fiber.isReady || coreServices(ctx) === undefined) {
     await disposeStartupHandle(ctx, initial)
     return () => Promise.resolve()
   }
@@ -631,7 +632,7 @@ async function run(ctx: Context, config: Config, host: TuiHost): Promise<() => P
       tick: (callback, delayMs) => {
         const dispose = ctx.effect(() => {
           const timer = setInterval(() => {
-            if (ctx.fiber.state !== FiberState.ACTIVE) return
+            if (!ctx.fiber.isReady) return
             callback()
           }, delayMs)
           // A redraw timer must not hold the process open once the user quits.
@@ -650,7 +651,7 @@ async function run(ctx: Context, config: Config, host: TuiHost): Promise<() => P
           // signal with the census taken right here: the launcher's own SIGINT handler runs on the
           // same signal and begins disposing the composition, after which nothing can be counted.
           const interrupts: PromiseWithResolvers<QuitWork> = Promise.withResolvers()
-          const stopListening = ctx.fiber.state === FiberState.ACTIVE
+          const stopListening = ctx.fiber.isReady
             ? ctx.effect(
               () => host.onSignal('SIGINT', () => { interrupts.resolve(safeWork(() => app.liveWork())) }),
               'tui-app: quit interrupt',
@@ -691,9 +692,10 @@ async function run(ctx: Context, config: Config, host: TuiHost): Promise<() => P
     })
     started = app
     app.start(config.prompt)
-    // Re-read fiber state after `app.start()` because startup callbacks can unload the fiber synchronously.
-    const fiberStateAfterStart = (): FiberState => ctx.fiber.state
-    if (fiberStateAfterStart() === FiberState.ACTIVE) {
+    if (searchWarning !== undefined) app.warn(searchWarning)
+    // Startup callbacks can unload the fiber synchronously.
+    const readyAfterStart = (): boolean => ctx.fiber.isReady
+    if (readyAfterStart()) {
       // The terminal closing is a quit the user did not type: same sequence, no terminal to draw on.
       removeSighup = host.onSignal('SIGHUP', () => {
         host.swallowStreamErrors()
@@ -742,7 +744,7 @@ export function apply(ctx: Context, config: Config): void {
   }
   installSubagentNarration(ctx)
   ctx.effect(() => run(ctx, config, host).catch((error: unknown) => {
-    if (ctx.fiber.state === FiberState.ACTIVE || ctx.fiber.state === FiberState.LOADING) fail(host, error)
+    if (ctx.fiber.isLive) fail(host, error)
     else ctx.logger.warn(`tui-app: startup failed during unload: ${describeFailure(error)}`)
     return () => Promise.resolve()
   }), 'tui-app: runtime')

@@ -1185,7 +1185,8 @@ describe('tui runner', () => {
       }),
     })
     const plugin = { name: 'tui-app', inject: ['agentDefaultModel', 'agents', 'sessions'] as const, apply }
-    const fiber = await ctx.use(plugin, config(operation === 'create' ? {} : { resume: 'session-old' }))
+    const fiber = ctx.use(plugin, config(operation === 'create' ? {} : { resume: 'session-old' }))
+    await fiber
     await entered.promise
     let disposeSettled = false
     const disposing = fiber.dispose().then(() => { disposeSettled = true })
@@ -1267,7 +1268,8 @@ describe('tui runner', () => {
     const effectLabels: string[] = []
     let sawUnloading = false
     const plugin = { name: 'tui-app', inject: ['agentDefaultModel', 'agents', 'sessions'] as const, apply }
-    const fiber = await ctx.use(plugin, config())
+    const fiber = ctx.use(plugin, config())
+    await fiber
     ctx.on('internal/status', (target) => {
       if (target !== fiber || target.state !== FiberState.UNLOADING) return
       sawUnloading = true
@@ -1299,6 +1301,44 @@ describe('tui runner', () => {
   /** The plugin as the Loader mounts it, so a spec can unload only the runner. */
   const runner = { name: 'tui-app', inject: ['agentDefaultModel', 'agents', 'sessionData', 'sessions'] as const, apply }
 
+  it('starts and warns on screen when the saved OpenRouter route cannot be restored', async () => {
+    const { ctx, observed } = await bench()
+    const saved = { baseURL: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OPENROUTER_API_KEY', model: 'deepseek/custom' }
+    ctx.provide('settings', {
+      describe: () => [
+        { ns: 'web', revision: 1, value: {} },
+        { ns: 'web-search-deepseek', revision: 1, value: saved, user: saved, secrets: [] },
+      ],
+      mutate: () => Promise.reject(new Error('Configuration for "web" is overridden by a home patch or command-line overlay')),
+    } as never)
+    vi.stubEnv('DSH_WEB_SEARCH_PROVIDER', undefined)
+    apply(ctx, config())
+    await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
+    await vi.waitFor(() => {
+      const screen = observed.terminal.text().replace(/\s+/gu, ' ')
+      expect(screen).toContain('saved OpenRouter route was not restored')
+      expect(screen).toContain('overridden by a home patch')
+    })
+    expect(observed.exits).toEqual([])
+    expect(observed.err).toBe('')
+    await ctx.fiber.dispose()
+  })
+
+  it('does not restore settings or open a session after shutdown during loader settlement', async () => {
+    const { ctx, observed } = await bench()
+    const ready: PromiseWithResolvers<void> = Promise.withResolvers()
+    const describeSettings = vi.fn(() => [])
+    ctx.provide('settings', { describe: describeSettings } as never)
+    ctx.provide('loader', { await: () => ready.promise } as never)
+    apply(ctx, config())
+    const shutdown = ctx.fiber.dispose()
+    ready.resolve()
+    await shutdown
+    expect(describeSettings).not.toHaveBeenCalled()
+    expect(observed.created).toEqual([])
+    expect(observed.exits).toEqual([])
+  })
+
   it('exits on a failed terminal and logs a startup Agent that then fails to release', async () => {
     const { ctx, observed } = await bench({
       wrapHandle: (_op, handle) => ({
@@ -1315,6 +1355,24 @@ describe('tui runner', () => {
     await vi.waitFor(() => { expect(observed.exits).toEqual([1]) })
     expect(observed.err).toContain('no terminal')
     expect(warn).toHaveBeenCalledWith('tui-app: disposing startup session failed: release failed')
+    await ctx.fiber.dispose()
+  })
+
+  it('skips the hangup listener when terminal startup unloads the runner', async () => {
+    const { ctx, observed } = await bench()
+    const unloaded: PromiseWithResolvers<void> = Promise.withResolvers()
+    const start = observed.terminal.start.bind(observed.terminal)
+    observed.terminal.start = (input, resize) => {
+      start(input, resize)
+      unloaded.resolve(fiber.dispose())
+    }
+    const fiber = ctx.use(runner, config())
+    await unloaded.promise
+    expect(observed.signals.has('SIGHUP')).toBe(false)
+    expect(observed.terminal.stopped).toBe(true)
+    expect(observed.order).toContain('dispose')
+    expect(observed.exits).toEqual([])
+    expect(observed.err).toBe('')
     await ctx.fiber.dispose()
   })
 
@@ -1344,7 +1402,8 @@ describe('tui runner', () => {
       },
     })
     const warn = vi.spyOn(ctx.logger, 'warn')
-    const fiber = await ctx.use(runner, config())
+    const fiber = ctx.use(runner, config())
+    await fiber
     await entered.promise
     const disposing = fiber.dispose()
     release.resolve()
@@ -1357,7 +1416,8 @@ describe('tui runner', () => {
 
   it('skips a redraw period that comes due while the plugin unloads', async () => {
     const { ctx, observed } = await bench()
-    const fiber = await ctx.use(runner, config())
+    const fiber = ctx.use(runner, config())
+    await fiber
     await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
     const session = ctx.agents.get(observed.created[0]!.sessionId)!.session
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
@@ -1383,7 +1443,8 @@ describe('tui runner', () => {
 
   it('quits on a hangup that arrives while the plugin unloads, without arming an interrupt listener', async () => {
     const { ctx, observed } = await bench()
-    const fiber = await ctx.use(runner, config())
+    const fiber = ctx.use(runner, config())
+    await fiber
     await vi.waitFor(() => { expect(observed.terminal.started).toBe(true) })
     ctx.on('internal/status', (target) => {
       if (target !== fiber || target.state !== FiberState.UNLOADING) return
@@ -1720,9 +1781,10 @@ describe('TUI default permission', () => {
     })
     const autoFiber = options.auto === false
       ? undefined
-      : await ctx.use(Object.assign((pluginCtx: Context) => {
+      : ctx.use(Object.assign((pluginCtx: Context) => {
         pluginCtx.permissionPresets.registerAuto(() => {})
       }, { inject: ['permissionPresets'] }))
+    if (autoFiber !== undefined) await autoFiber
     const host = sessionHost(ctx, {
       agents: ctx.agents,
       defaultModel: ctx.agentDefaultModel,

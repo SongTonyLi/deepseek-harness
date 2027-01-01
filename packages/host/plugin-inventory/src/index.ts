@@ -1,6 +1,6 @@
 /** Read-only projection of the current Cordis Loader plugin entries. */
 
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Fiber, FiberState } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 // Type-only: the optional agent-preset roster resolved through `ctx.get`.
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -12,10 +12,10 @@ import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
 import type {
   AgentPresetPluginGroup,
   PluginEntryId,
+  PluginFiberPhase,
   PluginInventoryEntry,
   PluginInventorySnapshot,
 } from './types.ts'
-import { pluginFiberPhase } from './phase.ts'
 
 export type * from './types.ts'
 
@@ -26,6 +26,35 @@ export type * from './types.ts'
  */
 export function pluginEntryId(value: string): PluginEntryId {
   return value as PluginEntryId
+}
+
+/** Runtime mirror: FiberState is a cross-package const enum. */
+const FIBER_STATE = {
+  PENDING: 0 as FiberState.PENDING,
+  LOADING: 1 as FiberState.LOADING,
+  ACTIVE: 2 as FiberState.ACTIVE,
+  FAILED: 3 as FiberState.FAILED,
+  DISPOSED: 4 as FiberState.DISPOSED,
+  UNLOADING: 5 as FiberState.UNLOADING,
+} as const
+
+/** Complete public projection of Cordis Fiber states. */
+const FIBER_PHASE = {
+  [FIBER_STATE.PENDING]: 'pending',
+  [FIBER_STATE.LOADING]: 'loading',
+  [FIBER_STATE.ACTIVE]: 'active',
+  [FIBER_STATE.FAILED]: 'failed',
+  [FIBER_STATE.DISPOSED]: null,
+  [FIBER_STATE.UNLOADING]: 'unloading',
+} as const satisfies Record<FiberState, PluginFiberPhase>
+
+/**
+ * Report the same root phase in the plugin inventory and terminal.
+ * @param fiber - the Loader entry’s root fiber, if mounted.
+ * @returns the displayed phase, or null without a live root.
+ */
+export function pluginFiberPhase(fiber: Fiber | undefined): PluginFiberPhase {
+  return fiber === undefined ? null : FIBER_PHASE[fiber.state]
 }
 
 /** Remote-only service exposing the Loader's current non-group entry state. */
@@ -71,10 +100,12 @@ export async function readPluginInventory(
     const base = entry.parent.tree.ctx.baseUrl
     const meta = base === undefined ? undefined : metaOf(entry.options.name, base)
     const fiber = entry.fiber
-    const fiberPhase = pluginFiberPhase(fiber?.state)
+    const fiberPhase = pluginFiberPhase(fiber)
     let diagnostic: string | undefined
     if (fiber !== undefined && fiberPhase === 'failed') {
-      try { await fiber.await() } catch (error) { diagnostic = error instanceof Error ? error.message : String(error) }
+      const settled = await fiber.settle()
+      /* v8 ignore else -- a fiber read as failed has no phase in flight, so it settles FAILED */
+      if ('reason' in settled) diagnostic = settled.reason instanceof Error ? settled.reason.message : String(settled.reason)
     }
     entries.push({
       entryId: pluginEntryId(entry.id),
@@ -95,7 +126,7 @@ export async function readPluginInventory(
         const meta = ctx.baseUrl === undefined ? undefined : metaOf(row.moduleName, ctx.baseUrl)
         return {
           ...row,
-          fiberPhase: pluginFiberPhase(fiberState),
+          fiberPhase: fiberState === undefined ? null : FIBER_PHASE[fiberState],
           ...meta === undefined ? {} : { meta },
         }
       }),

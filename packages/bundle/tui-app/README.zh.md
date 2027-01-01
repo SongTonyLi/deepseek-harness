@@ -185,9 +185,10 @@ follow-ups 面板持有键盘时：
 | `/preset [id]` | 不带参数时打开标准与聊天预设选择器；id 通过 `agentPresets.select` 直接选择。只有在所记录预设尚未开始轮次时才可选择，轮次运行期间会被拒绝。标准模式保留编码工具，并要求模型简短汇报进度；聊天模式使用中文 DeepSeek persona 与 latest-reminder，不加入工作目录上下文，并在执行器上只允许 `web_search` 与 `web_fetch`，包括直接调用与之后注册的工具 |
 | `/permission [preset]` | 不带参数时打开权限预设选择器；preset 直接选择。随附 profile 包含实验性 Auto review，并在未配置 `DSH_PERMISSION_MODE` 与 `permission.defaultPreset` 且未停用 Auto review 时默认以 `auto` 启动全新会话；`/permission auto` 也会显式选中它，在 Apple container 后端上它保留容器（`workspace-write`），而不是切换到完全访问 |
 | `/sandbox [container\|local]` | 已组合 Apple container 提供方时，打开带有实时访问预览的后端选择器；带参数时通过共享命令直接切换。选择器标记当前后端，隐藏不可用的容器选项并说明原因，显示 workspace、读写限制，以及 `danger-full-access` 绕过任一后端时的警告。`Enter` 应用，`Esc` 保留当前后端。文件策略与审批设置不变；使用 `/permission` 控制它们，但仍处于完全访问的 Auto 会话除外：选择器把容器预览为受限，因为 Auto 会从下一次调用起把自己限制在容器内 |
-| `/search [deepseek\|openrouter [model]]` | 不带参数时打开网页搜索路由选择器；`deepseek` 恢复默认路由，`openrouter` 通过 OpenRouter 路由 `web_search`，使用 `OPENROUTER_API_KEY` 与所输入的模型（默认：`/model` 所选模型属于 OpenRouter 时使用该模型，否则为 `deepseek/deepseek-v4-flash-0731`）。它写入 `web-search-deepseek` 设置命名空间，下一次搜索即读取 |
+| `/search [deepseek\|openrouter [model]]` | 不带参数时打开网页搜索路由选择器；`deepseek` 恢复默认路由，`openrouter` 通过 OpenRouter 路由 `web_search`，使用 `OPENROUTER_API_KEY` 与所输入的模型（默认：`/model` 所选模型属于 OpenRouter 时使用该模型，否则为 `deepseek/deepseek-v4-flash-0731`）。默认 DeepSeek 搜索 API 支持文字和图片，可能按次收费。OpenRouter 通过 Messages 仅搜索文字。若未通过配置或 `DSH_WEB_SEARCH_PROVIDER` 指定提供方，启动时会恢复已保存的 OpenRouter 端点、密钥引用和模型组合；无法恢复时（例如更高层配置设置了 `web`，或已保存明文密钥），终端照常启动并给出提示。`/search` 拒绝将 `web-search-deepseek.apiKey` 中的明文密钥发送到其他端点；可用 `/settings reset web-search-deepseek` 清除。重置搜索不会改变网页抓取设置 |
 | `/resume` | 打开与 `/sessions` 相同的持久化会话选择器，并恢复选中的先前会话 |
 | `/sessions` | 打开持久化会话选择器，并切换到选中的会话 |
+| `/delete` | 选择非活动会话，核对标题和 ID 后确认永久删除该会话及其子代理会话和旁支对话。默认取消，不删除独立分支 |
 | `/new` | 开始新会话 |
 | `/clear` | 开始一个空上下文的新会话；先前会话仍留在磁盘上，可用 `/resume` 恢复 |
 | `/fork [turn]` | 在本会话最后一个已保存的完成轮次处 fork，或在指定且已保存的第 `turn` 轮之后 fork |
@@ -323,13 +324,14 @@ runner 等待完整应用就绪（`ctx.get('loader')?.await()`），并在核心
 | [`src/startup.ts`](src/startup.ts) | `tui-app-startup` 提供方：提示位置参数、`--resume`、`--no-open` 与 `--help` |
 | [`src/app.ts`](src/app.ts) | 终端应用：布局、按键路由、命令、会话绑定、接缝、日志与流的折叠、编辑器上方的 activity board、停止与退出的装填、退出所停止工作的清点、它挂载的临时提示行、阅读器所依托的终端交接，以及提交时解析的 `!` / `!!` |
 | [`src/keys.ts`](src/keys.ts) | 按键模型：各焦点区域、一次按键在每个区域中的含义、它们逐级收缩的按键提示、进入用的按键、`/help` 的各行，以及交接窗口 |
-| [`src/sessions.ts`](src/sessions.ts) | `/resume` 与 `/sessions` 共用的持久化会话列表及选择器行；标题来自实时或缓存的 title 投影 |
+| [`src/sessions.ts`](src/sessions.ts) | `/delete`、`/resume` 与 `/sessions` 共用的持久化会话列表及选择器行；标题来自实时或缓存的 title 投影 |
+| [`src/delete-session.ts`](src/delete-session.ts) | 确认删除并在工作区注册表持锁时重新检查会话是否仍可删除 |
 | [`src/workspace.ts`](src/workspace.ts) | 终端会话的工作区成员资格：为会话记录目录查找或创建注册表记录，并在创建或恢复会话时附加该会话 |
 | [`src/effort.ts`](src/effort.ts) | `/model`、`/effort` 与编辑器 `Shift+Tab` 共用的推理强度名称及选择器行，以及状态栏、`/model` 中当前生效的行与默认模型保存通知所绘制的 `effort <id>` 标签 |
 | [`src/permission.ts`](src/permission.ts) | `/permission` 的权限预设名称及选择器行 |
 | [`src/preset.ts`](src/preset.ts) | agent 预设名册行，以及 `/preset` 调用注册表在轮次前选择操作的逻辑 |
 | [`src/chat-policy.ts`](src/chat-policy.ts) | 聊天预设在执行器上强制仅网页工具的掩码，覆盖继承、自身、后代与之后注册的工具 |
-| [`src/search-route.ts`](src/search-route.ts) | `/search` 背后的网页搜索路由及 `web-search-deepseek` 设置写入 |
+| [`src/search-route.ts`](src/search-route.ts) | `/search` 背后的网页搜索路由及 `web` 与 `web-search-deepseek` 设置写入 |
 | [`src/attach.ts`](src/attach.ts) | `/attach`：本地文件经附件存储成为图片或文件块 |
 | [`src/export.ts`](src/export.ts) | `/export`：通过导出包的归档辅助函数写出会话日志 ZIP |
 | [`src/chat-import.ts`](src/chat-import.ts) | `/import-chat`：打开 DeepSeek 会话导出 ZIP 的本地文件命令，报告工作区导入写入、跳过以及因导入上限而未纳入的内容 |

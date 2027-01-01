@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, FiberState } from '@deepseek-ai/cordis'
 import Include, { parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
@@ -87,7 +87,10 @@ it('selects an execution host for one Session through the human command without 
     patches: [...layer, { id: 'exec-host-ssh-config', config: { file: sshConfig } }],
   } })
   await ctx.loader.await()
-  for (const entry of ctx.loader.entries()) await entry.fiber?.await()
+  for (const entry of ctx.loader.entries()) {
+    const settled = await entry.fiber?.settle()
+    if (settled?.state === FiberState.FAILED) throw settled.reason
+  }
 
   const makeAgent = async (key: string): Promise<Agent> => {
     const session = await createDetachedSession(ctx, { id: brandString<SessionId>(key) })
@@ -201,6 +204,6 @@ it('selects an execution host for one Session through the human command without 
   }
   const fiber = ctx.loader.resolve(profile).fiber!
   ctx.loader.remove(profile)
-  await fiber.await()
+  expect((await fiber.settle()).state).toBe(FiberState.DISPOSED)
   expect(ctx.get('commands')).toBeUndefined()
 }, 30_000)

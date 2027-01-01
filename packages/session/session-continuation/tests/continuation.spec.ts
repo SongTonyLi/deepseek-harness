@@ -44,7 +44,8 @@ async function setup(code: BuiltinLlmFailureCode = 'SERVER') {
   await ctx.use(AgentLoop)
   const adapter = new ContinuationAdapter(code)
   ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
-  const fiber = await ctx.use(SessionContinuation)
+  const fiber = ctx.use(SessionContinuation)
+  await fiber
   const agent = await createTestAgent(ctx, SessionId('continuation-test'), { provider: 'mock', model: 'mock' })
   return { ctx, fiber, agent, adapter }
 }

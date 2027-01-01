@@ -134,7 +134,8 @@ describe('subagent narration', () => {
 
   it('removes every entry and registers no new one when the installation is disposed', async () => {
     const { ctx, loop } = await mount()
-    const installed = await ctx.use(installSubagentNarration)
+    const installed = ctx.use(installSubagentNarration)
+    await installed
     const parent = await loop.create(brandString<SessionId>('parent'))
     const first = await spawnChild(ctx, parent, 'first')
     expect(namesOf(await runtimeContextOf(ctx, first))).toContain(NARRATION_CONTEXT)
@@ -214,7 +215,8 @@ describe('subagent narration', () => {
     const { ctx, loop } = await mount()
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     failNarrationDisposal(ctx, new Error('second cleanup failed'), agent => agent.id === brandString<SessionId>('second'))
-    const installed = await ctx.use(installSubagentNarration)
+    const installed = ctx.use(installSubagentNarration)
+    await installed
     const parent = await loop.create(brandString<SessionId>('parent'))
     const first = await spawnChild(ctx, parent, 'first')
     const second = await spawnChild(ctx, parent, 'second')

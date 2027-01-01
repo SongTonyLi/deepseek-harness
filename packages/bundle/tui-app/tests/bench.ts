@@ -513,7 +513,8 @@ export async function bench(options: {
   // a scope whose `sessionProjections` resolves to a real registry, so a spec can
   // still replace the app-facing projection service with a stub or leave it out.
   await ctx.use(SessionProjectionRegistry)
-  const agentRegistry = await ctx.use(AgentRegistry)
+  const agentRegistry = ctx.use(AgentRegistry)
+  await agentRegistry
   // The Agent registry keeps the real projection service; the app reads through a
   // scope that a spec can point at a stub or leave empty.
   const appCtx = ctx.isolate('sessionProjections')

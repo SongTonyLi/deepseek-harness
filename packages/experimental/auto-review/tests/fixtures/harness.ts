@@ -218,7 +218,11 @@ export async function mountHarness(
         },
       }))
     }
-    if (options.loadAuto !== false) auto = await ctx.use(AutoReview, config)
+    if (options.loadAuto !== false) {
+      const fiber = ctx.use(AutoReview, config)
+      auto = fiber
+      await fiber
+    }
     await mountAgentLoopTestHarness(ctx)
   } catch (error) {
     await dispose()

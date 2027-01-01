@@ -28,7 +28,7 @@ const FLOW = {
 
 async function bench() {
   const ctx = new Context()
-  await ctx.use(SlotRegistry).await()
+  await ctx.use(SlotRegistry)
   const locale = new LocaleRuntime(ctx)
   ctx.provide('locale', locale)
   const subscriptions = new Map<string, Set<(...args: never[]) => void>>()
@@ -122,7 +122,7 @@ describe('ui-settings-signin browser plugin', () => {
   it('registers the card under the adapter namespace and the dialog in the footer', async () => {
     const b = await bench()
     declare(b.slots)
-    await b.ctx.use({ inject: [...inject], apply }).await()
+    await b.ctx.use({ inject: [...inject], apply })
 
     const card = b.slots.entries('settings.models.provider-card')
     expect(card).toHaveLength(2)
@@ -143,7 +143,7 @@ describe('ui-settings-signin browser plugin', () => {
     const b = await bench()
     declare(b.slots)
     const fiber = b.ctx.use({ inject: [...inject], apply })
-    await fiber.await()
+    await fiber
     await vi.waitFor(() => { expect(b.list).toHaveBeenCalledTimes(1) })
 
     b.emit('authorization/settled')
@@ -163,7 +163,7 @@ describe('ui-settings-signin browser plugin', () => {
   it('follows a late declaration and recovers after the declarer reloads', async () => {
     const b = await bench()
     const fiber = b.ctx.use({ inject: [...inject], apply })
-    await fiber.await()
+    await fiber
     expect(b.slots.entries('settings.models.footer')).toHaveLength(0)
 
     const stop = declare(b.slots)
@@ -178,7 +178,7 @@ describe('ui-settings-signin browser plugin', () => {
   it('routes every injected action to the controller', async () => {
     const b = await bench()
     declare(b.slots)
-    await b.ctx.use({ inject: [...inject], apply }).await()
+    await b.ctx.use({ inject: [...inject], apply })
     await vi.waitFor(() => { expect(b.list).toHaveBeenCalled() })
 
     const card = seatFace(b.slots.entries('settings.models.provider-card')[0]!, isCardFace)
@@ -209,7 +209,7 @@ describe('ui-settings-signin browser plugin', () => {
   it('binds the seats to one shared sign-in snapshot', async () => {
     const b = await bench()
     declare(b.slots)
-    await b.ctx.use({ inject: [...inject], apply }).await()
+    await b.ctx.use({ inject: [...inject], apply })
     await vi.waitFor(() => { expect(b.list).toHaveBeenCalled() })
 
     const card = seatFace(b.slots.entries('settings.models.provider-card')[0]!, isCardFace)

@@ -765,7 +765,11 @@ export function toolResultBody(
     }
     case 'web': {
       if (view.kind === 'fetch') return { lines: [`${view.url} (${String(view.statusCode)})`] }
-      const lines = view.sources.map(source => source.title === undefined ? source.url : `${source.title} — ${source.url}`)
+      const lines = view.sources.flatMap(({ title, url, image }) => {
+        const page = title === undefined ? url : `${title} — ${url}`
+        if (image === undefined) return [page]
+        return [page, image.alt === undefined ? `Image: ${image.url}` : `Image: ${image.alt} — ${image.url}`]
+      })
       if (view.answer !== undefined) lines.unshift(view.answer)
       return { lines }
     }

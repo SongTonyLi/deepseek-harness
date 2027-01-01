@@ -73,10 +73,11 @@ describe('pi-ai to pi-ai recovery after a failed turn', () => {
         },
       } })
       await ctx.use(TokenMeter)
-      const fiber = await ctx.use(BasicCompactionEngine, {
+      const fiber = ctx.use(BasicCompactionEngine, {
         headroomTokens: 0, maxTokens: 256, retainTokens: 20,
         modelPolicies: [{ provider: 'openai', model: 'gpt-4.1', thresholdRatio: mode === 'history' ? 0.8 : 0.005 }],
       })
+      await fiber
       const compact = fiber.ctx.compaction as BasicCompactionEngine
       ctx.systemPrompt.section({ name: 'switch-test', order: 0, text: 'Keep KEEP_SYSTEM and the existing task decisions.' })
       ctx.effect(() => ctx.tools.register(defineContentToolFixture({
